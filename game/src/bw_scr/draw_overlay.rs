@@ -131,6 +131,8 @@ pub struct OverlayState {
     /// Size told to egui. Currently render target size which seems to
     /// be always for 1080x1920 window (Width depends on SD/HD though)
     screen_size: (u32, u32),
+    /// See [`OverlayScreen::points_per_dialog_unit`].
+    points_per_dialog_unit: f32,
     /// Winapi coords, egui coords
     last_mouse_pos: ((i16, i16), Pos2),
     /// Whether SC:R's mouse scaling is on, which changes where a window position is in the game.
@@ -589,6 +591,17 @@ pub struct OverlayScreen {
     pub pixels_per_point: f32,
 }
 
+impl OverlayScreen {
+    /// How many points a unit of BW's dialog coordinates covers, across and down. The screen is 480
+    /// of them tall at any size.
+    ///
+    /// Worked out from the size in pixels, as the size in points the overlay is laid out on is
+    /// rounded to whole ones: by that one, a place the game draws at would be up to a pixel off.
+    fn points_per_dialog_unit(&self) -> f32 {
+        self.size.1 as f32 / 480.0 / self.pixels_per_point
+    }
+}
+
 /// The draw layer the overlay is drawn at.
 ///
 /// Above every layer SC:R draws, including the final pass that scales its UI render target onto the
@@ -651,6 +664,7 @@ impl OverlayState {
             mouse_down: [false; 2],
             window_size: (100, 100),
             screen_size: (100, 100),
+            points_per_dialog_unit: 1.0,
             last_mouse_pos: ((0, 0), Pos2 { x: 0.0, y: 0.0 }),
             mouse_scaling: false,
             replay_ui_values: ReplayUiValues {
@@ -777,6 +791,7 @@ impl OverlayState {
             );
         }
         self.screen_size = screen_size;
+        self.points_per_dialog_unit = screen.points_per_dialog_unit();
         let screen_rect = Rect {
             min: Pos2 { x: 0.0, y: 0.0 },
             max: Pos2 {
@@ -1269,18 +1284,8 @@ impl OverlayState {
         })
     }
 
-    fn bw_dialog_coords_max_x(&self) -> f32 {
-        // BW dialog coordinates are in 640x480-range if aspect ratio is 4:3,
-        // and for wider aspect ratios Y range stays 480 while X range grows.
-        let aspect_ratio = self.screen_size.0 as f32 / self.screen_size.1 as f32;
-        480.0 * aspect_ratio
-    }
-
     fn bw_dialog_point_to_egui(&self, x: i16, y: i16) -> egui::Pos2 {
-        let max_x = self.bw_dialog_coords_max_x();
-        let x = ((x as f32) / max_x) * self.screen_size.0 as f32;
-        let y = ((y as f32) / 480.0) * self.screen_size.1 as f32;
-        pos2(x, y)
+        pos2(x as f32, y as f32) * self.points_per_dialog_unit
     }
 
     fn add_debug_ui(&mut self, bw: &BwVars, ctx: &egui::Context) {
@@ -2629,11 +2634,12 @@ fn vkey_to_egui_key(key: i32) -> Option<Key> {
 #[cfg(test)]
 mod tests {
     use super::{
-        MinimapMap, MinimapPlace, numbered_from_one, of_same_kind, scaled_mouse_pos_to_egui,
-        without_unit,
+        MinimapMap, MinimapPlace, OverlayScreen, numbered_from_one, of_same_kind,
+        scaled_mouse_pos_to_egui, without_unit,
     };
 
     use egui::pos2;
+    use overlay_ui::kit::pixels::{SIZE_PERCENTS, pixels_per_point};
 
     #[test]
     fn the_control_the_game_draws_the_map_in_is_all_map() {
@@ -2670,6 +2676,19 @@ mod tests {
             ..control
         };
         assert!(MinimapMap::shown_at(nowhere, 4096, 2048).is_none());
+    }
+
+    #[test]
+    fn a_dialog_unit_covers_the_same_pixels_at_every_interface_size() {
+        for percent in SIZE_PERCENTS {
+            let screen = OverlayScreen {
+                size: (1920, 1080),
+                pixels_per_point: pixels_per_point(1920.0, 1080.0, percent),
+            };
+            // The top of the minimap, which SC:R draws on row 783.
+            let top = 348.0 * screen.points_per_dialog_unit() * screen.pixels_per_point;
+            assert!((top - 783.0).abs() < 0.001, "{top} at {percent}%");
+        }
     }
 
     #[test]
