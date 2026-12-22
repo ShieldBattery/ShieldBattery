@@ -2696,58 +2696,32 @@ mod tests {
     }
 
     #[test]
-    fn a_view_at_the_maps_edges_is_shown_clear_of_the_frame() {
-        let screen = OverlayScreen {
-            size: (1920, 1080),
-            pixels_per_point: pixels_per_point(1920.0, 1080.0, 100),
+    fn a_view_is_outlined_where_the_minimap_shows_it_clear_of_the_frame() {
+        // A square map's minimap at 1080p, at two pixels a point. Its left and right edges fall
+        // halfway into pixels 13 and 301, which the frame covers.
+        let scale = 2.0;
+        let pixels = |left, top, right, bottom| {
+            egui::Rect::from_min_max(pos2(left, top), pos2(right, bottom))
         };
-        let scale = screen.pixels_per_point;
         let place = MinimapPlace {
-            rect: egui::Rect::from_min_max(
-                screen.dialog_point(6, 348),
-                screen.dialog_point(134, 476),
-            ),
+            rect: pixels(13.5, 783.0, 301.5, 1071.0) / scale,
             is_the_map: true,
         };
         let minimap = MinimapMap::shown_at(place, 4096, 4096).unwrap();
-        // The left and right edges fall halfway into pixels 13 and 301, which the frame covers.
-        let whole_map = minimap.view_rect(((0.0, 0.0), (4096.0, 4096.0)), scale) * scale;
-        assert!(
-            (whole_map.min - pos2(14.0, 783.0)).length() < 0.001,
-            "{whole_map:?}"
-        );
-        assert!(
-            (whole_map.max - pos2(301.0, 1071.0)).length() < 0.001,
-            "{whole_map:?}"
-        );
-        // Only what is under the frame is cut off: the rest is where the minimap shows it, a map
-        // pixel being 288 / 4096 of a screen pixel.
-        let inside = minimap.view_rect(((512.0, 1024.0), (1536.0, 1536.0)), scale) * scale;
-        assert!(
-            (inside.min - pos2(49.5, 855.0)).length() < 0.001,
-            "{inside:?}"
-        );
-        assert!(
-            (inside.max - pos2(121.5, 891.0)).length() < 0.001,
-            "{inside:?}"
-        );
-    }
-
-    #[test]
-    fn a_view_past_the_bottom_of_the_map_is_shown_ending_at_the_maps_edge() {
-        let place = MinimapPlace {
-            rect: egui::Rect::from_min_size(pos2(10.0, 500.0), egui::vec2(256.0, 256.0)),
-            is_the_map: true,
-        };
-        let minimap = MinimapMap::shown_at(place, 4096, 4096).unwrap();
+        let outlined = |start, end| minimap.view_rect((start, end), scale) * scale;
         assert_eq!(
-            minimap.view_rect(((1024.0, 3680.0), (1872.0, 4160.0)), 1.0),
-            egui::Rect::from_min_max(pos2(74.0, 730.0), pos2(127.0, 756.0))
+            outlined((0.0, 0.0), (4096.0, 4096.0)),
+            pixels(14.0, 783.0, 301.0, 1071.0)
         );
-        // A view inside the map keeps its full height.
+        // Clear of the edges, it is exactly where the minimap shows it.
         assert_eq!(
-            minimap.view_rect(((1024.0, 1600.0), (1872.0, 2080.0)), 1.0),
-            egui::Rect::from_min_max(pos2(74.0, 600.0), pos2(127.0, 630.0))
+            outlined((512.0, 1024.0), (1536.0, 1536.0)),
+            pixels(49.5, 855.0, 121.5, 891.0)
+        );
+        // Past the bottom of the map, it ends at the map's edge.
+        assert_eq!(
+            outlined((1024.0, 3584.0), (2048.0, 4160.0)),
+            pixels(85.5, 1035.0, 157.5, 1071.0)
         );
     }
 

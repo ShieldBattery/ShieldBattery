@@ -984,6 +984,7 @@ fn draw_picker_switch(ui: &mut Ui, row: Rect, id: Id, on: &mut bool) -> Response
 mod tests {
     use super::*;
     use crate::kit::pixels;
+    use crate::observer::minimap_reserve;
 
     #[test]
     fn the_footprint_is_the_band_and_the_header_kept_on_the_screen() {
@@ -1009,17 +1010,16 @@ mod tests {
         assert_eq!(with.bottom(), without.bottom());
     }
 
-    /// Where SC:R puts a square map's minimap at 1080p, in pixels.
-    const SQUARE_AT_1080P: Rect = Rect {
-        min: pos2(13.5, 783.0),
-        max: pos2(301.5, 1071.0),
-    };
-
     #[test]
     fn the_square_left_clear_is_the_pixels_wholly_in_it_at_every_size() {
         for percent in pixels::SIZE_PERCENTS {
             let scale = pixels::pixels_per_point(1920.0, 1080.0, percent);
-            let clear = clear_square(SQUARE_AT_1080P / scale, scale) * scale;
+            // Pixels 13.5 to 301.5 across and 783 to 1071 down.
+            let square = minimap_reserve(Rect::from_min_size(
+                Pos2::ZERO,
+                vec2(1920.0, 1080.0) / scale,
+            ));
+            let clear = clear_square(square, scale) * scale;
             let expected = Rect::from_min_max(pos2(14.0, 783.0), pos2(301.0, 1071.0));
             assert!((clear.min - expected.min).length() < 0.001, "{clear:?}");
             assert!((clear.max - expected.max).length() < 0.001, "{clear:?}");
@@ -1028,9 +1028,10 @@ mod tests {
 
     #[test]
     fn the_band_covers_every_pixel_the_squares_edges_fall_inside() {
-        // Every edge of a square map's minimap falls inside a pixel at this size.
+        // Every edge of a square map's minimap falls inside a pixel at this size: it is pixels
+        // 11.25 to 251.25 across and 652.5 to 892.5 down.
         let scale = pixels::pixels_per_point(1600.0, 900.0, 110);
-        let square = Rect::from_min_max(pos2(11.25, 652.5), pos2(251.25, 892.5)) / scale;
+        let square = minimap_reserve(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0) / scale));
         let outer = square.expand(FRAME_PAD);
         let header = outer.with_max_y(outer.top());
         let ctx = Context::default();
