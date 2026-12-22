@@ -240,7 +240,7 @@ function SliderDivider({
   return (
     <DividerHandle
       role='slider'
-      aria-label={t('maps.compare.divider', 'Divider')}
+      aria-label={t('maps.compare.divider', 'Comparison divider')}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(position * 100)}
@@ -382,11 +382,6 @@ export function MapCompareViewer({
           </>
         ),
       )
-      below = (
-        <HintText>
-          {t('maps.compare.sliderHint', 'Drag the divider to reveal more of either map.')}
-        </HintText>
-      )
       break
 
     case MapCompareView.Fade:
@@ -444,10 +439,10 @@ export function MapCompareViewer({
               onClick={() => setFlickerPaused(!flickerPaused)}
             />
           </Tooltip>
-          <Tooltip text={t('maps.compare.swapShown', 'Show the other map')} position='bottom'>
+          <Tooltip text={t('maps.compare.swapShown', 'Switch map')} position='bottom'>
             <IconButton
               icon={<MaterialIcon icon='swap_horiz' />}
-              ariaLabel={t('maps.compare.swapShown', 'Show the other map')}
+              ariaLabel={t('maps.compare.swapShown', 'Switch map')}
               onClick={() => setFlickerShowsAfter(!flickerShowsAfter)}
             />
           </Tooltip>
@@ -477,13 +472,10 @@ export function MapCompareViewer({
       below = (
         <HintText>
           {highlight
-            ? t(
-                'maps.compare.highlightHint',
-                'Changed pixels are marked in red over a dimmed copy of the first map.',
-              )
+            ? t('maps.compare.highlightHint', 'Differences are highlighted in red.')
             : t(
                 'maps.compare.subtractHint',
-                'Unchanged areas are black. The brighter a pixel, the more it changed.',
+                'Unchanged areas are black; brighter areas changed more.',
               )}
         </HintText>
       )

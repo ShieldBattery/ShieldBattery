@@ -124,7 +124,7 @@ export function MapTagToggleChips({
         return chip.locked ? (
           <Tooltip
             key={chip.id}
-            text={t('maps.tags.lockedTooltip', "You can't remove this tag")}
+            text={t('maps.tags.lockedTooltip', "Locked by staff or the map's maker")}
             position='bottom'>
             <FilterChip
               label={label}
@@ -212,7 +212,7 @@ export function MapTagsDialogContents({
           onChange={setPicked}
         />
         <CountText>
-          {t('maps.tags.selectedCount', '{{selected}} of {{max}}', {
+          {t('maps.tags.selectedCount', '{{selected}} of {{max}} selected', {
             selected: selected.length,
             max: MAX_MAP_TAGS,
           })}
@@ -222,7 +222,7 @@ export function MapTagsDialogContents({
   } else if (onRetryTagList) {
     content = (
       <LoadErrorRow
-        message={t('maps.tags.loadError', "Couldn't load the tags")}
+        message={t('maps.tags.loadError', "Couldn't load tags")}
         onRetry={onRetryTagList}
       />
     )

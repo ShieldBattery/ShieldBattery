@@ -258,30 +258,27 @@ export function tagEditErrorText(code: unknown, t: TFunction): string {
     case 'BAD_REQUEST':
       return t('maps.tags.badRequest', "These tags can't be used on this map.")
     case 'FORBIDDEN':
-      return t('maps.tags.hasMaker', 'This map has a maker now, who sets its tags.')
+      return t('maps.tags.hasMaker', "Only this map's maker can edit its tags.")
     case 'NOT_LISTED':
-      return t('maps.tags.notListed', "This map isn't published, so its tags can't be changed.")
+      return t('maps.tags.notListed', 'Tags can only be edited on published maps.')
     case 'EMAIL_UNVERIFIED':
-      return t('maps.tags.emailUnverified', 'Verify your email address to change map tags.')
+      return t('maps.tags.emailUnverified', 'Verify your email address to edit map tags.')
     case 'RESTRICTED':
       return t(
         'maps.tags.restricted',
-        "You're restricted from publishing maps, so you can't change map tags.",
+        "You're restricted from publishing maps, so you can't edit map tags.",
       )
     case 'TAG_LOCKED':
-      return t(
-        'maps.tags.locked',
-        "One of the tags you removed was set by staff or the map's maker, so it stays.",
-      )
+      return t('maps.tags.locked', "You can't remove tags set by staff or the map's maker.")
     case 'RATE_LIMITED':
       return t(
         'maps.tags.rateLimited',
-        "You've changed a lot of map tags in the last hour. Try again later.",
+        "You've edited too many map tags recently. Try again later.",
       )
     case 'NOT_FOUND':
-      return t('maps.page.notFound', 'This map could not be found.')
+      return t('maps.page.notFound', "This map couldn't be found.")
     default:
-      return t('maps.tags.error', "Couldn't save the tags. Please try again later.")
+      return t('maps.tags.error', "Couldn't save tags. Try again later.")
   }
 }
 

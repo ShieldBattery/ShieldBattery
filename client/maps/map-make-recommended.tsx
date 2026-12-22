@@ -60,7 +60,7 @@ export function MakeRecommendedCheckBox({
   const { t } = useTranslation()
   return (
     <CheckBox
-      label={t('maps.owner.makeRecommended', 'Make it the recommended file')}
+      label={t('maps.owner.makeRecommended', 'Set as recommended version')}
       checked={checked}
       disabled={disabled}
       onChange={e => onChange(e.target.checked)}

@@ -10,7 +10,7 @@ function options(changes: Partial<MapPickOptions> = {}): MapPickOptions {
   return {
     onPick: vi.fn(() => Promise.resolve(true)),
     isMarked: () => true,
-    markedLabel: 'In this collection',
+    markedLabel: 'In collection',
     ...changes,
   }
 }
@@ -20,7 +20,7 @@ describe('maps/map-catalog-list/tilePick', () => {
     const pick = tilePick(options(), MAP, FAMILY)
     expect(pick.disabled).toBe(true)
     expect(pick.selected).toBe(false)
-    expect(pick.markedLabel).toBe('In this collection')
+    expect(pick.markedLabel).toBe('In collection')
   })
 
   test('picks a marked tile with onPickMarked, showing it as selected', () => {
@@ -29,7 +29,7 @@ describe('maps/map-catalog-list/tilePick', () => {
     const pick = tilePick(pickOptions, MAP, FAMILY)
     expect(pick.disabled).toBe(false)
     expect(pick.selected).toBe(true)
-    expect(pick.markedLabel).toBe('In this collection')
+    expect(pick.markedLabel).toBe('In collection')
 
     pick.onPick('Fighting Spirit')
     expect(onPickMarked).toHaveBeenCalledWith(MAP, FAMILY, 'Fighting Spirit')

@@ -79,8 +79,8 @@ export function useToggleMapFavorite(): [
         if (result.error) {
           snackbarController.showSnackbar(
             isFavorited
-              ? t('maps.server.starred.removeError', "Couldn't remove the map from Starred")
-              : t('maps.server.starred.addError', "Couldn't add the map to Starred"),
+              ? t('maps.server.starred.removeError', "Couldn't remove from Starred")
+              : t('maps.server.starred.addError', "Couldn't add to Starred"),
           )
           return
         }

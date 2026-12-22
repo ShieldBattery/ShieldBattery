@@ -326,7 +326,7 @@ export function MapThumbnail({
   }
   if (onRemove) {
     mapActions.push([
-      t('maps.thumbnail.removeFromMyMaps', 'Remove from my maps'),
+      t('maps.thumbnail.removeFromMyMaps', 'Remove from Your maps'),
       () => onRemove(map.id),
     ])
   }
@@ -388,11 +388,9 @@ export function MapThumbnail({
           {mapPoolLabels?.map(label => (
             <MapPoolChip
               key={label}
-              text={t(
-                'maps.thumbnail.mapPoolChipTooltip',
-                'In the current {{mode}} ladder map pool',
-                { mode: label },
-              )}
+              text={t('maps.thumbnail.mapPoolChipTooltip', 'In the current {{mode}} ladder pool', {
+                mode: label,
+              })}
               position='top'
               tabIndex={-1}>
               {label}
@@ -563,15 +561,12 @@ function ReduxMapThumbnailContent({
                   onSuccess: () => {
                     props.onRemove?.(mapId)
                     snackbarController.showSnackbar(
-                      t('maps.server.removedFromMyMaps', 'Removed from your maps'),
+                      t('maps.server.removedFromMyMaps', 'Removed from Your maps'),
                     )
                   },
                   onError: () => {
                     snackbarController.showSnackbar(
-                      t(
-                        'maps.server.removeFromMyMapsError',
-                        'An error occurred while removing the map from your maps',
-                      ),
+                      t('maps.server.removeFromMyMapsError', "Couldn't remove from Your maps"),
                     )
                   },
                 }),
@@ -591,10 +586,7 @@ function ReduxMapThumbnailContent({
                   },
                   onError: () => {
                     snackbarController.showSnackbar(
-                      t(
-                        'maps.server.regenerateError',
-                        'An error occurred while regenerating images',
-                      ),
+                      t('maps.server.regenerateError', "Couldn't regenerate map images"),
                     )
                   },
                 }),

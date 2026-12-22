@@ -102,7 +102,7 @@ import { MapCollectionsCard } from './map-page-collections'
 import { MapFilesCard } from './map-page-files'
 import { MapGamesPage } from './map-page-games'
 import { MapMatchupsCard, MapStatsCard } from './map-page-stats'
-import { umsForceLayout } from './map-page-summaries'
+import { forceTeamsText, umsForceLayout } from './map-page-summaries'
 import { fileChangeErrorText } from './map-publish'
 import { MapReportBar } from './map-report-bar'
 import { MapSectionLabel } from './map-row-parts'
@@ -187,7 +187,7 @@ function MapNotFound() {
   const { t } = useTranslation()
   return (
     <CenteredContentContainer>
-      <NotFoundText>{t('maps.page.notFound', 'This map could not be found.')}</NotFoundText>
+      <NotFoundText>{t('maps.page.notFound', "This map couldn't be found.")}</NotFoundText>
     </CenteredContentContainer>
   )
 }
@@ -312,7 +312,7 @@ export function MapPage({ pageId, subPage, correctUrl = true }: MapPageProps) {
       <LoadingDotsArea />
     )
   } else if (!family) {
-    content = <NotFoundText>{t('maps.page.notFound', 'This map could not be found.')}</NotFoundText>
+    content = <NotFoundText>{t('maps.page.notFound', "This map couldn't be found.")}</NotFoundText>
   } else if (!file || file.family.id !== family.id || correctedUrl) {
     // Either still loading, or the URL is about to change to the file's own map
     content =
@@ -571,7 +571,7 @@ function MapFacts({ map: mapRef }: { map: FragmentType<typeof MapPage_FactsFragm
   if (isUms) {
     const layout = umsForceLayout(file.umsForces)
     if (layout) {
-      const teams = layout.teams.join(` ${t('maps.page.forceVersus', 'vs')} `)
+      const teams = forceTeamsText(layout.teams, t)
       facts.push([
         t('maps.page.forces', 'Forces'),
         layout.computers > 0
@@ -933,9 +933,7 @@ function MapHeader({
         },
         onError: () => {
           setSaving(false)
-          snackbarController.showSnackbar(
-            t('maps.page.updateError', 'An error occurred while updating the map'),
-          )
+          snackbarController.showSnackbar(t('maps.page.updateError', "Couldn't update the map"))
         },
       }),
     )
@@ -950,6 +948,7 @@ function MapHeader({
     tagsData.tags.length > 0 ||
     tagsData.canEditTags
 
+  // Only staff see this, so it's not translated
   let delistedText: React.ReactNode
   if (delisted?.delistedAt) {
     const unpublished = delisted.delistedKind === MapDelistedKind.Publisher
@@ -957,17 +956,13 @@ function MapHeader({
     if (delisted.delistedBy) {
       delistedText = (
         <InlineParts>
-          {unpublished
-            ? t('maps.page.unpublishedBy', 'Unpublished by')
-            : t('maps.page.delistedBy', 'Delisted by')}
+          {unpublished ? 'Unpublished by' : 'Delisted by'}
           <ConnectedUsername userId={delisted.delistedBy.id} />
-          {t('maps.page.delistedOn', { defaultValue: 'on {{date}}', date })}
+          {`on ${date}`}
         </InlineParts>
       )
     } else {
-      delistedText = unpublished
-        ? t('maps.page.unpublishedAt', { defaultValue: 'Unpublished on {{date}}', date })
-        : t('maps.page.delistedAt', { defaultValue: 'Delisted on {{date}}', date })
+      delistedText = `${unpublished ? 'Unpublished' : 'Delisted'} on ${date}`
     }
   }
 
@@ -991,7 +986,7 @@ function MapHeader({
       .writeText(url)
       .then(() => snackbarController.showSnackbar(t('maps.page.linkCopied', 'Link copied')))
       .catch(() =>
-        snackbarController.showSnackbar(t('maps.page.linkCopyError', "Couldn't copy the link")),
+        snackbarController.showSnackbar(t('maps.page.linkCopyError', "Couldn't copy link")),
       )
   }
 
@@ -1011,7 +1006,7 @@ function MapHeader({
                 key={type}
                 text={t(
                   'maps.thumbnail.mapPoolChipTooltip',
-                  'In the current {{mode}} ladder map pool',
+                  'In the current {{mode}} ladder pool',
                   { mode: label },
                 )}
                 position='bottom'>
@@ -1045,15 +1040,10 @@ function MapHeader({
       )}
       {family.current.id !== map.id ? (
         <FileNote>
-          <span>
-            {t('maps.files.oneOfFiles', {
-              defaultValue: 'One of {{count}} files for this map',
-              count: family.fileCount,
-            })}
-          </span>
+          <span>{t('maps.files.notRecommended', 'Not the recommended version')}</span>
           <span>·</span>
           <Link href={urlForMapFile(family, family.current.id)}>
-            {t('maps.files.viewRecommendedOne', 'View the recommended one')}
+            {t('maps.files.viewRecommendedOne', 'View recommended version')}
           </Link>
         </FileNote>
       ) : null}
@@ -1297,7 +1287,7 @@ function MapActions({
           showError(
             fileChangeErrorText(
               result.error ? errorCode(result.error) : undefined,
-              t('maps.publish.unlinkError', "Couldn't remove the file from this map"),
+              t('maps.publish.unlinkError', "Couldn't remove this version from the map"),
               t,
             ),
           )
@@ -1320,7 +1310,7 @@ function MapActions({
       .then(result => {
         if (result.error || !result.data) {
           showError(
-            `Couldn't relist the file: ${result.error?.graphQLErrors[0]?.message ?? result.error?.message}`,
+            `Couldn't relist this version: ${result.error?.graphQLErrors[0]?.message ?? result.error?.message}`,
           )
           return
         }
@@ -1336,8 +1326,8 @@ function MapActions({
       .then(granted => {
         snackbarController.showSnackbar(
           granted
-            ? t('maps.owner.claimGranted', "You're now this map's maker.")
-            : t('maps.owner.claimSent', 'Claim sent to staff.'),
+            ? t('maps.owner.claimGranted', "You're now this map's maker")
+            : t('maps.owner.claimSent', 'Claim sent to staff'),
         )
       })
       .catch((err: unknown) =>
@@ -1349,7 +1339,7 @@ function MapActions({
     relinquishOwner(family.id)
       .then(() =>
         snackbarController.showSnackbar(
-          t('maps.owner.relinquished', "You're no longer this map's maker."),
+          t('maps.owner.relinquished', 'Removed your credit from this map'),
         ),
       )
       .catch(() => showError(ownerErrorText(t)))
@@ -1433,9 +1423,7 @@ function MapActions({
                 onChanged()
               },
               onError: () =>
-                showError(
-                  t('maps.server.regenerateError', 'An error occurred while regenerating images'),
-                ),
+                showError(t('maps.server.regenerateError', "Couldn't regenerate map images")),
             }),
           ),
       },
@@ -1444,7 +1432,7 @@ function MapActions({
     if (delistedKind !== MapDelistedKind.Staff) {
       removeItems.push({
         icon: 'visibility_off',
-        text: 'Delist',
+        text: map.listed ? 'Delist' : 'Block publishing',
         onClick: () =>
           dispatch(openMapDelistDialog({ fileId: map.id, name: map.name, listed: map.listed })),
       })
@@ -1453,7 +1441,7 @@ function MapActions({
       // Relisting a file that was never published only lifts the block on publishing it
       editItems.push({
         icon: 'visibility',
-        text: map.moderation?.publishedAt ? 'Relist' : 'Unblock',
+        text: map.moderation?.publishedAt ? 'Relist' : 'Unblock publishing',
         onClick: onRelist,
       })
     }
@@ -1557,23 +1545,18 @@ function MapActions({
   if (map.inLibrary) {
     removeItems.push({
       icon: 'delete',
-      text: t('maps.thumbnail.removeFromMyMaps', 'Remove from my maps'),
+      text: t('maps.thumbnail.removeFromMyMaps', 'Remove from Your maps'),
       onClick: () =>
         dispatch(
           removeFromMyMaps(map.id, {
             onSuccess: () => {
               snackbarController.showSnackbar(
-                t('maps.server.removedFromMyMaps', 'Removed from your maps'),
+                t('maps.server.removedFromMyMaps', 'Removed from Your maps'),
               )
               onChanged()
             },
             onError: () =>
-              showError(
-                t(
-                  'maps.server.removeFromMyMapsError',
-                  'An error occurred while removing the map from your maps',
-                ),
-              ),
+              showError(t('maps.server.removeFromMyMapsError', "Couldn't remove from Your maps")),
           }),
         ),
     })
@@ -1590,13 +1573,13 @@ function MapActions({
     <ActionRow>
       {isLobbyHost ? (
         <FilledButton
-          label={t('maps.page.useInMyLobby', 'Use in my lobby')}
+          label={t('maps.page.useInMyLobby', 'Use in lobby')}
           iconStart='swap_horiz'
           onClick={() => play(map.id)}
         />
       ) : (
         <FilledButton
-          label={t('maps.page.hostLobby', 'Host a lobby')}
+          label={t('maps.page.hostLobby', 'Create lobby')}
           iconStart='add'
           onClick={() => play(map.id)}
         />

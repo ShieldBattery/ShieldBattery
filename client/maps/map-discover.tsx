@@ -651,7 +651,7 @@ function MapDiscover() {
             title={t('maps.discover.fresh', 'Fresh from the workshop')}
             subtitle={t(
               'maps.discover.freshSubtitle',
-              'New maps and new versions from the last 60 days',
+              'New maps and versions from the last 60 days',
             )}
             showAllUrl={urlForMapCatalog(
               MapCatalogTab.All,
@@ -731,10 +731,7 @@ function MapDiscover() {
         <Section key='makers'>
           <SectionHeading
             title={t('maps.discover.mapmakers', 'Mapmakers')}
-            subtitle={t(
-              'maps.discover.mapmakersSubtitle',
-              'The makers whose maps were played most this month',
-            )}
+            subtitle={t('maps.discover.mapmakersSubtitle', 'Most-played mapmakers this month')}
           />
           <Rail minCardWidth={MAKER_MIN_WIDTH} maxColumns={MAKER_RAIL_SIZE}>
             {makers.map(maker => (
@@ -749,7 +746,7 @@ function MapDiscover() {
       <Sections>{sections}</Sections>
     ) : (
       <EmptyState>
-        <EmptyText>{t('maps.catalog.noMaps', 'There are no maps here yet.')}</EmptyText>
+        <EmptyText>{t('maps.catalog.noMaps', 'No maps here yet.')}</EmptyText>
       </EmptyState>
     )
   }
@@ -817,7 +814,7 @@ export function RecentMapCard({
   const { map } = recent
   const name = filterColorCodes(map.name)
   const playLabel = isLobbyHost
-    ? t('maps.page.useInMyLobby', 'Use in my lobby')
+    ? t('maps.page.useInMyLobby', 'Use in lobby')
     : t('maps.collections.createLobby', 'Create lobby')
 
   return (
@@ -875,7 +872,7 @@ export function MapMakerCard({
             <VerifiedMakerIcon
               tooltip={t(
                 'maps.discover.verifiedMakerTooltip',
-                'Staff confirmed this user made some of these maps',
+                'Staff confirmed this player as a mapmaker',
               )}
             />
           </MakerVerified>

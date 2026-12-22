@@ -1,8 +1,9 @@
 import * as React from 'react'
-import { useTranslation } from 'react-i18next'
+import { Trans, useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { MapOwnerKind } from '../gql/graphql'
+import { TransInterpolation } from '../i18n/i18next'
 import { dateTimeFormat, useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { Tooltip } from '../material/tooltip'
@@ -106,8 +107,11 @@ export function MapByline({
         <span>{t('maps.page.publishedOn', { defaultValue: 'Published {{date}}', date })}</span>
       ) : (
         <>
-          <span>{t('maps.page.publishedBy', 'Published by')}</span>
-          <ConnectedUsername userId={publisher.id} />
+          <span>
+            <Trans t={t} i18nKey='maps.page.publishedByUser'>
+              Published by <ConnectedUsername userId={publisher.id} />
+            </Trans>
+          </span>
           <span>·</span>
           <span>{date}</span>
         </>
@@ -118,21 +122,25 @@ export function MapByline({
   if (owner) {
     makerPart = (
       <>
-        <span>{t('maps.page.by', 'by')}</span>
-        <MakerName userId={owner.id} />
+        <span>
+          <Trans t={t} i18nKey='maps.page.byMaker'>
+            by <MakerName userId={owner.id} />
+          </Trans>
+        </span>
         {ownerKind === MapOwnerKind.Staff ? (
           <VerifiedMakerIcon
-            tooltip={t('maps.page.verifiedTooltip', 'Staff confirmed this user made the map')}
+            tooltip={t('maps.page.verifiedTooltip', 'Staff confirmed this player made this map')}
           />
         ) : null}
       </>
     )
   } else if (credit) {
     makerPart = (
-      <>
-        <span>{t('maps.page.by', 'by')}</span>
-        <CreditedMaker>{credit}</CreditedMaker>
-      </>
+      <span>
+        <Trans t={t} i18nKey='maps.page.byCredit'>
+          by <CreditedMaker>{{ credit } as TransInterpolation}</CreditedMaker>
+        </Trans>
+      </span>
     )
   }
 

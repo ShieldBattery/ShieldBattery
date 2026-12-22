@@ -103,7 +103,7 @@ export function MapRecentGames({
   if (loadError && !gameIds) {
     content = (
       <LoadErrorRow
-        message={t('maps.page.recentGamesError', "Couldn't load the games played on this map")}
+        message={t('maps.page.recentGamesError', "Couldn't load recent games")}
         onRetry={() => setRetries(r => r + 1)}
       />
     )
@@ -137,7 +137,7 @@ export function MapRecentGames({
         <MapSectionLabel>{t('maps.page.recentGames', 'Recent games')}</MapSectionLabel>
         {gameIds?.length ? (
           <TextButton
-            label={t('maps.page.allGames', 'All games on this map')}
+            label={t('maps.page.allGames', 'All games')}
             iconEnd='arrow_forward'
             onClick={() => push(allGamesUrl)}
           />

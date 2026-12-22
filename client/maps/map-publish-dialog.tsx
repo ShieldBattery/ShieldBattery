@@ -38,7 +38,7 @@ import {
   singleLine,
   titleSmall,
 } from '../styles/typography'
-import { joinedMessage } from './map-add-file'
+import { joinedMessage, mergedMessage } from './map-add-file'
 import { urlForMapFile } from './map-family-files'
 import { MapFileImage } from './map-image'
 import { MakeRecommendedCheckBox, useMakeRecommended } from './map-make-recommended'
@@ -537,7 +537,7 @@ function SuggestionPair({
           <PairImage>
             <MapFileImage file={file.file} name={fileName} size={256} forceAspectRatio={1} />
           </PairImage>
-          <PairLabel>{t('maps.publish.yourFile', 'Your file')}</PairLabel>
+          <PairLabel>{t('maps.publish.yourFile', 'Your upload')}</PairLabel>
           <PairName text={fileName} />
         </PairSide>
         <PairSide>
@@ -549,7 +549,7 @@ function SuggestionPair({
               forceAspectRatio={1}
             />
           </PairImage>
-          <PairLabel>{t('maps.publish.inCatalog', 'In the catalog')}</PairLabel>
+          <PairLabel>{t('maps.publish.inCatalog', 'Already published')}</PairLabel>
           <PairName text={mapName} />
         </PairSide>
       </Pair>
@@ -720,8 +720,8 @@ export function PublishDialogContents({
     body = (
       <BodyText>
         <Trans t={t} i18nKey='maps.publish.existingMap'>
-          This is the same map as <strong>{{ mapName } as TransInterpolation}</strong> and will be
-          listed with it.
+          This version is part of <strong>{{ mapName } as TransInterpolation}</strong> and will be
+          published with it.
         </Trans>
       </BodyText>
     )
@@ -730,7 +730,8 @@ export function PublishDialogContents({
     body = (
       <BodyText>
         <Trans t={t} i18nKey='maps.publish.ownPage'>
-          <strong>{{ fileName } as TransInterpolation}</strong> gets its own page in the catalog.
+          <strong>{{ fileName } as TransInterpolation}</strong> will be published with its own map
+          page.
         </Trans>
       </BodyText>
     )
@@ -771,8 +772,8 @@ export function PublishDialogContents({
       <>
         <BodyText>
           {suggestions.length
-            ? t('maps.publish.manySuggestions', 'This looks like a version of one of these maps.')
-            : t('maps.publish.whereToList', 'Where should it be listed?')}
+            ? t('maps.publish.manySuggestions', 'Is this a version of one of these maps?')
+            : t('maps.publish.whereToList', 'Where should this version be published?')}
         </BodyText>
         <SuggestionList
           suggestions={suggestions}
@@ -781,10 +782,12 @@ export function PublishDialogContents({
           noneLabel={
             suggestions.length
               ? t('maps.publish.noneOfThese', "None of these, it's a separate map")
-              : t('maps.publish.ownPageOption', 'Its own page in the catalog')
+              : t('maps.publish.ownPageOption', 'Publish as its own map')
           }
           ownedLabel={
-            ownedChoices.length ? t('maps.publish.ownedOption', 'Add to one of my maps') : undefined
+            ownedChoices.length
+              ? t('maps.publish.ownedOption', 'Add to one of your maps')
+              : undefined
           }
           disabled={sending}
           onChange={setChosen}
@@ -851,7 +854,7 @@ export function PublishDialogContents({
           <MutedText>
             {t(
               'maps.publish.needsReview',
-              "Staff will check this file's name and description before it's listed.",
+              "Staff will review this map's name and description before it's published.",
             )}
           </MutedText>
         ) : null}
@@ -971,7 +974,7 @@ export function MapPublishDialog({ fileId, selectedId, onCancel, close }: MapPub
         if (published.heldForReview) {
           message = t(
             'maps.publish.heldForReview',
-            "Sent to staff for review. It's listed once they approve it.",
+            'Sent to staff for review. It will be published once approved.',
           )
         } else if (answer.kind === MapPublishAnswerKind.Join) {
           const recommended = await makeFileRecommended(
@@ -1045,7 +1048,7 @@ export function MapFileLinkDialog({ fileId, selectedId, onCancel, close }: MapFi
   const [makeRecommended, setMakeRecommended] = useState(true)
   const [errorMessage, setErrorMessage] = useState<string>()
 
-  const title = t('maps.publish.linkTitle', 'Add to another map')
+  const title = t('maps.publish.linkTitle', 'Merge into another map')
   const reload = () => refetch({ requestPolicy: 'network-only' })
   if (!suggestions || !data?.map || !linkedFile) {
     return (
@@ -1068,8 +1071,7 @@ export function MapFileLinkDialog({ fileId, selectedId, onCancel, close }: MapFi
         <BodyText>
           {t(
             'maps.publish.noLinkSuggestions',
-            'No similar maps were found for this file. If it belongs with another map, use ' +
-              'Report a problem and staff will take a look.',
+            'No similar maps found. If this belongs with another map, use Report a problem so staff can merge them.',
           )}
         </BodyText>
       </StyledDialog>
@@ -1124,7 +1126,7 @@ export function MapFileLinkDialog({ fileId, selectedId, onCancel, close }: MapFi
           replace(urlForMapFile(moved.family, fileId))
         }
         const recommended = await makeFileRecommended(fileId, targetOwned && makeRecommended)
-        snackbarController.showSnackbar(joinedMessage({ mapName: target.name, recommended }, t))
+        snackbarController.showSnackbar(mergedMessage({ mapName: target.name, recommended }, t))
       })
       .catch(swallowNonBuiltins)
   }
@@ -1138,7 +1140,7 @@ export function MapFileLinkDialog({ fileId, selectedId, onCancel, close }: MapFi
     />,
     <TextButton
       key='link'
-      label={t('maps.publish.link', 'Add to map')}
+      label={t('maps.publish.link', 'Merge')}
       disabled={sending || !target}
       onClick={onLink}
     />,
@@ -1153,7 +1155,9 @@ export function MapFileLinkDialog({ fileId, selectedId, onCancel, close }: MapFi
           fileId={fileId}
           value={chosenValue}
           ownedLabel={
-            ownedChoices.length ? t('maps.publish.ownedOption', 'Add to one of my maps') : undefined
+            ownedChoices.length
+              ? t('maps.publish.mergeOwnedOption', 'Merge into one of your maps')
+              : undefined
           }
           disabled={sending}
           onChange={setChosen}
@@ -1220,7 +1224,7 @@ export function MapFileUnlinkDialog({
       <BodyText>
         <Trans t={t} i18nKey='maps.publish.unlinkText'>
           Remove <strong>{{ fileName } as TransInterpolation}</strong> from{' '}
-          <strong>{{ mapName } as TransInterpolation}</strong>? It becomes its own map.
+          <strong>{{ mapName } as TransInterpolation}</strong>? It will become its own map.
         </Trans>
       </BodyText>
     </StyledDialog>

@@ -200,20 +200,20 @@ describe('maps/map-add-file/addFileUnavailableText', () => {
         { kind: 'unavailable', reason: 'listedElsewhere', mapName: '\u0003Eclipse' },
         t,
       ),
-    ).toBe('This file is already published in Eclipse.')
+    ).toBe('This version is already published in Eclipse.')
     expect(
       addFileUnavailableText({ kind: 'unavailable', reason: 'inOtherMap', mapName: 'Eclipse' }, t),
-    ).toBe('This file is already part of Eclipse.')
+    ).toBe('This version is already part of Eclipse.')
   })
 })
 
 describe('maps/map-add-file/joinedMessage', () => {
   test('says whether the file became the recommended one', () => {
     expect(joinedMessage({ mapName: 'Eclipse', recommended: 'made' }, t)).toBe(
-      'Added to Eclipse as the recommended file',
+      'Added to Eclipse as the recommended version',
     )
     expect(joinedMessage({ mapName: 'Eclipse', recommended: 'failed' }, t)).toBe(
-      "Added to Eclipse, but couldn't make it recommended",
+      "Added to Eclipse, but couldn't set it as recommended",
     )
     expect(joinedMessage({ mapName: 'Eclipse', recommended: 'skipped' }, t)).toBe(
       'Added to Eclipse',
@@ -222,10 +222,10 @@ describe('maps/map-add-file/joinedMessage', () => {
 
   test('says a published file was published', () => {
     expect(joinedMessage({ mapName: 'Eclipse', recommended: 'made', published: true }, t)).toBe(
-      'Published as part of Eclipse as the recommended file',
+      'Published as the recommended version of Eclipse',
     )
     expect(joinedMessage({ mapName: 'Eclipse', recommended: 'skipped', published: true }, t)).toBe(
-      'Published as part of Eclipse',
+      'Published as a version of Eclipse',
     )
   })
 })
@@ -236,21 +236,21 @@ describe('maps/map-publish/publishErrorText', () => {
       "You've published a lot of maps today. Try again tomorrow.",
     )
     expect(publishErrorText('PROTECTED_MAP', t)).toBe(
-      "This file's map has a maker, so it can't be added to another map.",
+      "This map has a maker, so it can't be merged into another map.",
     )
     expect(publishErrorText('NOT_SUGGESTED', t)).toBe(
-      'That map is no longer suggested for this file.',
+      'That map is no longer a suggested match for this version.',
     )
     expect(publishErrorText('HAS_EXISTING_MAP', t)).toBe(
-      "This file is already part of another map, so it can't be added here.",
+      "This version is already part of another map, so it can't be added here.",
     )
-    expect(publishErrorText('BAD_REQUEST', t)).toBe('Something went wrong. Please try again later.')
-    expect(publishErrorText(undefined, t)).toBe('Something went wrong. Please try again later.')
+    expect(publishErrorText('BAD_REQUEST', t)).toBe('Something went wrong. Try again later.')
+    expect(publishErrorText(undefined, t)).toBe('Something went wrong. Try again later.')
   })
 
   test('explains why a file in a ladder map pool stays put', () => {
     expect(fileChangeErrorText('IN_LADDER_POOL', 'Failed', t)).toBe(
-      "This file is in a current or upcoming ladder map pool, so it can't be taken out of the listings or out of its map.",
+      "This version is in a current or upcoming ladder pool, so it can't be unpublished or removed from its map.",
     )
     expect(fileChangeErrorText('BAD_REQUEST', 'Failed', t)).toBe('Failed')
     expect(fileChangeErrorText(undefined, 'Failed', t)).toBe('Failed')

@@ -498,7 +498,7 @@ export function MapPicker({
       (mode === MapPickerMode.Queue && !canQueueMore) || (inCollectionMode && collection.full),
     isMarked: inCollectionMode ? map => collection.holds(map.familyId) : undefined,
     markedLabel: inCollectionMode
-      ? (collection.heldLabel ?? t('maps.picker.inThisCollection', 'In this collection'))
+      ? (collection.heldLabel ?? t('maps.picker.inThisCollection', 'In collection'))
       : undefined,
     onPickMarked: removeFromCollection
       ? (mapId, familyId, name) =>
@@ -514,7 +514,7 @@ export function MapPicker({
       title: collection.title,
     })
   } else if (mode === MapPickerMode.Queue) {
-    title = t('maps.picker.addToQueue', 'Add maps to the queue')
+    title = t('maps.picker.addToQueue', 'Add maps to queue')
   } else {
     title = t('lobbies.createLobby.selectMap', 'Select map')
   }
@@ -601,11 +601,11 @@ export function MapPicker({
           {inCollectionMode ? (
             <QueueStatus>
               {collection.full
-                ? t('maps.picker.collectionFull', 'The collection is full')
+                ? t('maps.picker.collectionFull', 'Collection is full')
                 : (collection.countLabel ??
                   t('maps.picker.collectionCount', {
-                    defaultValue: '{{count}} maps in this collection',
-                    defaultValue_one: '{{count}} map in this collection',
+                    defaultValue: '{{count}} maps in collection',
+                    defaultValue_one: '{{count}} map in collection',
                     count: collection.mapCount,
                   }))}
             </QueueStatus>
@@ -614,11 +614,11 @@ export function MapPicker({
             <QueueStatus>
               {canQueueMore
                 ? t('maps.picker.queuedCount', {
-                    defaultValue: '{{count}} maps in the queue',
-                    defaultValue_one: '{{count}} map in the queue',
+                    defaultValue: '{{count}} maps in queue',
+                    defaultValue_one: '{{count}} map in queue',
                     count: queuedMapIds?.length ?? 0,
                   })
-                : t('maps.picker.queueFull', 'The queue is full')}
+                : t('maps.picker.queueFull', 'Queue is full')}
             </QueueStatus>
           ) : null}
         </TopRow>

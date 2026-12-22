@@ -214,6 +214,7 @@ function tilesetLabel(tilesets: ReadonlyArray<Tileset>, t: TFunction) {
   } else if (tilesets.length > 1) {
     return t('maps.catalog.tilesetCount', {
       defaultValue: '{{count}} tilesets',
+      defaultValue_one: '{{count}} tileset',
       count: tilesets.length,
     })
   }
@@ -226,6 +227,7 @@ function sizesLabel(sizes: ReadonlyArray<MapSizeClass>, t: TFunction) {
   } else if (sizes.length > 1) {
     return t('maps.catalog.sizeCount', {
       defaultValue: '{{count}} sizes',
+      defaultValue_one: '{{count}} size',
       count: sizes.length,
     })
   }
@@ -308,7 +310,7 @@ function TagFilterChip({
       label={tagFilterLabel(params.tags, tagList, i18n.language, t)}
       selected={params.tags.length > 0}>
       <SelectableMenuItem
-        text={t('maps.tags.filterAny', 'Any tags')}
+        text={t('maps.tags.filterAny', 'Any tag')}
         selected={params.tags.length === 0}
         onClick={() => onFiltersChange({ tags: [] })}
       />
@@ -424,7 +426,7 @@ export function CatalogFilterRow({
       <CatalogLensControl lens={params.lens} onChange={lens => onFiltersChange({ lens })} />
       <FilterChip label={playersLabel(params.players, t)} selected={params.players !== undefined}>
         <SelectableMenuItem
-          text={t('maps.catalog.playersAny', 'Any number of players')}
+          text={t('maps.catalog.playersAny', 'Any player count')}
           selected={params.players === undefined}
           onClick={() => onFiltersChange({ players: undefined })}
         />
@@ -473,7 +475,7 @@ export function CatalogFilterRow({
       </FilterChip>
       <FilterChip label={eudLabel} selected={params.eud !== EudFilter.Any}>
         <SelectableMenuItem
-          text={t('maps.catalog.eudShow', 'Show EUD maps')}
+          text={t('maps.catalog.eudShow', 'Include EUD maps')}
           selected={params.eud === EudFilter.Any}
           onClick={() => onFiltersChange({ eud: EudFilter.Any })}
         />
@@ -497,7 +499,7 @@ export function CatalogFilterRow({
             onClick={() => onFiltersChange({ staffPick: !params.staffPick })}
           />
           <FilterChip
-            label={t('maps.page.verified', 'Verified')}
+            label={t('maps.catalog.verifiedMaker', 'Verified maker')}
             selected={params.verified}
             onClick={() => onFiltersChange({ verified: !params.verified })}
           />
@@ -954,7 +956,7 @@ function CatalogEmptyState({
   } else if (listing === MapListing.Starred) {
     text = t('maps.catalog.noStarredMaps', 'Star a map to keep it here.')
   } else {
-    text = t('maps.catalog.noMaps', 'There are no maps here yet.')
+    text = t('maps.catalog.noMaps', 'No maps here yet.')
   }
 
   return (

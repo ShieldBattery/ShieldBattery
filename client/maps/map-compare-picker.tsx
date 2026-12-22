@@ -248,7 +248,7 @@ export function MapComparePicker({
     <Root className={className}>
       <TextField
         ref={inputRef}
-        label={t('maps.familySearch.search', 'Search maps, or paste a map link')}
+        label={t('maps.familySearch.search', 'Search maps or paste a link')}
         dense={true}
         allowErrors={false}
         hasClearButton={true}
@@ -321,7 +321,7 @@ function FilesGroup({
     <Group>
       <GroupLabel>
         {t('maps.compare.filesOf', {
-          defaultValue: 'Files of {{mapName}}',
+          defaultValue: 'Versions of {{mapName}}',
           mapName: filterColorCodes(family.name),
         })}
       </GroupLabel>
@@ -361,7 +361,7 @@ function FilesGroup({
           } else if (file.id === otherFileId) {
             return (
               <StaticRow key={file.id} $dimmed={true}>
-                {row(t('maps.compare.onOtherSide', 'On the other side'))}
+                {row(t('maps.compare.onOtherSide', 'Already selected'))}
               </StaticRow>
             )
           } else {

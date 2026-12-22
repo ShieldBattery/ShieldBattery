@@ -150,7 +150,7 @@ export function collectionSubtitle(
           ].join(' · ')
         : count
     case MapCollectionKind.Staff:
-      return [t('maps.collections.bySbStaff', 'by SB staff'), count].join(' · ')
+      return [t('maps.collections.bySbStaff', 'by staff'), count].join(' · ')
     case MapCollectionKind.LadderPool:
       return collection.pool
         ? [poolDatesText(collection.pool, formatDate, t), count].join(' · ')
@@ -193,7 +193,7 @@ export type CollectionChange =
 export function collectionErrorText(code: unknown, change: CollectionChange, t: TFunction): string {
   switch (code) {
     case 'FORBIDDEN':
-      return t('maps.collections.errorForbidden', "You can't change this collection.")
+      return t('maps.collections.errorForbidden', "You can't edit this collection.")
     case 'NOT_FOUND':
       return change === 'add' || change === 'remove' || change === 'move'
         ? t('maps.collections.errorMapNotFound', "This map or collection doesn't exist anymore.")
@@ -202,13 +202,13 @@ export function collectionErrorText(code: unknown, change: CollectionChange, t: 
       return t('maps.collections.errorLoggedOut', 'Log in to do that.')
     case 'INVALID_TITLE':
       return t('maps.collections.errorInvalidTitle', {
-        defaultValue: 'The title must be {{min}} to {{max}} characters on one line.',
+        defaultValue: 'Title must be {{min}} to {{max}} characters on a single line.',
         min: MIN_COLLECTION_TITLE_LENGTH,
         max: MAX_COLLECTION_TITLE_LENGTH,
       })
     case 'INVALID_DESCRIPTION':
       return t('maps.collections.errorInvalidDescription', {
-        defaultValue: 'The description can be at most {{max}} characters.',
+        defaultValue: 'Description must be {{max}} characters or fewer.',
         max: MAX_COLLECTION_DESCRIPTION_LENGTH,
       })
     case 'DUPLICATE_TITLE':
@@ -218,12 +218,12 @@ export function collectionErrorText(code: unknown, change: CollectionChange, t: 
       )
     case 'TOO_MANY_COLLECTIONS':
       return t('maps.collections.errorTooManyCollections', {
-        defaultValue: 'You can have at most {{max}} collections.',
+        defaultValue: "You've reached the limit of {{max}} collections.",
         max: 100,
       })
     case 'COLLECTION_FULL':
       return t('maps.collections.errorFull', {
-        defaultValue: 'A collection can hold at most {{max}} maps.',
+        defaultValue: 'Collections can hold up to {{max}} maps.',
         max: MAX_COLLECTION_MAPS,
       })
     case 'EMAIL_UNVERIFIED':
@@ -233,7 +233,7 @@ export function collectionErrorText(code: unknown, change: CollectionChange, t: 
       )
     case 'RESTRICTED':
       return change === 'report'
-        ? t('maps.report.restricted', 'You are currently restricted from reporting.')
+        ? t('maps.report.restricted', "You're restricted from sending reports.")
         : t(
             'maps.collections.errorPublishingRestricted',
             "You're restricted from publishing maps, so you can't make collections public.",
@@ -241,24 +241,21 @@ export function collectionErrorText(code: unknown, change: CollectionChange, t: 
     case 'RESTRICTED_NAME':
       return t(
         'maps.collections.errorRestrictedName',
-        "The title or description has a word that isn't allowed in public collections.",
+        "The title or description contains a word that isn't allowed in public collections.",
       )
     case 'HIDDEN':
       return t(
         'maps.collections.errorHidden',
-        "Staff hid this collection, so it can't be made public or private.",
+        "Staff hid this collection, so its visibility can't be changed.",
       )
     case 'TOO_MANY_SAVES':
       return t('maps.collections.errorTooManySaves', {
-        defaultValue: 'You can save at most {{max}} collections.',
+        defaultValue: "You've reached the limit of {{max}} saved collections.",
         max: 500,
       })
     case 'RATE_LIMITED':
-      return t(
-        'maps.report.rateLimited',
-        "You've sent too many reports recently. Please try again later.",
-      )
+      return t('maps.report.rateLimited', "You've sent too many reports recently. Try again later.")
     default:
-      return t('maps.collections.error', 'Something went wrong. Please try again later.')
+      return t('maps.collections.error', 'Something went wrong. Try again later.')
   }
 }

@@ -116,13 +116,14 @@ export function MapDelistDialog({
           )
           return
         }
-        let message = 'Delisted'
+        const done = listed ? 'Delisted' : 'Publishing blocked'
+        let message = done
         if (reportId) {
           try {
             await setReportStatus(reportId, MapFamilyReportStatus.Resolved)
-            message = 'Delisted and resolved the report'
+            message = `${done}, and the report is resolved`
           } catch (err) {
-            message = `Delisted, but couldn't resolve the report: ${(err as Error).message}`
+            message = `${done}, but couldn't resolve the report: ${(err as Error).message}`
           }
         }
         close()
@@ -135,7 +136,7 @@ export function MapDelistDialog({
     <TextButton key='cancel' label='Cancel' disabled={sending} onClick={onCancel} />,
     <TextButton
       key='delist'
-      label='Delist'
+      label={listed ? 'Delist' : 'Block publishing'}
       disabled={sending || noteTooLong(note)}
       onClick={onDelist}
     />,
@@ -143,7 +144,7 @@ export function MapDelistDialog({
 
   return (
     <StyledDialog
-      title={`Delist ${filterColorCodes(name).trim()}?`}
+      title={`${listed ? 'Delist' : 'Block publishing of'} ${filterColorCodes(name).trim()}?`}
       buttons={buttons}
       onCancel={onCancel}
       showCloseButton={true}>
@@ -151,8 +152,8 @@ export function MapDelistDialog({
         {errorMessage ? <ErrorText>{errorMessage}</ErrorText> : null}
         <Text>
           {listed
-            ? 'Takes this file out of the listings. Only staff can list it again.'
-            : "Players won't be able to publish this file."}
+            ? 'Takes this version out of the public maps. Only staff can list it again.'
+            : "Players won't be able to publish this version."}
         </Text>
         <TextField
           label={listed ? 'Note for the publisher (optional)' : 'Note (optional)'}

@@ -2,14 +2,14 @@ import { TFunction } from 'i18next'
 import { MapPublishBlockedReason } from '../gql/graphql'
 
 export function publishGenericErrorText(t: TFunction): string {
-  return t('maps.publish.error', 'Something went wrong. Please try again later.')
+  return t('maps.publish.error', 'Something went wrong. Try again later.')
 }
 
 /** Says why the current user can't publish a file. */
 export function publishBlockedReasonText(reason: MapPublishBlockedReason, t: TFunction): string {
   switch (reason) {
     case MapPublishBlockedReason.AlreadyListed:
-      return t('maps.publish.alreadyListed', 'This file is already published.')
+      return t('maps.publish.alreadyListed', 'This version is already published.')
     case MapPublishBlockedReason.Restricted:
       return t('maps.publish.restricted', "You're restricted from publishing maps.")
     case MapPublishBlockedReason.EmailUnverified:
@@ -20,16 +20,16 @@ export function publishBlockedReasonText(reason: MapPublishBlockedReason, t: TFu
         "You've published a lot of maps today. Try again tomorrow.",
       )
     case MapPublishBlockedReason.NotInLibrary:
-      return t('maps.publish.notInLibrary', 'Add this file to your maps to publish it.')
+      return t('maps.publish.notInLibrary', 'Add this map to Your maps before publishing it.')
     case MapPublishBlockedReason.EmptyName:
-      return t('maps.publish.emptyName', "This file has no name, so it can't be published.")
+      return t('maps.publish.emptyName', "This map has no name, so it can't be published.")
     case MapPublishBlockedReason.StaffDelisted:
       return t(
         'maps.publish.staffDelisted',
-        "Staff took this file out of the listings, so it can't be published.",
+        "Staff removed this version from public maps, so it can't be published.",
       )
     case MapPublishBlockedReason.MapLocked:
-      return t('maps.publish.mapLocked', "Only this map's maker can publish files to it.")
+      return t('maps.publish.mapLocked', "Only this map's maker can add versions to it.")
     default:
       reason satisfies never
       return publishGenericErrorText(t)
@@ -39,7 +39,7 @@ export function publishBlockedReasonText(reason: MapPublishBlockedReason, t: TFu
 export function protectedMapText(t: TFunction): string {
   return t(
     'maps.publish.protectedMap',
-    "This file's map has a maker, so it can't be added to another map.",
+    "This map has a maker, so it can't be merged into another map.",
   )
 }
 
@@ -47,14 +47,14 @@ export function protectedMapText(t: TFunction): string {
 export function inLadderPoolText(t: TFunction): string {
   return t(
     'maps.publish.inLadderPool',
-    "This file is in a current or upcoming ladder map pool, so it can't be taken out of the listings or out of its map.",
+    "This version is in a current or upcoming ladder pool, so it can't be unpublished or removed from its map.",
   )
 }
 
 function tooManyMovesText(t: TFunction): string {
   return t(
     'maps.publish.tooManyMoves',
-    "You've moved a lot of files between maps. Try again in an hour.",
+    "You've moved too many versions between maps recently. Try again in an hour.",
   )
 }
 
@@ -83,16 +83,16 @@ function isBlockedReason(code: unknown): code is MapPublishBlockedReason {
  */
 export function publishErrorText(code: unknown, t: TFunction, sentTags = false): string {
   if (code === 'TAG_LOCKED') {
-    return t(
-      'maps.publish.tagLocked',
-      'This map has a tag set by staff or its maker that your tags would remove.',
-    )
+    return t('maps.publish.tagLocked', "You can't remove tags set by staff or the map's maker.")
   } else if (sentTags && code === 'BAD_REQUEST') {
     return t('maps.publish.badTags', "These tags can't be used on this map.")
   } else if (sentTags && code === 'FORBIDDEN') {
-    return t('maps.publish.tagsHaveMaker', "Someone else is this map's maker, who sets its tags.")
+    return t('maps.publish.tagsHaveMaker', "Only this map's maker can edit its tags.")
   } else if (code === 'NOT_SUGGESTED') {
-    return t('maps.publish.notSuggested', 'That map is no longer suggested for this file.')
+    return t(
+      'maps.publish.notSuggested',
+      'That map is no longer a suggested match for this version.',
+    )
   } else if (isBlockedReason(code)) {
     return publishBlockedReasonText(code, t)
   } else if (code === 'PROTECTED_MAP') {
@@ -102,7 +102,7 @@ export function publishErrorText(code: unknown, t: TFunction, sentTags = false):
   } else if (code === 'HAS_EXISTING_MAP') {
     return t(
       'maps.publish.hasExistingMap',
-      "This file is already part of another map, so it can't be added here.",
+      "This version is already part of another map, so it can't be added here.",
     )
   } else {
     return publishGenericErrorText(t)
@@ -135,25 +135,25 @@ const DIFFERENT_TRIGGERS_SIMILARITY = 0.5
 export function publishEvidenceText(evidence: PublishEvidence, t: TFunction): string {
   const parts: string[] = []
   if (evidence.similarity >= SAME_TERRAIN_SIMILARITY) {
-    parts.push(t('maps.publish.sameTerrain', 'same terrain'))
+    parts.push(t('maps.publish.sameTerrain', 'Same terrain'))
   } else {
     // Rounded down, so files that aren't the same never read as 100%. The small bias keeps
     // floating point error (0.29 * 100 = 28.999…) from taking a whole percent off.
     const percent = Math.floor(evidence.similarity * 100 + 1e-9)
-    parts.push(t('maps.publish.terrainPercent', '{{percent}}% same terrain', { percent }))
+    parts.push(t('maps.publish.terrainPercent', '{{percent}}% matching terrain', { percent }))
   }
   if (evidence.sameResources) {
-    parts.push(t('maps.publish.sameResources', 'same resources'))
+    parts.push(t('maps.publish.sameResources', 'Same resources'))
   }
   if (!evidence.sameKind) {
-    parts.push(t('maps.publish.differentKind', 'different game type'))
+    parts.push(t('maps.publish.differentKind', 'Different map type'))
   }
   const triggers = evidence.triggerSimilarity
   if (triggers !== null && triggers !== undefined) {
     if (triggers >= SAME_TRIGGERS_SIMILARITY) {
-      parts.push(t('maps.publish.sameTriggers', 'same triggers'))
+      parts.push(t('maps.publish.sameTriggers', 'Same triggers'))
     } else if (triggers < DIFFERENT_TRIGGERS_SIMILARITY) {
-      parts.push(t('maps.publish.differentTriggers', 'different triggers'))
+      parts.push(t('maps.publish.differentTriggers', 'Different triggers'))
     }
   }
   return parts.join(' · ')

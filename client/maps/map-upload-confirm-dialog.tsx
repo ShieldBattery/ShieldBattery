@@ -46,6 +46,7 @@ export function MapUploadConfirmDialog({
     <StyledDialog
       title={t('maps.catalog.uploadConfirmTitle', {
         defaultValue: 'Upload {{count}} maps?',
+        defaultValue_one: 'Upload {{count}} map?',
         count,
       })}
       buttons={buttons}
@@ -53,7 +54,7 @@ export function MapUploadConfirmDialog({
       <BodyText>
         {t(
           'maps.catalog.uploadConfirmText',
-          "They'll upload one at a time and land in your maps as private.",
+          "They'll be added to Your maps, and stay unlisted until you publish them.",
         )}
       </BodyText>
     </StyledDialog>

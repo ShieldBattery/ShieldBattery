@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
-import { useTranslation } from 'react-i18next'
+import { Trans, useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { useQuery } from 'urql'
 import { Link, useRoute } from 'wouter'
@@ -250,7 +250,7 @@ export function MapCollectionPageRoute() {
     return (
       <MapCatalogFrame tab={MapCatalogTab.Collections}>
         <NotFoundText>
-          {t('maps.collections.notFound', 'This collection could not be found.')}
+          {t('maps.collections.notFound', "This collection couldn't be found.")}
         </NotFoundText>
       </MapCatalogFrame>
     )
@@ -321,7 +321,7 @@ function MapCollectionPage({ id }: { id: MapCollectionId }) {
   } else if (!collection) {
     content = (
       <NotFoundText>
-        {t('maps.collections.notFound', 'This collection could not be found.')}
+        {t('maps.collections.notFound', "This collection couldn't be found.")}
       </NotFoundText>
     )
   } else {
@@ -520,7 +520,7 @@ function CollectionHeader({
 
   let kindChip: string | undefined
   if (collection.kind === MapCollectionKind.Staff) {
-    kindChip = t('maps.collections.curatedByStaff', 'Curated by SB staff')
+    kindChip = t('maps.collections.curatedByStaff', 'Curated by staff')
   } else if (collection.kind === MapCollectionKind.LadderPool) {
     kindChip = t('maps.collections.ladderPool', 'Ladder pool')
   } else if (isOwner) {
@@ -549,8 +549,11 @@ function CollectionHeader({
         <Title>{title}</Title>
         {collection.kind === MapCollectionKind.User && !isOwner && collection.owner ? (
           <Byline>
-            <span>{t('maps.page.by', 'by')}</span>
-            <ConnectedUsername userId={collection.owner.id} />
+            <span>
+              <Trans t={t} i18nKey='maps.collections.byUser'>
+                by <ConnectedUsername userId={collection.owner.id} />
+              </Trans>
+            </span>
           </Byline>
         ) : null}
         {collection.description ? <Description>{collection.description}</Description> : null}
@@ -569,8 +572,8 @@ function CollectionHeader({
           <Notice>
             <MaterialIcon icon='lock' size={20} />
             {t('maps.collections.unlistedNotice', {
-              defaultValue: "Only you can see {{count}} maps here that aren't published",
-              defaultValue_one: "Only you can see {{count}} map here that isn't published",
+              defaultValue: '{{count}} unlisted maps here are only visible to you.',
+              defaultValue_one: '{{count}} unlisted map here is only visible to you.',
               count: unlistedCount,
             })}
           </Notice>
@@ -633,10 +636,8 @@ function PoolDetails({ pool }: { pool: NonNullable<PageCollection['pool']> }) {
       {hasVetoes(pool.matchmakingType) && pool.maxVetoCount > 0 ? (
         <MetaLine>
           {t('maps.collections.poolVetoes', {
-            defaultValue:
-              'Players can veto up to {{count}} of these maps in their matchmaking preferences.',
-            defaultValue_one:
-              'Players can veto {{count}} of these maps in their matchmaking preferences.',
+            defaultValue: 'You can veto up to {{count}} of these maps in matchmaking preferences.',
+            defaultValue_one: 'You can veto {{count}} of these maps in matchmaking preferences.',
             count: pool.maxVetoCount,
           })}
         </MetaLine>
@@ -757,7 +758,7 @@ function CollectionActions({
   } else if (downloadProgress) {
     downloadStatus = t(
       'maps.collections.downloadProgress',
-      'Downloading maps: {{done}} of {{total}}',
+      'Downloading {{done}} of {{total}} maps…',
       {
         done: downloadProgress.done,
         total: downloadProgress.total,
@@ -1127,7 +1128,7 @@ function CollectionRows({
               'maps.collections.noMapSearchMatches',
               'No maps in this collection match your search.',
             )
-          : t('maps.collections.empty', 'There are no maps here yet.')}
+          : t('maps.collections.empty', 'No maps in this collection yet.')}
       </EmptyText>
     )
   }
@@ -1379,7 +1380,7 @@ function CollectionMapRow({
                     key={type}
                     text={t(
                       'maps.thumbnail.mapPoolChipTooltip',
-                      'In the current {{mode}} ladder map pool',
+                      'In the current {{mode}} ladder pool',
                       { mode: label },
                     )}
                     position='top'

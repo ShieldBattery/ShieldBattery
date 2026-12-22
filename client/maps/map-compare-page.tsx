@@ -18,6 +18,7 @@ import { useHasAnyPermission } from '../admin/admin-permissions'
 import { useOverflowingElement } from '../dom/overflowing-element'
 import { FragmentType, graphql, useFragment } from '../gql'
 import { MapChange, MapStartLocationChangeKind } from '../gql/graphql'
+import { listFormat, useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { LoadErrorRow } from '../lists/load-error-row'
 import { IconButton } from '../material/button'
@@ -208,9 +209,16 @@ function formatPercent(share: number): number {
 
 function terrainSimilarityText(t: TFunction, similarity: number) {
   return t('maps.compare.terrainSimilarity', {
-    defaultValue: '{{percent}}% of the walkable terrain is the same',
+    defaultValue: '{{percent}}% of walkable terrain matches',
     percent: formatPercent(similarity),
   })
+}
+
+const changeListFormat = listFormat({ type: 'unit', style: 'short' })
+
+/** The name of a trigger action as words: "CreateUnit" becomes "Create Unit". */
+function triggerActionText(action: string): string {
+  return action.replace(/([a-z])([A-Z])/g, '$1 $2')
 }
 
 function describeChange(
@@ -219,6 +227,7 @@ function describeChange(
   a: CompareSide,
   b: CompareSide,
   comparison: ComparisonDetails,
+  lists: Intl.ListFormat,
 ): ChangeEntry {
   switch (change) {
     case MapChange.Name:
@@ -236,7 +245,7 @@ function describeChange(
     case MapChange.Dimensions:
       return {
         key: change,
-        label: t('maps.compare.dimensions', 'Dimensions'),
+        label: t('maps.compare.dimensions', 'Size'),
         lines: [
           beforeAfter(t, `${a.file.width}×${a.file.height}`, `${b.file.width}×${b.file.height}`),
         ],
@@ -256,7 +265,7 @@ function describeChange(
     case MapChange.PlayerCount:
       return {
         key: change,
-        label: t('maps.compare.playerCount', 'Player slots'),
+        label: t('maps.compare.playerCount', 'Players'),
         lines: [beforeAfter(t, a.playerCount, b.playerCount)],
       }
     case MapChange.Forces:
@@ -268,7 +277,7 @@ function describeChange(
     case MapChange.Eud:
       return {
         key: change,
-        label: t('maps.compare.eud', 'Uses EUDs'),
+        label: t('maps.compare.eud', 'EUD'),
         lines: [beforeAfter(t, yesNo(t, a.file.isEud), yesNo(t, b.file.isEud))],
       }
     case MapChange.UmsActions: {
@@ -281,7 +290,7 @@ function describeChange(
         lines.push(
           t('maps.compare.umsActionsAdded', {
             defaultValue: 'Added: {{actions}}',
-            actions: added.join(', '),
+            actions: lists.format(added.map(triggerActionText)),
           }),
         )
       }
@@ -289,7 +298,7 @@ function describeChange(
         lines.push(
           t('maps.compare.umsActionsRemoved', {
             defaultValue: 'Removed: {{actions}}',
-            actions: removed.join(', '),
+            actions: lists.format(removed.map(triggerActionText)),
           }),
         )
       }
@@ -298,7 +307,7 @@ function describeChange(
     case MapChange.TriggerCount:
       return {
         key: change,
-        label: t('maps.compare.triggerCount', 'Trigger count'),
+        label: t('maps.compare.triggerCount', 'Triggers'),
         lines: [
           beforeAfter(t, a.file.analysis?.triggerCount ?? 0, b.file.analysis?.triggerCount ?? 0),
         ],
@@ -312,17 +321,17 @@ function describeChange(
           switch (s.kind) {
             case MapStartLocationChangeKind.Moved:
               return t('maps.compare.startMoved', {
-                defaultValue: 'Player {{player}} start moved',
+                defaultValue: 'Player {{player}} moved',
                 player,
               })
             case MapStartLocationChangeKind.Added:
               return t('maps.compare.startAdded', {
-                defaultValue: 'Player {{player}} start added',
+                defaultValue: 'Player {{player}} added',
                 player,
               })
             case MapStartLocationChangeKind.Removed:
               return t('maps.compare.startRemoved', {
-                defaultValue: 'Player {{player}} start removed',
+                defaultValue: 'Player {{player}} removed',
                 player,
               })
             default:
@@ -352,14 +361,14 @@ function describeChange(
       }
       return {
         key: change,
-        label: t('maps.compare.bases', 'Resource bases'),
-        lines: parts.length ? [parts.join(', ')] : [],
+        label: t('maps.compare.bases', 'Bases'),
+        lines: parts.length ? [lists.format(parts)] : [],
       }
     }
     case MapChange.Terrain:
       return {
         key: change,
-        label: t('maps.compare.terrainChanged', 'Terrain shape changed'),
+        label: t('maps.compare.terrainChanged', 'Terrain changed'),
         lines:
           comparison.terrainSimilarity != null
             ? [terrainSimilarityText(t, comparison.terrainSimilarity)]
@@ -390,7 +399,7 @@ export function MapComparePageRoute() {
   if (!match || (params.a && !a) || (params.b && !b)) {
     return (
       <CenteredContentContainer>
-        <NotFoundText>{t('maps.compare.notFound', 'These maps could not be found.')}</NotFoundText>
+        <NotFoundText>{t('maps.compare.notFound', "These maps couldn't be found.")}</NotFoundText>
       </CenteredContentContainer>
     )
   }
@@ -696,7 +705,7 @@ function viewLabel(t: TFunction, view: MapCompareView): string {
     case MapCompareView.Highlight:
       return t('maps.compare.viewHighlight', 'Highlight')
     case MapCompareView.Subtract:
-      return t('maps.compare.viewSubtract', 'Subtract')
+      return t('maps.compare.viewSubtract', 'Difference')
     default:
       return view satisfies never
   }
@@ -752,14 +761,14 @@ function TwoMapCompare({ a, b }: { a: SbMapId; b: SbMapId }) {
     content = (
       <NotFoundText>
         <LoadErrorRow
-          message={t('maps.compare.loadError', "Couldn't compare these maps.")}
+          message={t('maps.compare.loadError', "Couldn't compare these maps")}
           onRetry={() => reexecuteQuery({ requestPolicy: 'network-only' })}
         />
       </NotFoundText>
     )
   } else if (data) {
     content = (
-      <NotFoundText>{t('maps.compare.notFound', 'These maps could not be found.')}</NotFoundText>
+      <NotFoundText>{t('maps.compare.notFound', "These maps couldn't be found.")}</NotFoundText>
     )
   } else {
     content = <LoadingDotsArea />
@@ -786,6 +795,7 @@ function CompareBody({
   const bTiles = useMapTileSource(b.id)
   const showCompare = useShowCompare()
   const viewTransform = useViewTransform()
+  const lists = useFormat(changeListFormat)
   const [viewParam, setViewParam] = useLocationSearchParam('view')
   const [showSpawns, setShowSpawns] = useState(true)
   const [showTerrainChanges, setShowTerrainChanges] = useState(false)
@@ -797,15 +807,15 @@ function CompareBody({
   const view = views.includes(requestedView) ? requestedView : MapCompareView.Split
 
   const gameplay = GAMEPLAY_CHANGES.filter(c => details.changes.includes(c)).map(c =>
-    describeChange(t, c, a, b, details),
+    describeChange(t, c, a, b, details, lists),
   )
   const technical = details.changes
     .filter(c => !GAMEPLAY_CHANGES.includes(c))
-    .map(c => describeChange(t, c, a, b, details))
+    .map(c => describeChange(t, c, a, b, details, lists))
 
   const terrainToggleLabel = showTerrainChanges
-    ? t('maps.compare.hideOnMap', 'Hide on the map')
-    : t('maps.compare.showOnMap', 'Show on the map')
+    ? t('maps.compare.hideOnMap', 'Hide terrain changes')
+    : t('maps.compare.showOnMap', 'Show terrain changes')
   const terrainToggle = terrainChanges ? (
     <Tooltip text={terrainToggleLabel} position='bottom' tabIndex={-1}>
       <IconButton
@@ -821,7 +831,7 @@ function CompareBody({
     <>
       <Controls>
         <SegmentedButtonGroup
-          ariaLabel={t('maps.compare.view', 'How to compare')}
+          ariaLabel={t('maps.compare.view', 'Comparison view')}
           segments={views.map(v => ({ value: v, label: viewLabel(t, v) }))}
           value={view}
           onChange={v => setViewParam(v === MapCompareView.Split ? '' : v)}
@@ -836,8 +846,7 @@ function CompareBody({
           <NoteText>
             {t(
               'maps.compare.differentSizes',
-              'These maps are different sizes, so they line up at the top left and the pixel views ' +
-                "aren't available.",
+              "These maps are different sizes, so they align at the top left and Highlight and Difference views aren't available.",
             )}
           </NoteText>
         )}
@@ -895,7 +904,7 @@ function CompareBody({
             </ChangeList>
           ) : (
             <EmptyText>
-              {t('maps.compare.noGameplayChanges', 'No changes to terrain, bases or spawns found.')}
+              {t('maps.compare.noGameplayChanges', 'No gameplay changes found.')}
             </EmptyText>
           )}
           {technical.length ? (
@@ -941,7 +950,7 @@ function CompareLayout({
       .writeText(url.toString())
       .then(() => snackbarController.showSnackbar(t('maps.page.linkCopied', 'Link copied')))
       .catch(() =>
-        snackbarController.showSnackbar(t('maps.page.linkCopyError', "Couldn't copy the link")),
+        snackbarController.showSnackbar(t('maps.page.linkCopyError', "Couldn't copy link")),
       )
   }
 
@@ -999,7 +1008,7 @@ function MapHeader({
     'bottom',
   )
   const [open, openPicker, closePicker] = usePopoverController({ refreshAnchorPos })
-  const openPageLabel = t('maps.compare.openMapPage', 'Open map page')
+  const openPageLabel = t('maps.compare.openMapPage', 'View map')
   const buttonRef = useRef<HTMLButtonElement>(null)
   const buttonMultiRef = useMultiplexRef(anchorRef, buttonRef)
   const [nameRef, nameOverflowing] = useOverflowingElement<HTMLSpanElement>()
@@ -1073,14 +1082,14 @@ function OneMapCompare({ a }: { a: SbMapId }) {
     return (
       <NotFoundText>
         <LoadErrorRow
-          message={t('maps.compare.loadMapError', "Couldn't load this map.")}
+          message={t('maps.compare.loadMapError', "Couldn't load this map")}
           onRetry={() => reexecuteQuery({ requestPolicy: 'network-only' })}
         />
       </NotFoundText>
     )
   } else if (data) {
     return (
-      <NotFoundText>{t('maps.compare.notFound', 'These maps could not be found.')}</NotFoundText>
+      <NotFoundText>{t('maps.compare.notFound', "These maps couldn't be found.")}</NotFoundText>
     )
   } else {
     return <LoadingDotsArea />
@@ -1144,7 +1153,9 @@ function NoMapCompare() {
             <MapComparePicker autoFocus={true} onPick={fileId => showCompare(fileId)} />
           </PickerCard>
           <EmptyViewer>
-            <EmptyText>{t('maps.compare.chooseTwo', 'Choose two maps to compare')}</EmptyText>
+            <EmptyText>
+              {t('maps.compare.chooseTwo', 'Pick a map on the left to start comparing.')}
+            </EmptyText>
           </EmptyViewer>
         </Panes>
       }

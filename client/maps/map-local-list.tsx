@@ -87,7 +87,7 @@ const StatusLine = styled.div`
 function rootLabel(root: string, t: TFunction): string | undefined {
   switch (root) {
     case LocalMapRoot.Install:
-      return t('maps.local.installFolder', 'StarCraft install')
+      return t('maps.local.installFolder', 'StarCraft folder')
     case LocalMapRoot.Documents:
       return t('maps.local.documentsFolder', 'Documents')
     default:
@@ -123,9 +123,9 @@ function IndexingLine({ progress }: { progress: LocalMapIndexProgress | undefine
     <StatusLine>
       <MaterialIcon icon='sync' size={20} />
       {progress.phase === 'scanning'
-        ? t('maps.local.scanning', 'Looking for maps on this PC…')
+        ? t('maps.local.scanning', 'Scanning for maps…')
         : t('maps.local.indexing', {
-            defaultValue: 'Reading maps on this PC… {{done}} of {{total}}',
+            defaultValue: 'Reading maps… {{done}} of {{total}}',
             done: progress.done,
             total: progress.total,
           })}
@@ -259,7 +259,7 @@ function LocalMapListContent(props: LocalMapListProps) {
     if (!firstPage.ok) {
       files = (
         <EmptyState>
-          <EmptyText>{t('maps.local.loadError', "Couldn't read the maps on this PC.")}</EmptyText>
+          <EmptyText>{t('maps.local.loadError', "Couldn't read maps on this PC.")}</EmptyText>
         </EmptyState>
       )
     } else if (firstPage.value.total === 0) {
@@ -267,11 +267,11 @@ function LocalMapListContent(props: LocalMapListProps) {
       if (narrowed) {
         text = t('maps.catalog.noMatches', 'No maps match these filters.')
       } else if (status.ok && status.value.totalIndexed === 0 && !progress) {
-        text = t('maps.local.noMapFiles', 'No map files were found in your StarCraft map folders.')
+        text = t('maps.local.noMapFiles', 'No map files found in your StarCraft map folders.')
       } else if (inFolders) {
-        text = t('maps.local.emptyFolder', 'There are no maps directly in this folder.')
+        text = t('maps.local.emptyFolder', 'No maps in this folder.')
       } else {
-        text = t('maps.catalog.noMaps', 'There are no maps here yet.')
+        text = t('maps.catalog.noMaps', 'No maps here yet.')
       }
       // A folder holding only subfolders is no reason for an empty state
       const hasSubfolders = folders?.ok && folders.value.length > 0
@@ -311,7 +311,7 @@ function LocalMapListContent(props: LocalMapListProps) {
           <MaterialIcon icon='info' size={20} />
           {t(
             'maps.local.noInstallFolder',
-            'Set your StarCraft folder in Settings to include the maps in its Maps folder.',
+            'Set your StarCraft path in Settings to include maps from your install folder.',
           )}
         </StatusLine>
       ) : null}
@@ -320,13 +320,11 @@ function LocalMapListContent(props: LocalMapListProps) {
         {props.pick
           ? t(
               'maps.local.pickUploadsNote',
-              'Picking a map from this PC uploads it to ShieldBattery the first time, so the ' +
-                'other players can download it.',
+              'Selecting a map uploads it to ShieldBattery the first time so other players can download it.',
             )
           : t(
               'maps.local.openUploadsNote',
-              'Opening a map from this PC uploads it to ShieldBattery the first time, adding it ' +
-                'to Your maps.',
+              'Opening a map uploads it to ShieldBattery the first time and adds it to Your maps.',
             )}
       </StatusLine>
       {inFolders ? <FolderBreadcrumb crumbs={crumbs} onNavigate={onFolderChange} /> : null}

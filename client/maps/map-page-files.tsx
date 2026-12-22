@@ -549,7 +549,7 @@ function FileRow({
   const recommendedLabel = t('maps.files.recommended', 'Recommended')
   let recommendedDetail = t(
     'maps.files.recommendedTooltip',
-    'The file players get when they pick this map',
+    'The version players get when they pick this map',
   )
   if (canManageMaps) {
     // Admin-only details, so they aren't translated
@@ -625,7 +625,7 @@ function FileRow({
   } else if (reserveMenuSpace) {
     menu = <MenuSpacer />
   }
-  const compareLabel = t('maps.files.compareWithRecommended', 'Compare with the recommended file')
+  const compareLabel = t('maps.files.compareWithRecommended', 'Compare with recommended version')
   return (
     <Row
       $selected={isSelected}
@@ -731,7 +731,7 @@ function FileMenu({
           throw new Error(result.error?.graphQLErrors[0]?.message ?? result.error?.message)
         }
         snackbarController.showSnackbar(
-          t('maps.files.recommendedChanged', 'Recommended file is now {{fileName}}', {
+          t('maps.files.recommendedChanged', 'Recommended version is now {{fileName}}', {
             fileName: labelOf(result.data.mapFamilySetDefault.current),
           }),
         )
@@ -739,8 +739,8 @@ function FileMenu({
       .catch((err: Error) => {
         snackbarController.showSnackbar(
           staff
-            ? `Couldn't change the recommended file: ${err.message}`
-            : t('maps.files.recommendError', "Couldn't change the recommended file"),
+            ? `Couldn't change the recommended version: ${err.message}`
+            : t('maps.files.recommendError', "Couldn't change the recommended version"),
         )
       })
   }
@@ -752,7 +752,7 @@ function FileMenu({
           snackbarController.showSnackbar(
             fileChangeErrorText(
               result.error ? errorCode(result.error) : undefined,
-              t('maps.publish.unlinkError', "Couldn't remove the file from this map"),
+              t('maps.publish.unlinkError', "Couldn't remove this version from the map"),
               t,
             ),
           )
@@ -779,10 +779,10 @@ function FileMenu({
     switch (kind) {
       case 'makeRecommended':
         return {
-          text: t('maps.files.makeRecommended', 'Make recommended'),
+          text: t('maps.files.makeRecommended', 'Set as recommended'),
           secondaryText: canBeDefault
             ? undefined
-            : t('maps.files.unlistedCantBeRecommended', 'Unlisted files can’t be recommended'),
+            : t('maps.files.unlistedCantBeRecommended', "Unlisted versions can't be recommended"),
           disabled: !canBeDefault,
           onClick: makeRecommended,
         }
@@ -805,7 +805,7 @@ function FileMenu({
         }
     }
   })
-  const menuLabel = staff ? 'File actions' : t('maps.files.fileActions', 'File actions')
+  const menuLabel = staff ? 'Version actions' : t('maps.files.fileActions', 'Version actions')
 
   return (
     <>

@@ -104,7 +104,7 @@ describe('maps/map-collection-text', () => {
         formatDate,
         t,
       ),
-    ).toBe('by SB staff · 8 maps')
+    ).toBe('by staff · 8 maps')
   })
 
   test('dates ladder pools', () => {
@@ -158,19 +158,19 @@ describe('maps/map-collection-text', () => {
       'You already have a collection with that title.',
     )
     expect(collectionErrorText('INVALID_TITLE', 'edit', t)).toBe(
-      'The title must be 3 to 50 characters on one line.',
+      'Title must be 3 to 50 characters on a single line.',
     )
     expect(collectionErrorText('COLLECTION_FULL', 'add', t)).toBe(
-      'A collection can hold at most 200 maps.',
+      'Collections can hold up to 200 maps.',
     )
     expect(collectionErrorText('RESTRICTED', 'report', t)).toBe(
-      'You are currently restricted from reporting.',
+      "You're restricted from sending reports.",
     )
     expect(collectionErrorText('RESTRICTED', 'publish', t)).toBe(
       "You're restricted from publishing maps, so you can't make collections public.",
     )
     expect(collectionErrorText('RATE_LIMITED', 'report', t)).toBe(
-      "You've sent too many reports recently. Please try again later.",
+      "You've sent too many reports recently. Try again later.",
     )
     expect(collectionErrorText('NOT_FOUND', 'remove', t)).toBe(
       "This map or collection doesn't exist anymore.",
@@ -181,8 +181,6 @@ describe('maps/map-collection-text', () => {
     expect(collectionErrorText('NOT_FOUND', 'edit', t)).toBe(
       "This collection doesn't exist anymore.",
     )
-    expect(collectionErrorText(undefined, 'save', t)).toBe(
-      'Something went wrong. Please try again later.',
-    )
+    expect(collectionErrorText(undefined, 'save', t)).toBe('Something went wrong. Try again later.')
   })
 })

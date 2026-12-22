@@ -185,7 +185,9 @@ function OwnedMapsPage({
       ))}
       {isFirst && showEmpty && !connection.edges.length ? (
         <FullRow>
-          <EmptyText>{t('users.profile.noMaps', "This user hasn't made any maps yet.")}</EmptyText>
+          <EmptyText>
+            {t('users.profile.noMaps', "This player hasn't made any maps yet.")}
+          </EmptyText>
         </FullRow>
       ) : null}
       {isLast && hasNextPage && endCursor ? (

@@ -173,9 +173,9 @@ export function MapStatsCard({
         </div>
         <div>
           <NumberValue>{count.format(stats.players90d)}</NumberValue>
-          <NumberLabel>{t('maps.page.players90d', 'players, last 90 days')}</NumberLabel>
+          <NumberLabel>{t('maps.page.players90d', 'players · last 90 days')}</NumberLabel>
         </div>
-        {stats.medianLength90d !== null && stats.medianLength90d !== undefined ? (
+        {stats.medianLength90d ? (
           <div>
             <NumberValue>{getGameDurationString(stats.medianLength90d)}</NumberValue>
             <NumberLabel>
@@ -208,7 +208,8 @@ export function MapStatsCard({
           </SparklineBars>
           <NumberLabel>
             {t('maps.page.weeklyGamesCaption', {
-              defaultValue: 'games per week, last {{count}} weeks',
+              defaultValue: 'games per week · last {{count}} weeks',
+              defaultValue_one: 'games per week · last {{count}} week',
               count: ACTIVITY_WEEKS,
             })}
           </NumberLabel>
@@ -456,7 +457,7 @@ export function MapMatchupsCard({
     body =
       isLoaded && error ? (
         <MatchupSubtext>
-          {t('maps.page.matchupsError', "Couldn't load the matchup results.")}
+          {t('maps.page.matchupsError', "Couldn't load matchup results.")}
         </MatchupSubtext>
       ) : (
         <LoadingDotsArea />
@@ -464,7 +465,7 @@ export function MapMatchupsCard({
   } else if (!rows.length) {
     body = (
       <MatchupSubtext>
-        {t('maps.page.noMatchups', 'No ranked games in this season yet.')}
+        {t('maps.page.noMatchups', 'No ranked games this season yet.')}
       </MatchupSubtext>
     )
   } else if (isOneVsOne) {
@@ -530,11 +531,10 @@ export function MapMatchupsCard({
       {body}
       <Footnote>
         {isOneVsOne
-          ? t('maps.page.matchupsFootnote', 'Ranked games of at least 2 minutes.')
+          ? t('maps.page.matchupsFootnote', 'Ranked games lasting at least 2 minutes.')
           : t(
               'maps.page.compositionsFootnote',
-              'Ranked games of at least 2 minutes. Each race combination counts every game it ' +
-                'played on this map, best winrate first. The line marks 50%.',
+              'Ranked games lasting at least 2 minutes. Winrate for each race combination, highest first. The line marks 50%.',
             )}
       </Footnote>
     </MatchupsCard>
@@ -581,8 +581,8 @@ function OneVsOneMatchupRow({
         {label}
         <NotEnoughGames>
           {t('maps.page.notEnoughGames', {
-            defaultValue: '{{count}} games, not enough for a winrate yet',
-            defaultValue_one: '{{count}} game, not enough for a winrate yet',
+            defaultValue: '{{count}} games · not enough for a winrate',
+            defaultValue_one: '{{count}} game · not enough for a winrate',
             count: row.games,
           })}
         </NotEnoughGames>
@@ -664,8 +664,8 @@ function CompositionRow({
         {label}
         <NotEnoughGames>
           {t('maps.page.notEnoughGames', {
-            defaultValue: '{{count}} games, not enough for a winrate yet',
-            defaultValue_one: '{{count}} game, not enough for a winrate yet',
+            defaultValue: '{{count}} games · not enough for a winrate',
+            defaultValue_one: '{{count}} game · not enough for a winrate',
             count: games,
           })}
         </NotEnoughGames>

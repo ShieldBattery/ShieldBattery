@@ -264,7 +264,7 @@ function MapHero({ map, blurb, automatic }: { map: HeroMap; blurb: string; autom
             <TextButton
               label={
                 isLobbyHost
-                  ? t('maps.page.useInMyLobby', 'Use in my lobby')
+                  ? t('maps.page.useInMyLobby', 'Use in lobby')
                   : t('maps.collections.createLobby', 'Create lobby')
               }
               onClick={() => play(map.id)}

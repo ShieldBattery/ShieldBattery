@@ -257,14 +257,14 @@ describe('client/maps/map-tags', () => {
 
   test('says why a change of tags failed', () => {
     expect(tagEditErrorText('TAG_LOCKED', t)).toBe(
-      "One of the tags you removed was set by staff or the map's maker, so it stays.",
+      "You can't remove tags set by staff or the map's maker.",
     )
-    expect(tagEditErrorText('FORBIDDEN', t)).toBe('This map has a maker now, who sets its tags.')
+    expect(tagEditErrorText('FORBIDDEN', t)).toBe("Only this map's maker can edit its tags.")
     expect(tagEditErrorText('RATE_LIMITED', t)).toBe(
-      "You've changed a lot of map tags in the last hour. Try again later.",
+      "You've edited too many map tags recently. Try again later.",
     )
-    expect(tagEditErrorText('NOT_FOUND', t)).toBe('This map could not be found.')
-    expect(tagEditErrorText(undefined, t)).toBe("Couldn't save the tags. Please try again later.")
+    expect(tagEditErrorText('NOT_FOUND', t)).toBe("This map couldn't be found.")
+    expect(tagEditErrorText(undefined, t)).toBe("Couldn't save tags. Try again later.")
     const codes = [
       'BAD_REQUEST',
       'FORBIDDEN',
@@ -280,14 +280,12 @@ describe('client/maps/map-tags', () => {
 
   test('says why a publish with tags failed', () => {
     expect(publishErrorText('TAG_LOCKED', t)).toBe(
-      'This map has a tag set by staff or its maker that your tags would remove.',
+      "You can't remove tags set by staff or the map's maker.",
     )
     expect(publishErrorText('BAD_REQUEST', t, true)).toBe("These tags can't be used on this map.")
-    expect(publishErrorText('FORBIDDEN', t, true)).toBe(
-      "Someone else is this map's maker, who sets its tags.",
-    )
+    expect(publishErrorText('FORBIDDEN', t, true)).toBe("Only this map's maker can edit its tags.")
     // Without tags, those codes are about something else
-    expect(publishErrorText('BAD_REQUEST', t)).toBe('Something went wrong. Please try again later.')
-    expect(publishErrorText('FORBIDDEN', t)).toBe('Something went wrong. Please try again later.')
+    expect(publishErrorText('BAD_REQUEST', t)).toBe('Something went wrong. Try again later.')
+    expect(publishErrorText('FORBIDDEN', t)).toBe('Something went wrong. Try again later.')
   })
 })

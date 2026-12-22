@@ -150,7 +150,7 @@ export function MapCollectionCreateDialog({ onCancel, close }: CommonDialogProps
           errorText={
             titleTooLong(title)
               ? t('maps.collections.titleTooLong', {
-                  defaultValue: 'Keep it under {{max}} characters.',
+                  defaultValue: 'Use at most {{max}} characters.',
                   max: MAX_COLLECTION_TITLE_LENGTH,
                 })
               : undefined
@@ -242,7 +242,7 @@ export function MapCollectionEditDialog({
           errorText={
             titleTooLong(title)
               ? t('maps.collections.titleTooLong', {
-                  defaultValue: 'Keep it under {{max}} characters.',
+                  defaultValue: 'Use at most {{max}} characters.',
                   max: MAX_COLLECTION_TITLE_LENGTH,
                 })
               : undefined
@@ -323,11 +323,15 @@ export function MapCollectionDeleteDialog({
       <Layout>
         {errorMessage ? <ErrorText>{errorMessage}</ErrorText> : null}
         <BodyText>
-          {t('maps.collections.deleteText', {
-            defaultValue: 'This deletes the collection and its list of {{count}} maps.',
-            defaultValue_one: 'This deletes the collection and its list of {{count}} map.',
-            count: mapCount,
-          })}
+          {mapCount > 0
+            ? t('maps.collections.deleteText', {
+                defaultValue:
+                  "This deletes the collection ({{count}} maps). The maps themselves aren't affected.",
+                defaultValue_one:
+                  "This deletes the collection ({{count}} map). The maps themselves aren't affected.",
+                count: mapCount,
+              })
+            : t('maps.collections.deleteEmptyText', 'This collection has no maps in it.')}
         </BodyText>
       </Layout>
     </StyledDialog>
@@ -363,7 +367,9 @@ export function MapCollectionReportDialog({
           setErrorMessage(collectionChangeErrorText(result.error, 'report', t))
           return
         }
-        snackbarController.showSnackbar(t('maps.report.sent', 'Thanks! Staff will take a look.'))
+        snackbarController.showSnackbar(
+          t('maps.report.sent', 'Report sent. Staff will take a look.'),
+        )
         close()
       })
       .catch(swallowNonBuiltins)
@@ -378,7 +384,7 @@ export function MapCollectionReportDialog({
     />,
     <TextButton
       key='send'
-      label={t('maps.report.send', 'Send to staff')}
+      label={t('maps.report.send', 'Send report')}
       disabled={!canSend}
       onClick={onSend}
     />,

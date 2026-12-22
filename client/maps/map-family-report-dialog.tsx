@@ -61,14 +61,11 @@ const ReportMutation = graphql(/* GraphQL */ `
 function errorMessage(error: CombinedError, t: TFunction): string {
   switch (error.graphQLErrors[0]?.extensions?.code) {
     case 'RATE_LIMITED':
-      return t(
-        'maps.report.rateLimited',
-        "You've sent too many reports recently. Please try again later.",
-      )
+      return t('maps.report.rateLimited', "You've sent too many reports recently. Try again later.")
     case 'RESTRICTED':
-      return t('maps.report.restricted', 'You are currently restricted from reporting.')
+      return t('maps.report.restricted', "You're restricted from sending reports.")
     default:
-      return t('maps.report.error', 'Something went wrong. Please try again later.')
+      return t('maps.report.error', 'Something went wrong. Try again later.')
   }
 }
 
@@ -177,18 +174,18 @@ export function MapFamilyReportDialog({
 
   const ownerName = family?.owner?.name ?? ''
   const labels: Record<MapReportOption, string> = {
-    wrongMap: t('maps.report.wrongMapOption', "This file doesn't belong in this map"),
-    sameMap: t('maps.report.sameMapOption', 'This map is the same as another map'),
+    wrongMap: t('maps.report.wrongMapOption', "This version doesn't belong in this map"),
+    sameMap: t('maps.report.sameMapOption', 'This map is a duplicate of another map'),
     wrongDefault:
       wrongDefault && 'choices' in wrongDefault
-        ? t('maps.report.wrongDefaultOtherOption', 'Another file should be the recommended one')
-        : t('maps.report.wrongDefaultOption', 'This file should be the recommended one'),
+        ? t('maps.report.wrongDefaultOtherOption', 'Another version should be recommended')
+        : t('maps.report.wrongDefaultOption', 'This version should be recommended'),
     wrongOwner: t('maps.report.wrongOwnerOption', "{{ownerName}} didn't make this map", {
       ownerName,
     }),
     inappropriate: t(
       'maps.report.inappropriateOption',
-      'Inappropriate name, description or content',
+      'Inappropriate name, description, or content',
     ),
   }
 
@@ -240,7 +237,7 @@ export function MapFamilyReportDialog({
     const duplicates = duplicateFileNames(names)
     return (
       <Select
-        label={t('maps.report.whichFile', 'Which file?')}
+        label={t('maps.report.whichFile', 'Which version?')}
         value={targetFile(target, pickedFiles[option])}
         dense={true}
         allowErrors={false}
@@ -277,12 +274,12 @@ export function MapFamilyReportDialog({
           setSubmitError(errorMessage(result.error, t))
           return
         }
-        snackbarController.showSnackbar(t('maps.report.sent', 'Thanks! Staff will take a look.'))
+        snackbarController.showSnackbar(
+          t('maps.report.sent', 'Report sent. Staff will take a look.'),
+        )
         close()
       })
-      .catch(() =>
-        setSubmitError(t('maps.report.error', 'Something went wrong. Please try again later.')),
-      )
+      .catch(() => setSubmitError(t('maps.report.error', 'Something went wrong. Try again later.')))
   }
 
   const buttons = [
@@ -294,7 +291,7 @@ export function MapFamilyReportDialog({
     />,
     <TextButton
       key='submit'
-      label={t('maps.report.send', 'Send to staff')}
+      label={t('maps.report.send', 'Send report')}
       disabled={sending || noteTooLong(note) || !kind || !canSubmit}
       onClick={onSubmit}
     />,
@@ -337,7 +334,7 @@ export function MapFamilyReportDialog({
           />
         ) : null}
         <TextField
-          label={t('maps.report.note', 'Anything staff should know? (optional)')}
+          label={t('maps.report.note', 'Details for staff (optional)')}
           multiline={true}
           rows={2}
           maxRows={6}
@@ -346,7 +343,7 @@ export function MapFamilyReportDialog({
           errorText={
             noteTooLong(note)
               ? t('maps.report.noteTooLong', {
-                  defaultValue: 'Keep it under {{max}} characters.',
+                  defaultValue: 'Use at most {{max}} characters.',
                   max: MAX_NOTE_LENGTH,
                 })
               : undefined

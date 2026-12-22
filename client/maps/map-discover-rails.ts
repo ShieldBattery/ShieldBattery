@@ -184,7 +184,7 @@ export function recommendationSubtitle(
   } else if (labels.length >= 3) {
     return t(
       'maps.discover.recommendationThreeTags',
-      "{{first}}, {{second}} and {{third}} maps you haven't played",
+      "{{first}}, {{second}}, and {{third}} maps you haven't played",
       { first: labels[0], second: labels[1], third: labels[2] },
     )
   }

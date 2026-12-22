@@ -321,7 +321,7 @@ function FeatureRow({ feature: featureNode }: { feature: FeatureNode }) {
         )}
         {featureNode.shown ? null : (
           <NotShownTooltip
-            text="The map is no longer listed or is now of the other kind, or the collection isn't public, so the automatic pick shows instead"
+            text="This map or collection can't be shown anymore (unlisted, private, or a different game type), so the automatic pick shows instead"
             position='bottom'>
             <MarkerChip>Not shown</MarkerChip>
           </NotShownTooltip>

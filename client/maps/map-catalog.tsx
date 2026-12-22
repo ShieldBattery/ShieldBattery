@@ -276,7 +276,7 @@ export function MapCatalogFrame({
         <DropZone extensions={[...MAP_FILE_EXTENSIONS]} onFilesDropped={uploadFiles}>
           <DropContents>
             <MaterialIcon icon='upload_file' size={48} />
-            {t('maps.catalog.dropToUpload', 'Drop maps here to upload them to your maps.')}
+            {t('maps.catalog.dropToUpload', 'Drop maps here to add them to Your maps.')}
           </DropContents>
         </DropZone>
       ) : null}
@@ -501,7 +501,7 @@ function MapCatalog({ tab }: { tab: MapCatalogTab }) {
         <EmptyText>
           {t(
             'maps.local.desktopOnly',
-            'The maps on your PC can only be browsed in the ShieldBattery app.',
+            'You can only browse maps on your PC in the ShieldBattery app.',
           )}
         </EmptyText>
       </EmptyState>
@@ -621,8 +621,8 @@ function UploadBanner({ onUpload }: { onUpload: () => void }) {
       <MaterialIcon icon='upload' />
       <BannerText>
         <Trans t={t} i18nKey='maps.catalog.uploadBannerPrompt'>
-          Drop <strong>.scm</strong> or <strong>.scx</strong> files anywhere, or click here to
-          choose them. They land here as private maps.
+          Drop <strong>.scm</strong> or <strong>.scx</strong> files anywhere, or click to browse.
+          Maps stay unlisted until you publish them.
         </Trans>
       </BannerText>
     </Banner>

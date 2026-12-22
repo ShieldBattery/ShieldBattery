@@ -253,7 +253,7 @@ export function GameSetupPage({
       <DropZone extensions={[...MAP_FILE_EXTENSIONS]} onFilesDropped={uploadFiles}>
         <DropContents>
           <MaterialIcon icon='upload_file' size={48} />
-          {t('lobbies.gameSetup.dropToUpload', 'Drop a map here to upload it and use it.')}
+          {t('lobbies.gameSetup.dropToUpload', 'Drop a map here to upload and use it.')}
         </DropContents>
       </DropZone>
     </Root>

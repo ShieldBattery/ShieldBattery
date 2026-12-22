@@ -112,11 +112,15 @@ export function addFileUnavailableText(
   const mapName = filterColorCodes(plan.mapName)
   switch (plan.reason) {
     case 'listedElsewhere':
-      return t('maps.owner.publishedElsewhere', 'This file is already published in {{mapName}}.', {
-        mapName,
-      })
+      return t(
+        'maps.owner.publishedElsewhere',
+        'This version is already published in {{mapName}}.',
+        {
+          mapName,
+        },
+      )
     case 'inOtherMap':
-      return t('maps.owner.inOtherMap', 'This file is already part of {{mapName}}.', { mapName })
+      return t('maps.owner.inOtherMap', 'This version is already part of {{mapName}}.', { mapName })
     case 'protected':
       return protectedMapText(t)
     case 'staffDelisted':
@@ -149,28 +153,54 @@ export function joinedMessage(
       return published
         ? t(
             'maps.publish.publishedJoinedRecommended',
-            'Published as part of {{mapName}} as the recommended file',
+            'Published as the recommended version of {{mapName}}',
             { mapName },
           )
-        : t('maps.owner.addedRecommended', 'Added to {{mapName}} as the recommended file', {
+        : t('maps.owner.addedRecommended', 'Added to {{mapName}} as the recommended version', {
             mapName,
           })
     case 'failed':
       return published
         ? t(
             'maps.publish.publishedJoinedNotRecommended',
-            "Published as part of {{mapName}}, but couldn't make it recommended",
+            "Published as a version of {{mapName}}, but couldn't set it as recommended",
             { mapName },
           )
         : t(
             'maps.owner.addedNotRecommended',
-            "Added to {{mapName}}, but couldn't make it recommended",
+            "Added to {{mapName}}, but couldn't set it as recommended",
             { mapName },
           )
     case 'skipped':
       return published
-        ? t('maps.publish.publishedJoined', 'Published as part of {{mapName}}', { mapName })
+        ? t('maps.publish.publishedJoined', 'Published as a version of {{mapName}}', { mapName })
         : t('maps.publish.linked', 'Added to {{mapName}}', { mapName })
+    default:
+      return recommended satisfies never
+  }
+}
+
+/** Says that a file was merged into `mapName`, and whether it became the recommended file. */
+export function mergedMessage(
+  { mapName: rawMapName, recommended }: { mapName: string; recommended: RecommendedOutcome },
+  t: TFunction,
+): string {
+  const mapName = filterColorCodes(rawMapName)
+  switch (recommended) {
+    case 'made':
+      return t(
+        'maps.publish.mergedRecommended',
+        'Merged into {{mapName}} as the recommended version',
+        { mapName },
+      )
+    case 'failed':
+      return t(
+        'maps.publish.mergedNotRecommended',
+        "Merged into {{mapName}}, but couldn't set it as recommended",
+        { mapName },
+      )
+    case 'skipped':
+      return t('maps.publish.merged', 'Merged into {{mapName}}', { mapName })
     default:
       return recommended satisfies never
   }

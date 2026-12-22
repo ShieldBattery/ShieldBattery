@@ -377,7 +377,7 @@ export function MapFamilySearch({
   return (
     <Root>
       <TextField
-        label={t('maps.familySearch.search', 'Search maps, or paste a map link')}
+        label={t('maps.familySearch.search', 'Search maps or paste a link')}
         dense={true}
         allowErrors={false}
         hasClearButton={true}

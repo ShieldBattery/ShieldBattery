@@ -125,8 +125,8 @@ export function MapOwnerClaimDialog({
         close()
         snackbarController.showSnackbar(
           granted
-            ? t('maps.owner.claimGranted', "You're now this map's maker.")
-            : t('maps.owner.claimSent', 'Claim sent to staff.'),
+            ? t('maps.owner.claimGranted', "You're now this map's maker")
+            : t('maps.owner.claimSent', 'Claim sent to staff'),
         )
       })
       .catch((err: unknown) => {
@@ -143,7 +143,7 @@ export function MapOwnerClaimDialog({
     />,
     <TextButton
       key='send'
-      label={t('maps.owner.sendClaim', 'Send to staff')}
+      label={t('maps.owner.sendClaim', 'Send claim')}
       disabled={sending || !note.trim() || tooLong}
       onClick={onSend}
     />,
@@ -159,7 +159,7 @@ export function MapOwnerClaimDialog({
         {errorMessage ? <ErrorText>{errorMessage}</ErrorText> : null}
         {ownerName ? (
           <MutedBody>
-            {t('maps.owner.listedAsMaker', '{{name}} is listed as its maker.', {
+            {t('maps.owner.listedAsMaker', "{{name}} is currently credited as this map's maker.", {
               name: ownerName,
             })}
           </MutedBody>
@@ -174,7 +174,7 @@ export function MapOwnerClaimDialog({
           errorText={
             tooLong
               ? t('maps.report.noteTooLong', {
-                  defaultValue: 'Keep it under {{max}} characters.',
+                  defaultValue: 'Use at most {{max}} characters.',
                   max: MAX_CLAIM_NOTE_LENGTH,
                 })
               : undefined
@@ -212,13 +212,13 @@ export function MapOwnerRelinquishDialog({
 
   return (
     <StyledDialog
-      title={t('maps.owner.relinquish', 'Remove my credit')}
+      title={t('maps.owner.relinquishTitle', 'Remove your credit?')}
       buttons={buttons}
       onCancel={onCancel}>
       <BodyText>
         {t(
           'maps.owner.relinquishVerified',
-          "Staff confirmed you as this map's maker. Getting it back would need staff again.",
+          "Staff verified you as this map's maker. If you remove your credit, you'll lose maker controls and need staff to verify you again.",
         )}
       </BodyText>
     </StyledDialog>
@@ -846,7 +846,7 @@ export function MapOwnerAddFileDialog({
           snackbarController.showSnackbar(
             t(
               'maps.owner.addHeldForReview',
-              "Sent to staff for review. It joins {{mapName}} once it's listed.",
+              'Sent to staff for review. It will be added to {{mapName}} once approved.',
               { mapName: filterColorCodes(mapName) },
             ),
           )
@@ -1003,7 +1003,7 @@ export function MapOwnerAddFileFrame({
   const { t } = useTranslation()
   return (
     <AddFileDialog
-      title={t('maps.owner.addFileTitle', 'Add a file to {{mapName}}', {
+      title={t('maps.owner.addFileTitle', 'Add a version to {{mapName}}', {
         mapName: filterColorCodes(mapName),
       })}
       buttons={[
@@ -1066,10 +1066,9 @@ export function MapOwnerAddFileBody({
       unpublished.push(file)
     }
   }
-  const hasRows = published.length > 0 || unpublished.length > 0
   const showGroupLabels = published.length > 0 && unpublished.length > 0
 
-  let uploadLabel = t('maps.owner.uploadFile', 'Upload a file')
+  let uploadLabel = t('maps.owner.uploadFile', 'Upload file')
   if (busy?.kind === 'uploading') {
     uploadLabel = uploadStatusText(busy.progress, t)
   } else if (busy?.kind === 'adding' && !busy.fileId) {
@@ -1101,9 +1100,6 @@ export function MapOwnerAddFileBody({
           disabled={!!busy}
           onClick={() => fileInputRef.current?.click()}
         />
-        {listing.status === 'loaded' && !hasRows ? (
-          <MutedBody>{t('maps.owner.uploadHint', 'Upload the new version to add it.')}</MutedBody>
-        ) : null}
         <HiddenFileInput
           ref={fileInputRef}
           type='file'
@@ -1133,14 +1129,14 @@ export function MapOwnerAddFileBody({
       {unpublished.length ? (
         <FileGroup>
           {showGroupLabels ? (
-            <GroupLabel>{t('maps.owner.unpublishedGroup', 'Not published yet')}</GroupLabel>
+            <GroupLabel>{t('maps.owner.unpublishedGroup', 'Unlisted')}</GroupLabel>
           ) : null}
           {rowsOf(unpublished, t('maps.owner.publishAndAdd', 'Publish and add'))}
         </FileGroup>
       ) : null}
       {listing.status === 'failed' ? (
         <LoadErrorRow
-          message={t('maps.owner.filesLoadError', "Couldn't load your files")}
+          message={t('maps.owner.filesLoadError', "Couldn't load your maps")}
           onRetry={listing.onRetry}
         />
       ) : null}
@@ -1148,7 +1144,7 @@ export function MapOwnerAddFileBody({
       {listing.onLoadMore ? (
         <LoadMoreRow>
           <TextButton
-            label={t('maps.owner.lookFurther', 'Look through older files')}
+            label={t('maps.owner.lookFurther', 'Show older maps')}
             disabled={!!busy}
             onClick={listing.onLoadMore}
           />

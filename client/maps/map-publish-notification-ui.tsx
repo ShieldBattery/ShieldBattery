@@ -53,14 +53,14 @@ export function MapFileDelistedNotificationUi({
       text={
         <span>
           <Trans t={t} i18nKey='maps.publish.delistedNotification'>
-            Staff took your map <Link href={url}>{{ name } as TransInterpolation}</Link> out of the
-            listings.
+            Staff removed your map <Link href={url}>{{ name } as TransInterpolation}</Link> from
+            public maps.
           </Trans>
           {note ? (
             <>
               {' '}
               <Trans t={t} i18nKey='maps.publish.delistedNotificationNote'>
-                Their note: “{{ note } as TransInterpolation}”
+                Staff note: “{{ note } as TransInterpolation}”
               </Trans>
             </>
           ) : null}
@@ -101,8 +101,8 @@ export function MapPublishApprovedNotificationUi({
       text={
         <span>
           <Trans t={t} i18nKey='maps.publish.approvedNotification'>
-            Your map <Link href={url}>{{ name } as TransInterpolation}</Link> was reviewed and is
-            now listed.
+            Your map <Link href={url}>{{ name } as TransInterpolation}</Link> was approved and is
+            now published.
           </Trans>
         </span>
       }

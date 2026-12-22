@@ -38,7 +38,7 @@ import { LocalMapUpload } from './local-maps'
 import { urlForMapFile } from './map-family-files'
 import { useToggleMapFavorite } from './map-favorites'
 import { MapFileImage } from './map-image'
-import { umsForceLayout } from './map-page-summaries'
+import { forceTeamsText, umsForceLayout } from './map-page-summaries'
 import { useUnpublishMap } from './map-unpublish'
 import { uploadStatusText } from './map-uploads'
 
@@ -446,7 +446,7 @@ export function MapTile({
                       key={type}
                       text={t(
                         'maps.thumbnail.mapPoolChipTooltip',
-                        'In the current {{mode}} ladder map pool',
+                        'In the current {{mode}} ladder pool',
                         { mode: label },
                       )}
                       position='top'
@@ -552,7 +552,7 @@ export function mapTileMeta(map: TileMap, t: TFunction): string {
     const parts: string[] = []
     const layout = umsForceLayout(map.file.umsForces)
     if (layout) {
-      const teams = layout.teams.join(` ${t('maps.page.forceVersus', 'vs')} `)
+      const teams = forceTeamsText(layout.teams, t)
       parts.push(
         layout.computers > 0
           ? t('maps.page.forcesWithComputers', {
@@ -633,7 +633,19 @@ function MapTileSignalLine({
           />
         )
       }
-      return <MonthSignal games={stats?.games28d} />
+      if (stats?.games28d) {
+        return (
+          <Signal
+            text={t('maps.catalog.gamesThisMonth', {
+              defaultValue: '{{formattedCount}} games this month',
+              defaultValue_one: '{{formattedCount}} game this month',
+              count: stats.games28d,
+              formattedCount: numbers.format(stats.games28d),
+            })}
+          />
+        )
+      }
+      break
     case MapTileSignal.Total:
       break
     default:
@@ -643,7 +655,7 @@ function MapTileSignalLine({
   return (
     <Signal
       text={
-        stats
+        stats?.gamesTotal
           ? t('maps.catalog.totalGames', {
               defaultValue: '{{formattedCount}} games',
               defaultValue_one: '{{formattedCount}} game',
@@ -651,25 +663,6 @@ function MapTileSignalLine({
               formattedCount: numbers.format(stats.gamesTotal),
             })
           : t('maps.catalog.notPlayed', 'Not played yet')
-      }
-    />
-  )
-}
-
-function MonthSignal({ games }: { games: number | undefined }) {
-  const { t } = useTranslation()
-  const numbers = useFormat(compactNumber)
-  return (
-    <Signal
-      text={
-        games === undefined
-          ? t('maps.catalog.notPlayed', 'Not played yet')
-          : t('maps.catalog.gamesThisMonth', {
-              defaultValue: '{{formattedCount}} games this month',
-              defaultValue_one: '{{formattedCount}} game this month',
-              count: games,
-              formattedCount: numbers.format(games),
-            })
       }
     />
   )
@@ -697,16 +690,13 @@ function LibraryMapMenu({
       removeFromMyMaps(mapId, {
         onSuccess: () => {
           snackbarController.showSnackbar(
-            t('maps.server.removedFromMyMaps', 'Removed from your maps'),
+            t('maps.server.removedFromMyMaps', 'Removed from Your maps'),
           )
           onRemoved(mapId)
         },
         onError: () =>
           snackbarController.showSnackbar(
-            t(
-              'maps.server.removeFromMyMapsError',
-              'An error occurred while removing the map from your maps',
-            ),
+            t('maps.server.removeFromMyMapsError', "Couldn't remove from Your maps"),
           ),
       }),
     )
@@ -765,7 +755,7 @@ function LibraryMapMenu({
             />
           ) : null}
           <DestructiveMenuItem
-            text={t('maps.thumbnail.removeFromMyMaps', 'Remove from my maps')}
+            text={t('maps.thumbnail.removeFromMyMaps', 'Remove from Your maps')}
             icon={<MaterialIcon icon='delete' />}
             onClick={() => {
               closeMenu()
@@ -848,7 +838,7 @@ export function LocalMapTile({
       <Signal
         $tone={SignalTone.Error}
         text={t('maps.local.cantBeUsed', {
-          defaultValue: "Can't be used: {{reason}}",
+          defaultValue: "Can't use map: {{reason}}",
           reason: upload.error,
         })}
       />
@@ -990,7 +980,7 @@ export function PendingMapTile({
           text={
             error
               ? t('maps.catalog.uploadFailed', 'Upload failed')
-              : t('maps.catalog.privateUpload', 'Private upload')
+              : t('maps.catalog.privateUpload', 'Unlisted')
           }
         />
       </Text>

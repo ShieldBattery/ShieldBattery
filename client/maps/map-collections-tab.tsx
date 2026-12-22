@@ -135,7 +135,7 @@ function MapCollectionsTab() {
                 defaultValue: 'No collections match "{{search}}".',
                 search,
               })
-            : t('maps.collections.noCollections', 'There are no collections yet.')}
+            : t('maps.collections.noCollections', 'No collections yet.')}
         </EmptyText>
       </EmptyState>
     ) : (
@@ -167,7 +167,7 @@ function MapCollectionsTab() {
         {staff.length ? (
           <CollectionsSection>
             <CollectionsSectionTitle>
-              {t('maps.collections.fromStaff', 'From SB staff')}
+              {t('maps.collections.fromStaff', 'From staff')}
             </CollectionsSectionTitle>
             <MapCollectionGrid>
               {staff.map(c => (

@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next'
 import { ALL_MATCHMAKING_TYPES, MatchmakingType } from '../../common/matchmaking'
 
 /** How a UMS map's forces split its human players, plus how many computer slots it has. */
@@ -33,6 +34,17 @@ export function umsForceLayout(
   return teams.length > 1 || (teams.length === 1 && computers > 0)
     ? { teams, computers }
     : undefined
+}
+
+/** Says how a UMS map's human players split into teams, e.g. "3 vs 3", or "3 players" for one team. */
+export function forceTeamsText(teams: ReadonlyArray<number>, t: TFunction): string {
+  return teams.length === 1
+    ? t('maps.catalog.players', {
+        defaultValue: '{{count}} players',
+        defaultValue_one: '{{count}} player',
+        count: teams[0],
+      })
+    : teams.join(` ${t('maps.page.forceVersus', 'vs')} `)
 }
 
 /** The matchmaking types a map has matchup results in, with the seasons each type has them for. */

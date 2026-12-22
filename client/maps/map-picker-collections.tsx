@@ -228,7 +228,7 @@ function CollectionList({
                 defaultValue: 'No collections match "{{search}}".',
                 search,
               })
-            : t('maps.collections.noCollections', 'There are no collections yet.')}
+            : t('maps.collections.noCollections', 'No collections yet.')}
         </EmptyText>
       </EmptyState>
     )
@@ -244,7 +244,7 @@ function CollectionList({
   > = [
     [t('maps.collections.yours', 'Yours'), yours],
     [t('maps.collections.ladderPools', 'Ladder pools'), ladder],
-    [t('maps.collections.fromStaff', 'From SB staff'), staff],
+    [t('maps.collections.fromStaff', 'From staff'), staff],
   ]
   return (
     <Sections>
@@ -377,14 +377,14 @@ function OpenedCollection({
     content = (
       <EmptyState>
         <EmptyText>
-          {t('maps.collections.notFound', 'This collection could not be found.')}
+          {t('maps.collections.notFound', "This collection couldn't be found.")}
         </EmptyText>
       </EmptyState>
     )
   } else if (!firstPage.connection.edges.length) {
     content = (
       <EmptyState>
-        <EmptyText>{t('maps.collections.empty', 'There are no maps here yet.')}</EmptyText>
+        <EmptyText>{t('maps.collections.empty', 'No maps in this collection yet.')}</EmptyText>
       </EmptyState>
     )
   } else {

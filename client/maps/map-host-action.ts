@@ -74,7 +74,7 @@ export function useMapHostAction(): {
           snackbarController.showSnackbar(
             t(
               'maps.page.useInLobbyError',
-              "Couldn't change your lobby's map. It may not fit the lobby's current setup.",
+              "Couldn't switch the lobby map. It may not support your current lobby settings.",
             ),
           ),
       }),

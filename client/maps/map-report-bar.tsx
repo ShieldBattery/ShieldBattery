@@ -289,7 +289,7 @@ function LoadedReportBar({ report }: { report: Report }) {
     claim = (
       <>
         {fileLabel(report.map)}
-        {' should be the recommended file of '}
+        {' should be the recommended version of '}
         {mapLink(report.family, report.map ?? undefined)}
       </>
     )
@@ -429,14 +429,14 @@ function PublishReviewActions({ report }: { report: Report }) {
       .then(result => {
         if (result.error || !result.data) {
           snackbarController.showSnackbar(
-            `Couldn't list the file: ${result.error?.graphQLErrors[0]?.message ?? result.error?.message}`,
+            `Couldn't list this version: ${result.error?.graphQLErrors[0]?.message ?? result.error?.message}`,
           )
         } else {
           snackbarController.showSnackbar('Listed')
         }
       })
       .catch((err: Error) =>
-        snackbarController.showSnackbar(`Couldn't list the file: ${err.message}`),
+        snackbarController.showSnackbar(`Couldn't list this version: ${err.message}`),
       )
   }
 
@@ -507,7 +507,7 @@ function FixActions({ report }: { report: Report }) {
     if (family && familyFile && familyFile.listed && family.current.id !== familyFile.id) {
       fixes.push({
         label: 'Make recommended',
-        tooltip: `Make ${filterColorCodes(familyFile.name)} the recommended file`,
+        tooltip: `Make ${filterColorCodes(familyFile.name)} the recommended version`,
         onClick: () =>
           fixAndResolve(
             report.id,
@@ -517,16 +517,18 @@ function FixActions({ report }: { report: Report }) {
                 throw new Error(result.error.graphQLErrors[0]?.message ?? result.error.message)
               }
             },
-            'Changed the recommended file',
-            "Couldn't change the recommended file",
+            'Changed the recommended version',
+            "Couldn't change the recommended version",
           ),
       })
     }
   } else if (report.kind === MapFamilyReportKind.Inappropriate) {
     if (map) {
       fixes.push({
-        label: 'Delist',
-        tooltip: `Take ${filterColorCodes(map.name)} out of the listings`,
+        label: map.listed ? 'Delist' : 'Block publishing',
+        tooltip: map.listed
+          ? `Take ${filterColorCodes(map.name)} out of the public maps`
+          : `Keep ${filterColorCodes(map.name)} from being published`,
         onClick: () =>
           dispatch(
             openMapDelistDialog({
@@ -551,14 +553,14 @@ function FixActions({ report }: { report: Report }) {
         )
       if (family.files.length > 1) {
         fixes.push({
-          label: 'Split file',
-          tooltip: 'Split this file into its own map',
+          label: 'Split version',
+          tooltip: 'Split this version into its own map',
           onClick: () => openAction('split'),
         })
       }
       fixes.push({
-        label: 'Move file',
-        tooltip: 'Move this file to another map',
+        label: 'Move version',
+        tooltip: 'Move this version to another map',
         onClick: () => openAction('move'),
       })
     }

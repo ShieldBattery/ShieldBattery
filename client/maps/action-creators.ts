@@ -72,28 +72,23 @@ export function mapUploadErrorMessage(err: unknown): string {
   if (err instanceof ClientSideUploadError || (isFetchError(err) && err.code)) {
     if (err.code === FilesErrorCode.MaxFileSizeExceeded) {
       return i18n.t('maps.local.mapFileSizeErrorMessage', {
-        defaultValue: "The map's file size exceeds the maximum allowed size of {{fileSize}}.",
+        defaultValue: 'This map file is too large. The limit is {{fileSize}}.',
         fileSize: prettyBytes(MAX_MAP_FILE_SIZE_BYTES),
       })
     } else if (err.code === MapServiceErrorCode.NoPlayerSlots) {
       return i18n.t(
         'maps.local.uploadMapNoPlayerSlotsError',
-        'This map has no start locations or usable player slots, so it can never be ' +
-          'played. Add start locations to the map and try again.',
+        'This map has no start locations or playable slots. Add start locations and try again.',
       )
     } else if (err.code === MapServiceErrorCode.InvalidMapFile) {
       return i18n.t(
         'maps.local.uploadMapInvalidFileError',
-        "This file couldn't be read as a StarCraft map. It may be corrupted or protected in a " +
-          'way we cannot read.',
+        "Couldn't read this file as a StarCraft map. It may be corrupted or use unsupported map protection.",
       )
     }
   }
 
-  return i18n.t(
-    'maps.local.uploadMapError',
-    'An unknown error occurred while uploading the map. Please try again later.',
-  )
+  return i18n.t('maps.local.uploadMapError', "Couldn't upload the map. Try again later.")
 }
 
 /**

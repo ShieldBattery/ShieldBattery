@@ -244,7 +244,7 @@ function useFileDescriptions() {
   return {
     /** The file as a sentence names it: `Name (Oct 5, 2024 · 51 games)`. */
     label: (file: FileData | undefined) =>
-      file ? `${filterColorCodes(file.name)} (${facts(file).join(' · ')})` : 'no file',
+      file ? `${filterColorCodes(file.name)} (${facts(file).join(' · ')})` : 'no version',
     /** The file as a dialog's subject line shows it: `Name · Oct 5, 2024 · 51 games`. */
     subject: (file: FileData) => (
       <>
@@ -313,7 +313,7 @@ export function MapFamilyActionDialog({
       <StyledDialog title={actionTitle(action)} onCancel={onCancel} showCloseButton={true}>
         {error || data ? (
           <LoadErrorRow
-            message={error ? "Couldn't load this map" : 'This file is no longer in this map'}
+            message={error ? "Couldn't load this map" : 'This version is no longer in this map'}
             onRetry={() => refetch({ requestPolicy: 'network-only' })}
           />
         ) : (
@@ -498,13 +498,13 @@ function SplitDialog({
           {`It becomes a separate map with its own page${file.listed ? ' and a catalog tile' : ''}. `}
           {`This map keeps ${
             source.remaining.length === 1
-              ? 'its other file'
-              : `its other ${source.remaining.length} files`
-          }${source.changes ? '' : ' and its recommended file'}.`}
+              ? 'its other version'
+              : `its other ${source.remaining.length} versions`
+          }${source.changes ? '' : ' and its recommended version'}.`}
         </div>
         {source.changes ? (
           <DefaultChangeLine>
-            {`This map's recommended file changes to ${label(source.file)}.`}
+            {`This map's recommended version changes to ${label(source.file)}.`}
           </DefaultChangeLine>
         ) : null}
       </Result>
@@ -567,7 +567,7 @@ function MoveDialog({
   if (!picked) {
     result =
       suggestions.length || !similarData || similarFetching ? null : (
-        <PlainText>No listed map has a file with similar terrain.</PlainText>
+        <PlainText>No listed map has a version with similar terrain.</PlainText>
       )
   } else if (!target) {
     result = loading ? (
@@ -586,26 +586,26 @@ function MoveDialog({
     const targetChanges = predictedTarget !== target.current.id
     const nothingChanges = !targetChanges && (emptied || !source.changes)
     const unchangedText = emptied
-      ? " Its recommended file doesn't change."
-      : " Neither map's recommended file changes."
+      ? " Its recommended version doesn't change."
+      : " Neither map's recommended version changes."
     result = (
       <Result>
         <div>
-          {`${targetName} will have ${pluralize(targetFiles.length, 'file', 'files')}.`}
+          {`${targetName} will have ${pluralize(targetFiles.length, 'version', 'versions')}.`}
           {nothingChanges ? unchangedText : null}
         </div>
         {targetChanges ? (
           <DefaultChangeLine>
-            {`${targetName}'s recommended file changes to ${label(targetFiles.find(f => f.id === predictedTarget))}.`}
+            {`${targetName}'s recommended version changes to ${label(targetFiles.find(f => f.id === predictedTarget))}.`}
           </DefaultChangeLine>
         ) : null}
         {!emptied && source.changes ? (
           <DefaultChangeLine>
-            {`This map's recommended file changes to ${label(source.file)}.`}
+            {`This map's recommended version changes to ${label(source.file)}.`}
           </DefaultChangeLine>
         ) : null}
         {emptied ? (
-          <div>{`This map has no other files, so it goes away: ${goesAwayText(family, targetName)}`}</div>
+          <div>{`This map has no other versions, so it goes away: ${goesAwayText(family, targetName)}`}</div>
         ) : null}
       </Result>
     )
@@ -684,17 +684,17 @@ function MergeDialog({
         <div>
           {`${
             family.files.length === 1
-              ? 'The only file moves'
-              : `All ${family.files.length} files move`
-          } to ${targetName}, which will have ${pluralize(merged.length, 'file', 'files')}.`}
+              ? 'The only version moves'
+              : `All ${family.files.length} versions move`
+          } to ${targetName}, which will have ${pluralize(merged.length, 'version', 'versions')}.`}
         </div>
         <div>{`This map goes away: ${goesAwayText(family, targetName)}`}</div>
         {predictedTarget !== target.current.id ? (
           <DefaultChangeLine>
-            {`${targetName}'s recommended file changes to ${label(merged.find(f => f.id === predictedTarget))}.`}
+            {`${targetName}'s recommended version changes to ${label(merged.find(f => f.id === predictedTarget))}.`}
           </DefaultChangeLine>
         ) : (
-          <div>{`${targetName}'s recommended file doesn't change.`}</div>
+          <div>{`${targetName}'s recommended version doesn't change.`}</div>
         )}
       </Result>
     )
@@ -706,7 +706,7 @@ function MergeDialog({
       subject={
         <>
           <SubjectName>{name}</SubjectName>
-          {` · ${pluralize(family.files.length, 'file', 'files')}`}
+          {` · ${pluralize(family.files.length, 'version', 'versions')}`}
         </>
       }
       confirmLabel='Merge'

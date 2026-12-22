@@ -36,7 +36,7 @@ export function MapFeaturedNotificationUi({
       text = (
         <Trans t={t} i18nKey='maps.feature.mapOfTheWeekNotification'>
           <Link href={urlForMap(pick.id, pick.name)}>{{ name } as TransInterpolation}</Link> is map
-          of the week
+          of the week.
         </Trans>
       )
       break
@@ -48,7 +48,7 @@ export function MapFeaturedNotificationUi({
           <Link href={urlForMapCollection(pick.id, pick.name)}>
             {{ name } as TransInterpolation}
           </Link>{' '}
-          is collection of the week
+          is collection of the week.
         </Trans>
       )
       break

@@ -143,7 +143,7 @@ export function useCopyCollectionLink(): (id: MapCollectionId, title?: string) =
       .writeText(url)
       .then(() => snackbarController.showSnackbar(t('maps.page.linkCopied', 'Link copied')))
       .catch(() =>
-        snackbarController.showSnackbar(t('maps.page.linkCopyError', "Couldn't copy the link")),
+        snackbarController.showSnackbar(t('maps.page.linkCopyError', "Couldn't copy link")),
       )
   }
 }
@@ -174,13 +174,10 @@ function downloadErrorText(err: unknown, t: TFunction): string {
   if (err instanceof CollectionTooLargeError) {
     return t(
       'maps.collections.downloadTooLarge',
-      'This collection is too large to download as one archive.',
+      'This collection is too large to download as a .zip. Download individual maps instead.',
     )
   }
-  return t(
-    'maps.collections.downloadError',
-    "Couldn't download the collection. Please try again later.",
-  )
+  return t('maps.collections.downloadError', "Couldn't download the collection. Try again later.")
 }
 
 /**
@@ -278,8 +275,8 @@ export function useSetCollectionPublic(): [
         }
         snackbarController.showSnackbar(
           result.data.mapCollectionUpdate.public
-            ? t('maps.collections.madePublic', 'The collection is public')
-            : t('maps.collections.madePrivate', 'The collection is private'),
+            ? t('maps.collections.madePublic', 'Collection is now public')
+            : t('maps.collections.madePrivate', 'Collection is now private'),
         )
       })
       .catch(swallowNonBuiltins)

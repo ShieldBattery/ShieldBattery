@@ -20,42 +20,46 @@ function evidence(overrides: Partial<PublishEvidence> = {}): PublishEvidence {
 
 describe('maps/map-publish/publishEvidenceText', () => {
   test('calls nearly identical terrain the same', () => {
-    expect(publishEvidenceText(evidence({ similarity: 1 }), t)).toBe('same terrain')
-    expect(publishEvidenceText(evidence({ similarity: 0.995 }), t)).toBe('same terrain')
+    expect(publishEvidenceText(evidence({ similarity: 1 }), t)).toBe('Same terrain')
+    expect(publishEvidenceText(evidence({ similarity: 0.995 }), t)).toBe('Same terrain')
   })
 
   test('rounds the terrain share down', () => {
-    expect(publishEvidenceText(evidence({ similarity: 0.994 }), t)).toBe('99% same terrain')
-    expect(publishEvidenceText(evidence({ similarity: 0.876 }), t)).toBe('87% same terrain')
+    expect(publishEvidenceText(evidence({ similarity: 0.994 }), t)).toBe('99% matching terrain')
+    expect(publishEvidenceText(evidence({ similarity: 0.876 }), t)).toBe('87% matching terrain')
   })
 
   test("isn't thrown off by floating point error", () => {
-    expect(publishEvidenceText(evidence({ similarity: 0.29 }), t)).toBe('29% same terrain')
+    expect(publishEvidenceText(evidence({ similarity: 0.29 }), t)).toBe('29% matching terrain')
   })
 
   test('adds same resources and a different game type', () => {
     expect(publishEvidenceText(evidence({ sameResources: true }), t)).toBe(
-      '90% same terrain · same resources',
+      '90% matching terrain · Same resources',
     )
     expect(publishEvidenceText(evidence({ sameKind: false }), t)).toBe(
-      '90% same terrain · different game type',
+      '90% matching terrain · Different map type',
     )
     expect(
       publishEvidenceText(evidence({ similarity: 1, sameResources: true, sameKind: false }), t),
-    ).toBe('same terrain · same resources · different game type')
+    ).toBe('Same terrain · Same resources · Different map type')
   })
 
   test('mentions triggers only when they clearly match or differ', () => {
     expect(publishEvidenceText(evidence({ triggerSimilarity: 0.9 }), t)).toBe(
-      '90% same terrain · same triggers',
+      '90% matching terrain · Same triggers',
     )
     expect(publishEvidenceText(evidence({ triggerSimilarity: 0.49 }), t)).toBe(
-      '90% same terrain · different triggers',
+      '90% matching terrain · Different triggers',
     )
-    expect(publishEvidenceText(evidence({ triggerSimilarity: 0.5 }), t)).toBe('90% same terrain')
-    expect(publishEvidenceText(evidence({ triggerSimilarity: 0.89 }), t)).toBe('90% same terrain')
+    expect(publishEvidenceText(evidence({ triggerSimilarity: 0.5 }), t)).toBe(
+      '90% matching terrain',
+    )
+    expect(publishEvidenceText(evidence({ triggerSimilarity: 0.89 }), t)).toBe(
+      '90% matching terrain',
+    )
     expect(publishEvidenceText(evidence({ triggerSimilarity: 0 }), t)).toBe(
-      '90% same terrain · different triggers',
+      '90% matching terrain · Different triggers',
     )
   })
 
@@ -65,6 +69,6 @@ describe('maps/map-publish/publishEvidenceText', () => {
         evidence({ similarity: 1, sameResources: true, triggerSimilarity: 1 }),
         t,
       ),
-    ).toBe('same terrain · same resources · same triggers')
+    ).toBe('Same terrain · Same resources · Same triggers')
   })
 })

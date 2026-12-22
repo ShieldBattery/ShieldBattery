@@ -152,7 +152,7 @@ describe('client/maps/map-discover-rails', () => {
       "Defense and Co-op maps you haven't played",
     )
     expect(recommendationSubtitle([defense, coOp, arena], 'en', t)).toBe(
-      "Defense, Co-op and Arena maps you haven't played",
+      "Defense, Co-op, and Arena maps you haven't played",
     )
     expect(recommendationSubtitle([defense, coOp], 'es', t)).toBe(
       "Defensa and Co-op maps you haven't played",

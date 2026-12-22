@@ -87,7 +87,7 @@ export function MapGamesPage({
         showResult={true}
         showMapNameFilter={false}
         noResultsText={t('maps.page.noMatchingGames', 'No matching games.')}
-        errorText={t('maps.page.gamesError', 'There was an error retrieving the games.')}
+        errorText={t('maps.page.gamesError', "Couldn't load games for this map.")}
       />
     </Root>
   )

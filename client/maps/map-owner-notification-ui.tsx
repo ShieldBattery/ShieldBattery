@@ -83,7 +83,7 @@ export function MapOwnerNotificationUi({
       icon = <NegativeIcon />
       text = (
         <Trans t={t} i18nKey='maps.owner.claimRejectedNotification'>
-          Staff turned down your claim to <Link href={url}>{{ name } as TransInterpolation}</Link>.
+          Staff declined your claim for <Link href={url}>{{ name } as TransInterpolation}</Link>.
         </Trans>
       )
       break
@@ -91,7 +91,7 @@ export function MapOwnerNotificationUi({
       icon = <PositiveIcon />
       text = (
         <Trans t={t} i18nKey='maps.owner.ownerSetNotification'>
-          Staff made you the maker of <Link href={url}>{{ name } as TransInterpolation}</Link>.
+          Staff set you as the maker of <Link href={url}>{{ name } as TransInterpolation}</Link>.
         </Trans>
       )
       break
@@ -99,7 +99,8 @@ export function MapOwnerNotificationUi({
       icon = <NegativeIcon />
       text = (
         <Trans t={t} i18nKey='maps.owner.ownershipRemovedNotification'>
-          You are no longer the maker of <Link href={url}>{{ name } as TransInterpolation}</Link>.
+          You are no longer credited as the maker of{' '}
+          <Link href={url}>{{ name } as TransInterpolation}</Link>.
         </Trans>
       )
       break

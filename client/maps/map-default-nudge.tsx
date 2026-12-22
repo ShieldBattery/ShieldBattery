@@ -129,7 +129,7 @@ export function MapDefaultNudge({
         onError: () => {
           setSwitching(false)
           snackbarController.showSnackbar(
-            t('maps.nudge.switchRecommendedError', "Couldn't load the recommended file"),
+            t('maps.nudge.switchRecommendedError', "Couldn't load the recommended version"),
           )
         },
       }),
@@ -139,7 +139,7 @@ export function MapDefaultNudge({
   return (
     <Root>
       <NudgeIcon />
-      <NudgeText>{t('maps.files.notRecommended', 'Not the recommended file')}</NudgeText>
+      <NudgeText>{t('maps.files.notRecommended', 'Not the recommended version')}</NudgeText>
       <SwitchTooltip text={switchLabel} position='top' tabIndex={-1} disabled={!labelCut}>
         <SwitchButton
           label={<SwitchLabel ref={labelRef}>{switchLabel}</SwitchLabel>}

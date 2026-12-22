@@ -510,15 +510,15 @@ function ReportSummary({ report }: { report: ReportRow }) {
   if (report.kind === MapFamilyReportKind.WrongDefault) {
     return (
       <span>
-        {report.map ? filterColorCodes(report.map.name) : 'A file'}{' '}
-        <MutedText>should be the recommended file</MutedText>
+        {report.map ? filterColorCodes(report.map.name) : 'A version'}{' '}
+        <MutedText>should be the recommended version</MutedText>
       </span>
     )
   }
   if (report.kind === MapFamilyReportKind.Inappropriate) {
     return (
       <span>
-        {report.map ? filterColorCodes(report.map.name) : 'A file'}{' '}
+        {report.map ? filterColorCodes(report.map.name) : 'A version'}{' '}
         <MutedText>is inappropriate</MutedText>
       </span>
     )
@@ -526,7 +526,7 @@ function ReportSummary({ report }: { report: ReportRow }) {
   if (report.kind === MapFamilyReportKind.WrongMap) {
     return (
       <span>
-        {report.map ? filterColorCodes(report.map.name) : 'A file'}{' '}
+        {report.map ? filterColorCodes(report.map.name) : 'A version'}{' '}
         <MutedText>isn&apos;t part of this map</MutedText>
       </span>
     )
@@ -534,7 +534,7 @@ function ReportSummary({ report }: { report: ReportRow }) {
   if (report.kind === MapFamilyReportKind.PublishReview) {
     return (
       <span>
-        {report.map ? filterColorCodes(report.map.name) : 'A file'}{' '}
+        {report.map ? filterColorCodes(report.map.name) : 'A version'}{' '}
         <MutedText>was held for review when published</MutedText>
         {report.publishAnswer ? (
           <>
@@ -932,7 +932,7 @@ function CollectionReportsPage({
               {collection ? (
                 <EllipsizedText text={collection.title ?? ''} />
               ) : (
-                <MutedText>Made private by its owner</MutedText>
+                <MutedText>Private or deleted</MutedText>
               )}
             </Cell>
             <Cell $width={140} onClick={e => e.stopPropagation()}>

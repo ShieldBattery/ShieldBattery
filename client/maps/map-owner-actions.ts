@@ -88,9 +88,12 @@ export function claimBlockedText(reason: MapOwnerClaimBlockedReason, t: TFunctio
     case MapOwnerClaimBlockedReason.RateLimited:
       return t('maps.owner.rateLimited', "You've claimed too many maps recently. Try again later.")
     case MapOwnerClaimBlockedReason.Restricted:
-      return t('maps.owner.restricted', "You're restricted from publishing maps.")
+      return t(
+        'maps.owner.restricted',
+        "You're restricted from publishing maps, so you can't claim maps.",
+      )
     case MapOwnerClaimBlockedReason.NotListed:
-      return t('maps.owner.notListed', 'Only a map with a listed file can be claimed.')
+      return t('maps.owner.notListed', 'Only published maps can be claimed.')
     case MapOwnerClaimBlockedReason.AlreadyOwner:
       return t('maps.owner.alreadyOwner', "You're already this map's maker.")
     default:
@@ -100,7 +103,7 @@ export function claimBlockedText(reason: MapOwnerClaimBlockedReason, t: TFunctio
 }
 
 export function ownerErrorText(t: TFunction): string {
-  return t('maps.owner.error', 'Something went wrong. Please try again later.')
+  return t('maps.owner.error', 'Something went wrong. Try again later.')
 }
 
 function isBlockedReason(code: unknown): code is MapOwnerClaimBlockedReason {
