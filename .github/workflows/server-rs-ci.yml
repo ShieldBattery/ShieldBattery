@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - '.github/workflows/server-rs-ci.yml'
+      - 'client/gql/gql.ts'
       - 'common/typeshare.ts'
       - 'migrations/**'
       - 'schema.graphql'
@@ -11,6 +12,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/server-rs-ci.yml'
+      - 'client/gql/gql.ts'
       - 'common/typeshare.ts'
       - 'migrations/**'
       - 'schema.graphql'

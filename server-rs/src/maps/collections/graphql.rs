@@ -15,8 +15,8 @@ use uuid::Uuid;
 use crate::graphql::errors::graphql_error;
 use crate::maps::SbMapId;
 use crate::maps::catalog::{
-    CollectionMapConnection, SbMap, SbMapLoader, load_collection_maps, load_user,
-    require_current_user, resolve_existing_map_id,
+    CollectionMapConnection, SbMap, SbMapLoader, UNBATCHED_COMPLEXITY, load_collection_maps,
+    load_user, require_current_user, resolve_existing_map_id,
 };
 use crate::maps::collections::pools::{
     self, CURRENT_POOL_COLLECTIONS, LadderPoolLoader, MIN_PUBLIC_POOL_FILES, MapCollectionPool,
@@ -44,7 +44,7 @@ const MAX_FAMILY_COLLECTIONS: i32 = 20;
 fn collection_error(error: CollectionError) -> async_graphql::Error {
     match error.code() {
         Some(code) => graphql_error(code, error.to_string()),
-        None => async_graphql::Error::new(format!("{error:?}")),
+        None => error.into(),
     }
 }
 
@@ -376,6 +376,7 @@ impl MapCollection {
     /// The maps the viewer sees in the collection, each as its current file (or, for an entry
     /// naming an exact file, that file). Takes the same arguments as `maps`; sorts by
     /// `COLLECTION_ORDER` unless told otherwise, and `NEWEST` sorts by when each map was added.
+    #[graphql(complexity = "UNBATCHED_COMPLEXITY + child_complexity")]
     async fn maps(
         &self,
         ctx: &Context<'_>,

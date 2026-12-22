@@ -31,6 +31,11 @@ use crate::matchmaking::MatchmakingType;
 use crate::users::permissions::RequiredPermission;
 use crate::users::{CurrentUser, SbUser, SbUserId, UsersLoader};
 
+/// What selecting a field that runs its own query for each parent (rather than one query for all of
+/// them) adds to a GraphQL query's complexity, which production caps. Without it, a query could
+/// select such fields many times over on every map of a page.
+pub(crate) const UNBATCHED_COMPLEXITY: usize = 40;
+
 /// Whether a map is played as a regular melee map or with its own Use Map Settings rules.
 #[derive(Enum, Copy, Clone, Debug, Eq, PartialEq)]
 pub enum MapKind {
@@ -117,6 +122,7 @@ impl SbMap {
     /// Matchmaking results on this map for each matchup in a matchmaking type, most played first.
     /// Covers one season, or every season summed when `seasonId` is null. Counts are raw: no
     /// minimum number of games is applied.
+    #[graphql(complexity = "UNBATCHED_COMPLEXITY + child_complexity")]
     async fn matchups(
         &self,
         ctx: &Context<'_>,
@@ -129,6 +135,7 @@ impl SbMap {
     }
 
     /// The matchmaking seasons and types this map has matchup results in, newest season first.
+    #[graphql(complexity = "UNBATCHED_COMPLEXITY + child_complexity")]
     async fn matchup_seasons(&self, ctx: &Context<'_>) -> Result<Vec<MapMatchupSeason>> {
         // Only the map page selects this, one map at a time, so it isn't batched
         let db = ctx.data::<MapSearchRepo>()?.db();
@@ -138,6 +145,7 @@ impl SbMap {
     /// The games played on this map in each of the last `weeks` weeks (at most 104), oldest
     /// first. Weeks start on Monday (UTC) and end with the current week, which is still in
     /// progress. Weeks without games are included.
+    #[graphql(complexity = "UNBATCHED_COMPLEXITY + child_complexity")]
     async fn weekly_activity(
         &self,
         ctx: &Context<'_>,

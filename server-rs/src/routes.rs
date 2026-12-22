@@ -51,7 +51,7 @@ use crate::matchmaking::api::create_matchmaking_api;
 use crate::matchmaking::config::load_matchmaker_config;
 use crate::news::NewsModule;
 use crate::redis::RedisPool;
-use crate::schema::{SbSchema, build_schema};
+use crate::schema::{PRODUCTION_MAX_COMPLEXITY, PRODUCTION_MAX_DEPTH, SbSchema, build_schema};
 use crate::sessions::{SbSession, jwt_middleware};
 use crate::state::AppState;
 use crate::twitch::{
@@ -561,17 +561,14 @@ pub async fn create_app(
         ))
         .limit_depth(if settings.env == Env::Production {
             // TODO(tec27): Figure out good limits
-            10
+            PRODUCTION_MAX_DEPTH
         } else {
             // NOTE(tec27): GQLi introspection is a pretty deep query so we allow much greater in
             // dev mode
             999999
         })
         .limit_complexity(if settings.env == Env::Production {
-            // Bound on per-query resolver fan-out (default cost = 1 per selected field,
-            // including fields pulled in through fragment spreads). Sized with ample headroom
-            // over the largest legitimate client query.
-            300
+            PRODUCTION_MAX_COMPLEXITY
         } else {
             // NOTE(tec27): GQLi introspection selects a very large number of fields, so we allow
             // much greater in dev mode
