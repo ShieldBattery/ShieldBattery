@@ -2550,7 +2550,6 @@
       "delistedAt": "{{date}}에 목록에서 내려졌습니다",
       "delistedBy": "목록에서 내림:",
       "delistedOn": "({{date}})",
-      "descriptionLabel": "설명",
       "eud": "EUD",
       "eudRemasteredOnly": "리마스터 전용",
       "forces": "세력",

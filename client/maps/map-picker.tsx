@@ -277,7 +277,7 @@ const Header = styled.div`
   flex-direction: column;
   gap: 12px;
 
-  border-bottom: 1px solid var(--theme-outline-variant);
+  border-bottom: 1px solid rgb(from var(--color-blue80) r g b / 0.07);
 `
 
 const TopRow = styled.div`

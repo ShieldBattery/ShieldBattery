@@ -14,7 +14,6 @@ import { LoadErrorRow } from '../lists/load-error-row'
 import { LobbyRow } from '../lobbies/browser/lobby-row'
 import { compareSummaries, LobbyBrowserSort } from '../lobbies/browser/summary-utils'
 import { navigateToLobby } from '../lobbies/lobby-url'
-import { SectionLabel } from '../lobbies/room/room-parts'
 import logger from '../logging/logger'
 import { TextButton } from '../material/button'
 import { elevationPlus1 } from '../material/shadows'
@@ -25,6 +24,7 @@ import { useUserLocalStorageValue } from '../react/state-hooks'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
 import { ContainerLevel, containerStyles } from '../styles/colors'
 import { getMapGames } from './action-creators'
+import { MapSectionLabel } from './map-row-parts'
 
 /** How many of a map's latest games its page lists before linking to all of them. */
 const RECENT_GAMES_COUNT = 5
@@ -57,7 +57,16 @@ const GameRows = styled.div`
  * The latest games played on a map (any of its files, when given a family's ID), linking to the
  * full, filterable list.
  */
-export function MapRecentGames({ mapId, allGamesUrl }: { mapId: MapPageId; allGamesUrl: string }) {
+export function MapRecentGames({
+  mapId,
+  allGamesUrl,
+  showMapNames,
+}: {
+  mapId: MapPageId
+  allGamesUrl: string
+  /** Whether each game names its map, which only tells games apart when the map has several files. */
+  showMapNames: boolean
+}) {
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
   const [gameIds, setGameIds] = useState<ReadonlyArray<string>>()
@@ -113,6 +122,7 @@ export function MapRecentGames({ mapId, allGamesUrl }: { mapId: MapPageId; allGa
               game={game}
               showResult={true}
               spoilerFree={spoilerFree}
+              showMapName={showMapNames}
               onClick={gameId => navigateToGameResults(gameId)}
             />
           ) : null
@@ -124,7 +134,7 @@ export function MapRecentGames({ mapId, allGamesUrl }: { mapId: MapPageId; allGa
   return (
     <Section>
       <SectionHeader>
-        <SectionLabel>{t('maps.page.recentGames', 'Recent games')}</SectionLabel>
+        <MapSectionLabel>{t('maps.page.recentGames', 'Recent games')}</MapSectionLabel>
         {gameIds?.length ? (
           <TextButton
             label={t('maps.page.allGames', 'All games on this map')}
@@ -186,7 +196,7 @@ export function MapOpenLobbies({ mapIds }: { mapIds: ReadonlyArray<SbMapId> }) {
   return (
     <Section>
       <SectionHeader>
-        <SectionLabel>{t('maps.page.openLobbies', 'Open lobbies')}</SectionLabel>
+        <MapSectionLabel>{t('maps.page.openLobbies', 'Open lobbies')}</MapSectionLabel>
       </SectionHeader>
       <LobbyRows>
         {lobbies.map(summary => (
@@ -256,7 +266,7 @@ export function MapLiveGames({ mapIds }: { mapIds: ReadonlyArray<SbMapId> }) {
   return (
     <Section>
       <SectionHeader>
-        <SectionLabel>{t('maps.page.liveNow', 'Live now')}</SectionLabel>
+        <MapSectionLabel>{t('maps.page.liveNow', 'Live now')}</MapSectionLabel>
       </SectionHeader>
       <LiveGameEntries>
         {games.map(game => (

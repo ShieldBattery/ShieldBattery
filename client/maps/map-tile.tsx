@@ -62,6 +62,13 @@ export const MapTile_SbMapFragment = graphql(/* GraphQL */ `
       current {
         id
       }
+      stats {
+        id
+        games7d
+        games28d
+        gamesTotal
+        trendingScore
+      }
     }
     stats {
       id
@@ -522,6 +529,15 @@ export function MapTile({
 type TileMap = MapTile_SbMapFragmentFragment
 
 /**
+ * The play stats to show for a map in a list. A map's current file stands for the whole map there, and
+ * lists are ordered by the games on all of the map's files, so it shows those. Any other file shows
+ * its own.
+ */
+export function mapTileStats(map: Pick<TileMap, 'id' | 'family' | 'stats'>) {
+  return map.family.current.id === map.id ? map.family.stats : map.stats
+}
+
+/**
  * The line of facts under a map's name: its player count, size and tileset, or for a UMS map its
  * forces and whether it's EUD.
  */
@@ -575,7 +591,7 @@ function MapTileSignalLine({
   const { t } = useTranslation()
   const numbers = useFormat(compactNumber)
   const durations = useFormat(narrowDuration)
-  const { stats } = map
+  const stats = mapTileStats(map)
 
   switch (signal) {
     case MapTileSignal.Added:

@@ -203,8 +203,8 @@ export interface GameListEntryLayoutProps {
   playedTime?: React.ReactNode
   /** Preformatted game duration text, from `formatGameLength` (e.g. `12:34`). */
   duration: string
-  /** Map name text (already color-code-stripped). */
-  mapName: string
+  /** Map name text (already color-code-stripped). When omitted, only the game type is shown. */
+  mapName?: string
   /** Game type / mode label. */
   gameTypeLabel: string
   className?: string
@@ -240,7 +240,7 @@ export function GameListEntryLayout({
 
       <MapAndGameTypeCell>
         <MapNameAndGameTypeContainer>
-          <MapName title={mapName}>{mapName}</MapName>
+          {mapName !== undefined ? <MapName title={mapName}>{mapName}</MapName> : null}
           <GameType>{gameTypeLabel}</GameType>
         </MapNameAndGameTypeContainer>
       </MapAndGameTypeCell>
@@ -284,6 +284,8 @@ export interface GameListEntryProps {
    * for someone rewatching their games.
    */
   spoilerFree?: boolean
+  /** Whether to name the map the game was played on. Defaults to true. */
+  showMapName?: boolean
   /** Shows the row in its selected state. */
   selected?: boolean
   onClick?: (gameId: string) => void
@@ -296,6 +298,7 @@ export function GameListEntry({
   showResult = false,
   forUserId,
   spoilerFree = false,
+  showMapName = true,
   selected = false,
   onClick,
   onDoubleClick,
@@ -323,7 +326,7 @@ export function GameListEntry({
     ),
     playedTime: <RelativeTime timestampMs={game.startTime} />,
     duration: formatGameLength(game.gameLength, spoilerFree),
-    mapName,
+    mapName: showMapName ? mapName : undefined,
     gameTypeLabel: gameType,
   }
 

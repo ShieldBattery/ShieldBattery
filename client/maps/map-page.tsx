@@ -37,11 +37,10 @@ import { MapDelistedKind, MapKind, MapOwnerKind } from '../gql/graphql'
 import { dateTimeFormat, useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { LoadErrorRow } from '../lists/load-error-row'
-import { RoomChip, SectionLabel } from '../lobbies/room/room-parts'
+import { RoomChip } from '../lobbies/room/room-parts'
 import { FilledButton, IconButton, OutlinedButton } from '../material/button'
 import { buttonReset } from '../material/button-reset'
 import { Card } from '../material/card'
-import { Divider } from '../material/menu/divider'
 import { MenuItem } from '../material/menu/item'
 import { MenuList } from '../material/menu/menu'
 import { Popover, usePopoverController, useRefAnchorPosition } from '../material/popover'
@@ -109,6 +108,7 @@ import { MapMatchupsCard, MapStatsCard } from './map-page-stats'
 import { umsForceLayout } from './map-page-summaries'
 import { fileChangeErrorText } from './map-publish'
 import { MapReportBar } from './map-report-bar'
+import { MapSectionLabel } from './map-row-parts'
 import { TagChip, TagLink } from './map-tag-chip'
 import { mapTagLabel } from './map-tags'
 import { useUnpublishMap } from './map-unpublish'
@@ -383,6 +383,7 @@ export function MapPage({ pageId, subPage, correctUrl = true }: MapPageProps) {
             <MapOpenLobbies mapIds={familyFileIds} />
             <MapRecentGames
               mapId={makeMapFamilyId(family.id)}
+              showMapNames={familyFileIds.length > 1}
               allGamesUrl={urlForMapFile(family, file.id, MapPageSubPage.Games)}
             />
           </RightColumn>
@@ -460,6 +461,7 @@ const HeroButton = styled.button`
   ${buttonReset};
   ${elevationPlus1};
   width: 100%;
+  padding: 0;
   display: block;
 
   border-radius: 8px;
@@ -530,25 +532,23 @@ const MapPage_FactsFragment = graphql(/* GraphQL */ `
 `)
 
 const FactsCard = styled(Card)`
-  padding: 4px 16px;
+  padding: 12px 16px;
+
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 `
 
 const FactRow = styled.div`
-  padding-block: 10px;
-
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 16px;
-
-  & + & {
-    border-top: 1px solid var(--theme-outline-variant);
-  }
 `
 
 const FactLabel = styled.div`
   ${bodyMedium};
-  color: var(--theme-on-surface-variant);
+  color: var(--color-grey-blue70);
 `
 
 const FactValue = styled.div`
@@ -655,6 +655,11 @@ const Chips = styled.div`
   gap: 8px;
 `
 
+const StaffPickChip = styled(RoomChip)`
+  background-color: var(--theme-amber-container);
+  color: var(--theme-on-amber-container);
+`
+
 const TitleRow = styled.div`
   display: flex;
   align-items: center;
@@ -721,24 +726,27 @@ const HeaderByline = styled(MapByline)`
   }
 `
 
-/** A card of prose: the map's description, and what its file says about itself. */
-const ProseCard = styled(Card)<{ $gap?: number }>`
+const Description = styled.div`
+  ${bodyMedium};
+  max-width: 640px;
+  color: var(--theme-on-surface-variant);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+`
+
+/** A card of prose taken from a map's file: what it says about itself, or how to play it. */
+const ProseCard = styled(Card)`
   padding: 16px 20px;
 
   display: flex;
   flex-direction: column;
-  gap: ${props => props.$gap ?? 8}px;
+  gap: 8px;
 
   /* The label lines up with the text under it, which starts flush with the card's padding. */
-  & ${SectionLabel} {
+  & ${MapSectionLabel} {
     padding: 0;
   }
-`
-
-const ProseSection = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 `
 
 const ProseText = styled.div`
@@ -979,9 +987,8 @@ function MapHeader({
       />
     )
   } else if (showDescription) {
-    descriptionElem = <ProseText>{description}</ProseText>
+    descriptionElem = <Description>{description}</Description>
   }
-  const hasFromFile = !!fromFileName || !!fromFileDescription
 
   const onCopyLink = () => {
     const url = new URL(makeServerUrl(urlForMapFile(family, map.id)), location.origin).toString()
@@ -998,7 +1005,9 @@ function MapHeader({
       {hasChips ? (
         <Chips>
           {featuredText ? <RoomChip>{featuredText}</RoomChip> : null}
-          {map.staffPick ? <RoomChip>{t('maps.page.staffPick', 'Staff pick')}</RoomChip> : null}
+          {map.staffPick ? (
+            <StaffPickChip>{t('maps.page.staffPick', 'Staff pick')}</StaffPickChip>
+          ) : null}
           {!map.listed ? <RoomChip>{t('maps.page.unlisted', 'Unlisted')}</RoomChip> : null}
           {poolTypes.map(type => {
             const label = matchmakingTypeToLabel(type, t)
@@ -1060,6 +1069,7 @@ function MapHeader({
         publisher={map.listed && map.publishedAt ? (map.publisher ?? undefined) : undefined}
         publishedAt={map.listed ? (map.publishedAt ?? undefined) : undefined}
       />
+      {descriptionElem}
       {!map.listed ? (
         <Notice>
           <MaterialIcon icon='link' size={20} />
@@ -1084,21 +1094,11 @@ function MapHeader({
     <>
       {header}
       {actions}
-      {descriptionElem || hasFromFile ? (
-        <ProseCard $gap={16}>
-          {descriptionElem ? (
-            <ProseSection>
-              <SectionLabel>{t('maps.page.descriptionLabel', 'Description')}</SectionLabel>
-              {descriptionElem}
-            </ProseSection>
-          ) : null}
-          {hasFromFile ? (
-            <ProseSection>
-              <SectionLabel>{t('maps.page.fromMapFile', 'From the map file')}</SectionLabel>
-              {fromFileName ? <FromFileName>{fromFileName}</FromFileName> : null}
-              {fromFileDescription ? <ProseText>{fromFileDescription}</ProseText> : null}
-            </ProseSection>
-          ) : null}
+      {fromFileName || fromFileDescription ? (
+        <ProseCard>
+          <MapSectionLabel>{t('maps.page.fromMapFile', 'From the map file')}</MapSectionLabel>
+          {fromFileName ? <FromFileName>{fromFileName}</FromFileName> : null}
+          {fromFileDescription ? <ProseText>{fromFileDescription}</ProseText> : null}
         </ProseCard>
       ) : null}
     </>
@@ -1374,8 +1374,8 @@ function MapActions({
       .catch(() => showError(ownerErrorText(t)))
   }
 
-  // The menu's items in groups, shown in this order with dividers between them: the shown file,
-  // the map as a whole, the viewer's own maps, and reporting
+  // The menu's items, in this order: the shown file, the map as a whole, the viewer's own maps, and
+  // reporting
   const fileItems: MenuEntry[] = []
   const mapItems: MenuEntry[] = []
   const mineItems: MenuEntry[] = []
@@ -1572,9 +1572,9 @@ function MapActions({
     // Staff fix these themselves, from the Files card and this menu
     reportItems.push([t('maps.report.menuItem', 'Report a problem'), openReportDialog])
   }
-  const menuGroups = [fileItems, mapItems, mineItems, reportItems].filter(group => group.length)
+  const menuItems = [...fileItems, ...mapItems, ...mineItems, ...reportItems]
   // A menu holding only the report item is shown as a button for it instead
-  const reportOnly = menuGroups.length === 1 && menuGroups[0] === reportItems
+  const reportOnly = menuItems.length === 1 && reportItems.length === 1
 
   const favoriteLabel = map.isFavorited
     ? t('maps.thumbnail.removeFromStarred', 'Remove from Starred')
@@ -1640,7 +1640,7 @@ function MapActions({
           />
         </Tooltip>
       ) : null}
-      {!reportOnly && menuGroups.length ? (
+      {!reportOnly && menuItems.length ? (
         <>
           <Tooltip
             text={t('maps.thumbnail.mapActions', 'Map actions')}
@@ -1663,21 +1663,18 @@ function MapActions({
             originX='right'
             originY='top'>
             <MenuList dense={true}>
-              {menuGroups.flatMap((group, i) => [
-                ...(i > 0 ? [<Divider key={`divider-${i}`} $dense={true} />] : []),
-                ...group.map(([text, handler, disabled]) => (
-                  <MenuItem
-                    key={text}
-                    text={text}
-                    dense={true}
-                    disabled={disabled}
-                    onClick={() => {
-                      closeMenu()
-                      handler()
-                    }}
-                  />
-                )),
-              ])}
+              {menuItems.map(([text, handler, disabled]) => (
+                <MenuItem
+                  key={text}
+                  text={text}
+                  dense={true}
+                  disabled={disabled}
+                  onClick={() => {
+                    closeMenu()
+                    handler()
+                  }}
+                />
+              ))}
             </MenuList>
           </Popover>
         </>
@@ -1708,7 +1705,7 @@ function MapHowToPlay({ map: mapRef }: { map: FragmentType<typeof MapPage_HowToP
 
   return (
     <ProseCard>
-      <SectionLabel>{t('maps.page.howToPlay', 'How to play')}</SectionLabel>
+      <MapSectionLabel>{t('maps.page.howToPlay', 'How to play')}</MapSectionLabel>
       <ProseText>{text}</ProseText>
     </ProseCard>
   )

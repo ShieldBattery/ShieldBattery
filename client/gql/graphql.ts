@@ -3407,7 +3407,18 @@ export type MapTile_SbMapFragmentFragment = {
   isFavorited: boolean
   ladderPools: Array<Types.MatchmakingType>
   publisher: { id: Types.SbUserId } | null
-  family: { id: string; name: string; current: { id: Types.SbMapId } }
+  family: {
+    id: string
+    name: string
+    current: { id: Types.SbMapId }
+    stats: {
+      id: string
+      games7d: number
+      games28d: number
+      gamesTotal: number
+      trendingScore: number
+    } | null
+  }
   stats: {
     id: string
     games7d: number
@@ -4863,6 +4874,20 @@ export const MapTile_SbMapFragmentFragmentDoc = {
                     selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
                   },
                 },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'stats' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games7d' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games28d' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'gamesTotal' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'trendingScore' } },
+                    ],
+                  },
+                },
               ],
             },
           },
@@ -5053,6 +5078,20 @@ export const MapCollectionRow_SbMapFragmentFragmentDoc = {
                   selectionSet: {
                     kind: 'SelectionSet',
                     selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'stats' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games7d' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games28d' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'gamesTotal' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'trendingScore' } },
+                    ],
                   },
                 },
               ],
@@ -5888,6 +5927,20 @@ export const MapDiscoverHero_FeatureFragmentFragmentDoc = {
                   selectionSet: {
                     kind: 'SelectionSet',
                     selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'stats' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games7d' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games28d' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'gamesTotal' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'trendingScore' } },
+                    ],
                   },
                 },
               ],
@@ -12800,6 +12853,20 @@ export const MapCatalogAllDocument = {
                     selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
                   },
                 },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'stats' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games7d' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games28d' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'gamesTotal' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'trendingScore' } },
+                    ],
+                  },
+                },
               ],
             },
           },
@@ -13084,6 +13151,20 @@ export const MapCatalogLibraryDocument = {
                     selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
                   },
                 },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'stats' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games7d' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games28d' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'gamesTotal' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'trendingScore' } },
+                    ],
+                  },
+                },
               ],
             },
           },
@@ -13365,6 +13446,20 @@ export const MapCatalogFavoritesDocument = {
                   selectionSet: {
                     kind: 'SelectionSet',
                     selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'stats' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games7d' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games28d' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'gamesTotal' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'trendingScore' } },
+                    ],
                   },
                 },
               ],
@@ -14669,6 +14764,20 @@ export const MapCollectionPageMapsDocument = {
                   selectionSet: {
                     kind: 'SelectionSet',
                     selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'stats' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games7d' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games28d' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'gamesTotal' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'trendingScore' } },
+                    ],
                   },
                 },
               ],
@@ -16746,6 +16855,20 @@ export const MapDiscoverDocument = {
                   selectionSet: {
                     kind: 'SelectionSet',
                     selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'stats' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games7d' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games28d' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'gamesTotal' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'trendingScore' } },
+                    ],
                   },
                 },
               ],
@@ -21783,6 +21906,20 @@ export const MapPickerCollectionMapsDocument = {
                     selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
                   },
                 },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'stats' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games7d' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games28d' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'gamesTotal' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'trendingScore' } },
+                    ],
+                  },
+                },
               ],
             },
           },
@@ -23795,6 +23932,20 @@ export const AdminMapPoolRowDocument = {
                     selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
                   },
                 },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'stats' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games7d' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games28d' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'gamesTotal' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'trendingScore' } },
+                    ],
+                  },
+                },
               ],
             },
           },
@@ -25709,6 +25860,20 @@ export const UserProfileOwnedMapsDocument = {
                   selectionSet: {
                     kind: 'SelectionSet',
                     selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'stats' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games7d' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games28d' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'gamesTotal' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'trendingScore' } },
+                    ],
                   },
                 },
               ],

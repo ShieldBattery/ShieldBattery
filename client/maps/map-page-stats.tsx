@@ -23,7 +23,6 @@ import { FragmentType, graphql, useFragment } from '../gql'
 import { MapKind } from '../gql/graphql'
 import { dateTimeFormat, numberFormat, useFormat } from '../i18n/locale-formats'
 import { RaceIcon } from '../lobbies/race-icon'
-import { SectionLabel } from '../lobbies/room/room-parts'
 import { Card } from '../material/card'
 import { SegmentedButtonGroup } from '../material/segmented-button'
 import { SelectOption } from '../material/select/option'
@@ -34,6 +33,7 @@ import { useAppSelector } from '../redux-hooks'
 import { getRaceColor } from '../styles/colors'
 import { bodyMedium, bodySmall, labelLarge, labelMedium, titleLarge } from '../styles/typography'
 import { groupMatchupSeasons, weeklyBarHeights } from './map-page-summaries'
+import { MapSectionLabel } from './map-row-parts'
 
 /** How many weeks of activity the stats card draws. */
 const ACTIVITY_WEEKS = 26
@@ -89,7 +89,7 @@ const NumberValue = styled.div`
 
 const NumberLabel = styled.div`
   ${bodySmall};
-  color: var(--theme-on-surface-variant);
+  color: var(--color-grey-blue70);
 `
 
 const Sparkline = styled.div`
@@ -136,7 +136,7 @@ const EmptySparklineBar = styled.div`
 
 const StatsLine = styled.div`
   ${bodyMedium};
-  color: var(--theme-on-surface-variant);
+  color: var(--color-grey-blue70);
 `
 
 /**
@@ -157,11 +157,7 @@ export function MapStatsCard({
 
   const stats = map.stats
   if (!stats) {
-    return (
-      <StatsCard>
-        <StatsLine>{t('maps.page.notPlayedYet', 'Not played yet.')}</StatsLine>
-      </StatsCard>
-    )
+    return <StatsLine>{t('maps.page.notPlayedYet', 'Not played yet.')}</StatsLine>
   }
 
   const weeklyTotals = map.weeklyActivity.map(w => w.lobbyGames + w.matchmakingGames)
@@ -265,7 +261,7 @@ const MatchupsCard = styled(Card)`
   gap: 16px;
 
   /* The label lines up with the rows under it, which start flush with the card's padding. */
-  & ${SectionLabel} {
+  & ${MapSectionLabel} {
     padding: 0;
   }
 `
@@ -361,19 +357,19 @@ const MatchupNumbers = styled.div`
 
 const MatchupSubtext = styled.div`
   ${bodySmall};
-  color: var(--theme-on-surface-variant);
+  color: var(--color-grey-blue70);
   font-variant-numeric: tabular-nums;
 `
 
 const NotEnoughGames = styled.div`
   ${bodySmall};
   grid-column: 2 / -1;
-  color: var(--theme-on-surface-variant);
+  color: var(--color-grey-blue70);
 `
 
 const Footnote = styled.div`
   ${bodySmall};
-  color: var(--theme-on-surface-variant);
+  color: var(--color-grey-blue70);
 `
 
 function racesOf(composition: string): RaceChar[] {
@@ -501,7 +497,7 @@ export function MapMatchupsCard({
   return (
     <MatchupsCard>
       <MatchupsHeader>
-        <SectionLabel>{t('maps.page.matchupWinrates', 'Matchup winrates')}</SectionLabel>
+        <MapSectionLabel>{t('maps.page.matchupWinrates', 'Matchup winrates')}</MapSectionLabel>
         <MatchupsControls>
           {types.length > 1 ? (
             <SegmentedButtonGroup

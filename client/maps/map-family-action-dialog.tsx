@@ -179,7 +179,7 @@ const Result = styled.div`
   flex-direction: column;
   gap: 6px;
 
-  border-top: 1px solid var(--theme-outline-variant);
+  border-top: 1px solid rgb(from var(--color-blue80) r g b / 0.07);
   color: var(--theme-on-surface);
   overflow-wrap: anywhere;
 `

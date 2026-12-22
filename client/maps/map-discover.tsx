@@ -483,7 +483,7 @@ const MakerName = styled(EllipsizedText)`
 
 const MakerMeta = styled.div`
   ${bodySmall};
-  color: var(--theme-on-surface-variant);
+  color: var(--color-grey-blue70);
 `
 
 /** Sits above the link that covers the card, so hovering it shows its tooltip. */

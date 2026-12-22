@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import styled, { css } from 'styled-components'
 import { numberFormat, useFormat } from '../i18n/locale-formats'
-import { RoomChip } from '../lobbies/room/room-parts'
+import { RoomChip, SectionLabel } from '../lobbies/room/room-parts'
 import { IconButton } from '../material/button'
 import { EllipsizedText } from '../material/ellipsized-text'
 import { LinkButton } from '../material/link-button'
@@ -174,6 +174,11 @@ export const MapRowNameLine = styled.div`
   display: flex;
   align-items: center;
   gap: 8px;
+`
+
+/** The quiet label above a section or card of a map's page. */
+export const MapSectionLabel = styled(SectionLabel)`
+  color: var(--color-grey-blue60);
 `
 
 export const MapRowName = styled(EllipsizedText)`

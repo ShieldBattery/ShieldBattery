@@ -26,7 +26,6 @@ import InfiniteScrollList from '../lists/infinite-scroll-list'
 import { LoadErrorRow } from '../lists/load-error-row'
 import { RoomChip } from '../lobbies/room/room-parts'
 import { FilledButton, IconButton, OutlinedButton, TextButton } from '../material/button'
-import { Divider } from '../material/menu/divider'
 import { MenuItem } from '../material/menu/item'
 import { MenuList } from '../material/menu/menu'
 import { Popover, usePopoverController, useRefAnchorPosition } from '../material/popover'
@@ -109,7 +108,7 @@ import {
   MapRowText,
   MapRowThumbnail,
 } from './map-row-parts'
-import { MapTile_SbMapFragment, mapTileMeta } from './map-tile'
+import { MapTile_SbMapFragment, mapTileMeta, mapTileStats } from './map-tile'
 import { useUploadMapFiles } from './map-uploads'
 
 const CollectionPageQuery = graphql(/* GraphQL */ `
@@ -455,7 +454,7 @@ const Description = styled.div`
 
 const MetaLine = styled.div`
   ${bodySmall};
-  color: var(--theme-on-surface-variant);
+  color: var(--color-grey-blue70);
 `
 
 const Notice = styled.div`
@@ -742,11 +741,10 @@ function CollectionActions({
         dispatch(openMapFeatureDialog({ target: { collectionId: collection.id, name: title } })),
     ])
   }
-  const menuGroups = [editItems, moderationItems].filter(group => group.length)
-  const menuItemCount = menuGroups.reduce((sum, group) => sum + group.length, 0)
-  // Moderation always sits in the menu, set apart from the owner's actions. Any other item that
-  // would be the menu's only one is shown as a button instead
-  const onlyItem = menuItemCount === 1 && !moderationItems.length ? editItems[0] : undefined
+  const menuItems = [...editItems, ...moderationItems]
+  // Moderation always sits in the menu. Any other item that would be the menu's only one is shown
+  // as a button instead
+  const onlyItem = menuItems.length === 1 && !moderationItems.length ? editItems[0] : undefined
 
   const savedLabel = collection.isSaved
     ? t('maps.collections.saved', 'Saved')
@@ -815,7 +813,7 @@ function CollectionActions({
       {onlyItem ? (
         <OutlinedButton label={onlyItem[0]} disabled={publicPending} onClick={onlyItem[1]} />
       ) : null}
-      {menuItemCount > 0 && !onlyItem ? (
+      {menuItems.length > 0 && !onlyItem ? (
         <>
           <Tooltip text={menuLabel} position='bottom' tabIndex={-1}>
             <IconButton
@@ -835,21 +833,18 @@ function CollectionActions({
             originX='right'
             originY='top'>
             <MenuList dense={true}>
-              {menuGroups.flatMap((group, i) => [
-                ...(i > 0 ? [<Divider key={`divider-${i}`} $dense={true} />] : []),
-                ...group.map(([text, handler]) => (
-                  <MenuItem
-                    key={text}
-                    text={text}
-                    dense={true}
-                    disabled={publicPending}
-                    onClick={() => {
-                      closeMenu()
-                      handler()
-                    }}
-                  />
-                )),
-              ])}
+              {menuItems.map(([text, handler]) => (
+                <MenuItem
+                  key={text}
+                  text={text}
+                  dense={true}
+                  disabled={publicPending}
+                  onClick={() => {
+                    closeMenu()
+                    handler()
+                  }}
+                />
+              ))}
             </MenuList>
           </Popover>
         </>
@@ -1296,7 +1291,7 @@ const RowNumber = styled.div`
   ${labelMedium};
   width: 24px;
   flex-shrink: 0;
-  color: var(--theme-on-surface-variant);
+  color: var(--color-grey-blue70);
   text-align: end;
   font-variant-numeric: tabular-nums;
 `
@@ -1430,7 +1425,7 @@ function CollectionMapRow({
           </Tooltip>
         </MapRowControls>
       ) : null}
-      <MapRowGamesCount gamesTotal={map.stats?.gamesTotal} />
+      <MapRowGamesCount gamesTotal={mapTileStats(map)?.gamesTotal} />
       <MapRowCell $column='star'>
         <Tooltip text={starLabel} position='left' tabIndex={-1}>
           <StarButton

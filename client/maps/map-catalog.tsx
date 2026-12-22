@@ -97,7 +97,7 @@ const HeaderBar = styled.div`
   align-items: center;
   gap: 8px 12px;
 
-  border-bottom: 1px solid var(--theme-outline-variant);
+  border-bottom: 1px solid rgb(from var(--color-blue80) r g b / 0.07);
 `
 
 const Scroller = styled(CenteredContentContainer)`

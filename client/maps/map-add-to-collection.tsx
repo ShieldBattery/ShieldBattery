@@ -264,12 +264,7 @@ function AddToCollectionMenu({ fileId }: { fileId: SbMapId }) {
     />
   )
   const items = own.map(collectionItem)
-  if (staff.length) {
-    if (items.length) {
-      items.push(<Divider key='staff-divider' $dense={true} />)
-    }
-    items.push(...staff.map(collectionItem))
-  }
+  items.push(...staff.map(collectionItem))
   // With nothing to choose from, the menu opens on the title field instead of a lone item
   const showField = naming || !items.length
   if (items.length) {

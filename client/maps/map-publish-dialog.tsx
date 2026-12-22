@@ -341,7 +341,7 @@ const TagsLabel = styled.div`
 
 const EvidenceLine = styled.div`
   ${bodySmall};
-  color: var(--theme-on-surface-variant);
+  color: var(--color-grey-blue70);
   text-align: center;
 `
 
@@ -387,7 +387,7 @@ const SuggestionName = styled(EllipsizedText)`
 const SuggestionMeta = styled.div`
   ${bodySmall};
   ${singleLine};
-  color: var(--theme-on-surface-variant);
+  color: var(--color-grey-blue70);
 `
 
 /** Why a map is suggested, and a link comparing its file with the file being published. */

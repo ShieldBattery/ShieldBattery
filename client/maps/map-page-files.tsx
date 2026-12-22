@@ -17,7 +17,7 @@ import {
 } from '../gql/graphql'
 import { numberFormat, useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
-import { RoomChip, SectionLabel } from '../lobbies/room/room-parts'
+import { RoomChip } from '../lobbies/room/room-parts'
 import { IconButton, TextButton } from '../material/button'
 import { Card } from '../material/card'
 import { EllipsizedText } from '../material/ellipsized-text'
@@ -41,6 +41,7 @@ import {
 import { MapFamilySetDefaultMutation } from './map-make-recommended'
 import { errorCode } from './map-owner-actions'
 import { fileChangeErrorText } from './map-publish'
+import { MapSectionLabel } from './map-row-parts'
 
 export const MapPageFiles_FileFragment = graphql(/* GraphQL */ `
   fragment MapPageFiles_FileFragment on SbMap {
@@ -287,7 +288,7 @@ const DefaultChipStar = styled(MaterialIcon)`
  */
 const metaText = css`
   ${bodySmall};
-  color: var(--theme-on-surface-variant);
+  color: var(--color-grey-blue70);
   font-variant-numeric: tabular-nums;
   transition: opacity 80ms linear;
 
@@ -348,7 +349,7 @@ const ShowAllButton = styled(TextButton)`
   margin-left: -4px;
 `
 
-const FilesLabel = styled(SectionLabel)`
+const FilesLabel = styled(MapSectionLabel)`
   /** Lines the label up with the rows' text. */
   padding-inline: 12px;
 `
