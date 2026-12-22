@@ -591,7 +591,7 @@ fn load_dynamic_fonts() -> overlay_ui::DynamicFonts {
 }
 
 /// The screen the overlay is laid out on this frame.
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, Debug, PartialEq)]
 pub struct OverlayScreen {
     /// Its size in pixels.
     pub size: (u32, u32),
@@ -606,9 +606,26 @@ impl OverlayScreen {
         vec2(self.size.0 as f32, self.size.1 as f32) / self.pixels_per_point
     }
 
+    /// Whether the overlay has to be laid out again before it is drawn, having last been laid out on
+    /// `last`.
+    ///
+    /// On the pass where the pixels a point covers change, egui lays out on its previous screen
+    /// scaled by the change rather than on the one it is given. That has to be caught even where
+    /// the two screens are the same size in points, as 1920x1080 and 3840x2160 are.
+    fn needs_second_layout(&self, last: &OverlayScreen) -> bool {
+        self != last
+    }
+
     /// Where a point in BW's dialog coordinates is, the screen being 480 of them tall.
     fn dialog_point(&self, x: i16, y: i16) -> Pos2 {
         pos2(x as f32, y as f32) * (self.points().y / 480.0)
+    }
+
+    /// Where a point of a render target of `size`, in its pixels, is: the target covers the screen,
+    /// though its shape may differ from the screen's by its width having been cut to a whole pixel.
+    fn target_point(&self, (x, y): (f32, f32), size: (u32, u32)) -> Pos2 {
+        let points = self.points();
+        pos2(x * points.x / size.0 as f32, y * points.y / size.1 as f32)
     }
 }
 
@@ -756,13 +773,6 @@ impl OverlayState {
                 self.shell.start_spoiler_free();
             }
         }
-        // BW seems to use different render target sizes depending on SD/HD/4k
-        // sprites; with 1280x960 for SD, 1920x1080 for lowres HD, and
-        // 3840x2160 for 4k HD?
-        // Or i'm not actually sure how it decides this; sometimes i'm seeing 1080p
-        // render target and other times 1706x960 on HD with 1080p screen?
-        // And 3412x1920 when forcing 4k assets..
-        //
         // The overlay is laid out on the same number of points on every wide target past a certain
         // height, at a higher pixel density on a taller one, and scaled down on a target narrower
         // than 16:10, then scaled by the player's size setting (see `pixels_per_point`).
@@ -770,26 +780,22 @@ impl OverlayState {
         self.ctx.set_pixels_per_point(pixels_per_point);
 
         let screen_size = screen.points();
-        let screen_size_changed = self.screen.points() != screen_size;
-        if screen_size_changed {
+        let screen_changed = screen.needs_second_layout(&self.screen);
+        if screen_changed {
             debug!(
-                "Overlay screen is {}x{} points at {pixels_per_point} pixels per point (size {}%)",
+                "Overlay screen is {:.2}x{:.2} points at {pixels_per_point} pixels per point (size {}%)",
                 screen_size.x,
                 screen_size.y,
                 options.lock().overlay_size,
             );
         }
         self.screen = screen;
-        let screen_rect = Rect {
-            min: Pos2 { x: 0.0, y: 0.0 },
-            max: screen_size.to_pos2(),
-        };
         let time = self.start_time.elapsed().as_secs_f64();
         let mut events = mem::take(&mut self.events);
         events.push(Event::ModifiersChanged(current_egui_modifiers()));
         let focused = true;
         let input = egui::RawInput {
-            screen_rect: Some(screen_rect),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen_size)),
             // BW doesn't guarantee texture larger than 2048 pixels working
             // (But it depends on user's system)
             max_texture_side: Some(2048),
@@ -868,7 +874,7 @@ impl OverlayState {
                     .map_or(FASTEST_GAME_SPEED, |replay| replay.game_speed),
             ),
             pause_control: bw.pause_control,
-            minimap_rect: self.minimap_place(bw, screen).map(|place| place.rect),
+            minimap_rect: self.minimap_place(bw).map(|place| place.rect),
         };
         if let Some(minimap) = host_frame.minimap_rect {
             let height = screen_size.y;
@@ -1154,7 +1160,7 @@ impl OverlayState {
             setting_changes,
             observer_panels_changed,
             statbtn_dialog_offset: self.replay_ui_values.statbtn_dialog_offset,
-            run_second_draw: screen_size_changed,
+            run_second_draw: screen_changed,
             leave_game: self.out_state.leave_game,
             button_click: frame_output.button_click,
             look_at: self.out_state.look_at,
@@ -1203,12 +1209,12 @@ impl OverlayState {
     /// from its bottom.
     /// The rect is logged whenever it moves, children and all, which is what to check the place
     /// against when a layout of the game's puts the minimap somewhere new.
-    fn minimap_place(&mut self, bw: &BwVars, screen: OverlayScreen) -> Option<MinimapPlace> {
-        self.minimap_place = self.find_minimap(bw, screen);
+    fn minimap_place(&mut self, bw: &BwVars) -> Option<MinimapPlace> {
+        self.minimap_place = self.find_minimap(bw);
         self.minimap_place
     }
 
-    fn find_minimap(&mut self, bw: &BwVars, screen: OverlayScreen) -> Option<MinimapPlace> {
+    fn find_minimap(&mut self, bw: &BwVars) -> Option<MinimapPlace> {
         let dialog = bw::iter_dialogs(bw.dialogs.first())
             .find(|dialog| dialog.as_control().string() == console::MINIMAP_DIALOG)?;
         let control = dialog.as_control();
@@ -1247,8 +1253,8 @@ impl OverlayState {
         // art hidden, the dialog's margin around it is see-through, so the square is the control's.
         if let Some(map) = dialog.child_by_id(console::MINIMAP_MAP_CONTROL) {
             let area = map.screen_coords();
-            let min = screen.dialog_point(area.left, area.top);
-            let max = screen.dialog_point(area.right, area.bottom);
+            let min = self.screen.dialog_point(area.left, area.top);
+            let max = self.screen.dialog_point(area.right, area.bottom);
             if max.x > min.x && max.y > min.y {
                 return Some(MinimapPlace {
                     rect: Rect::from_min_max(min, max),
@@ -1256,8 +1262,8 @@ impl OverlayState {
                 });
             }
         }
-        let min = screen.dialog_point(area.left, area.top);
-        let max = screen.dialog_point(area.right, area.bottom);
+        let min = self.screen.dialog_point(area.left, area.top);
+        let max = self.screen.dialog_point(area.right, area.bottom);
         let width = max.x - min.x;
         if width <= 0.0 || max.y <= min.y {
             return None;
@@ -1341,7 +1347,7 @@ impl OverlayState {
         ui.label(egui::RichText::new(msg).size(18.0));
         let egui_size = self.screen.points();
         let msg = format!(
-            "Windows size {}, {}, egui size {}, {}",
+            "Windows size {}, {}, egui size {:.2}, {:.2}",
             self.window_size.0, self.window_size.1, egui_size.x, egui_size.y,
         );
         ui.label(egui::RichText::new(msg).size(18.0));
@@ -2675,6 +2681,35 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_render_targets_corner_is_the_screens_whatever_was_cut_off_its_width() {
+        let screen = OverlayScreen {
+            size: (1920, 1080),
+            pixels_per_point: 1.0,
+        };
+        // A 16:9 target 960 tall is 1706 wide, not 1706.67.
+        assert_eq!(
+            screen.target_point((1706.0, 960.0), (1706, 960)),
+            pos2(1920.0, 1080.0)
+        );
+        assert_eq!(
+            screen.target_point((853.0, 480.0), (1706, 960)),
+            pos2(960.0, 540.0)
+        );
+    }
+
+    #[test]
+    fn a_screen_of_another_size_is_laid_out_twice_even_at_the_same_size_in_points() {
+        let screen = |width, height| OverlayScreen {
+            size: (width, height),
+            pixels_per_point: pixels_per_point(width as f32, height as f32, 100),
+        };
+        let (hd, uhd) = (screen(1920, 1080), screen(3840, 2160));
+        assert_eq!(hd.points(), uhd.points());
+        assert!(uhd.needs_second_layout(&hd));
+        assert!(!hd.needs_second_layout(&hd));
     }
 
     #[test]
