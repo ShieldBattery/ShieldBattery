@@ -6,19 +6,20 @@
 //! tool.
 
 use egui::{
-    Align, Area, Context, Frame, Id, Layout, Margin, Order, Rect, ScrollArea, Sense, Shape, Stroke,
-    StrokeKind, Ui, Vec2, pos2, vec2,
+    Align, Area, Color32, Context, Frame, Id, Layout, Margin, Order, Rect, ScrollArea, Sense,
+    Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
 use super::icons::{Icon, paint_icon};
 use super::{
-    COMMAND_ICON_TINT, EDGE_GAP, HEALTH_STEPS, NEUTRAL_PLAYER, PANEL_SHADOW, PLACE_COUNTS,
-    RESOURCE_STEPS, SandboxCommand, SandboxUi, SandboxView, SelectionView, SpawnRace, Tool, hint,
-    roster, row, thousands,
+    EDGE_GAP, HEALTH_STEPS, NEUTRAL_PLAYER, PANEL_SHADOW, PLACE_COUNTS, RESOURCE_STEPS,
+    SandboxCommand, SandboxUi, SandboxView, SelectionView, SpawnRace, Tool, hint, roster, row,
+    thousands,
 };
 use crate::colors::{BLUE60, BLUE80, BLUE99};
 use crate::kit::text::{self, BodyWeight};
 use crate::kit::{theme, widgets};
+use crate::observer::{ProductionIcon, paint_unit_tile};
 use crate::{tr, tr_plural};
 
 /// How wide the inspector is.
@@ -38,7 +39,10 @@ const PAD: f32 = 12.0;
 /// A tile of the unit palette, and the room between tiles.
 const TILE: Vec2 = vec2(48.0, 40.0);
 const TILE_GAP: f32 = 4.0;
-const TILE_ICON: Vec2 = vec2(32.0, 30.0);
+
+/// The size a unit's code is set at on a tile where the host has no icon to draw.
+const TILE_CODE_SIZE: f32 = 11.5;
+
 pub(super) const TILE_COLUMNS: usize = 6;
 
 /// The height of a row of chips.
@@ -195,7 +199,8 @@ fn more_below_fade(body: Rect, height: f32) -> Shape {
 fn header(ui: &mut Ui, sandbox: &SandboxUi, view: &SandboxView) -> f32 {
     enum Lead {
         Glyph(Icon),
-        Unit(Option<crate::observer::ProductionIcon>),
+        /// The icon of a kind of unit, and the color of whose it is.
+        Unit(Option<ProductionIcon>, Color32),
     }
     let picked = sandbox
         .palette
@@ -208,7 +213,7 @@ fn header(ui: &mut Ui, sandbox: &SandboxUi, view: &SandboxView) -> f32 {
             (Lead::Glyph(Icon::Select), title.clone(), subtitle.clone())
         }
         (Tool::Units, _) if let Some(unit) = picked => (
-            Lead::Unit(unit.icon),
+            Lead::Unit(unit.icon, view.player_color(sandbox.palette.owner(view))),
             unit.name.clone(),
             tr!(
                 "sandbox.unitsPickedSubtitle",
@@ -256,7 +261,7 @@ fn header(ui: &mut Ui, sandbox: &SandboxUi, view: &SandboxView) -> f32 {
                 None => owner,
             };
             (
-                Lead::Unit(selection.icon),
+                Lead::Unit(selection.icon, view.player_color(selection.owner)),
                 selection_title(selection),
                 subtitle,
             )
@@ -282,21 +287,9 @@ fn header(ui: &mut Ui, sandbox: &SandboxUi, view: &SandboxView) -> f32 {
                 );
                 paint_icon(ui.painter(), rect.center(), 22.0, icon, BLUE99);
             }
-            Lead::Unit(icon) => {
-                ui.painter().rect_filled(
-                    rect,
-                    theme::radius(theme::RADIUS_CHIP),
-                    theme::alpha(BLUE60, 0.18),
-                );
-                if let Some(icon) = icon
-                    && let Some(texture) = icon.texture
-                {
-                    icon.paint(
-                        ui.painter(),
-                        texture,
-                        Rect::from_center_size(rect.center(), vec2(30.0, 28.0)),
-                        COMMAND_ICON_TINT,
-                    );
+            Lead::Unit(icon, owner) => {
+                if let Some(icon) = icon {
+                    paint_unit_tile(ui, rect, &icon, owner, false, 1.0, TILE_CODE_SIZE);
                 }
             }
         }
@@ -399,7 +392,7 @@ pub(super) fn choice_chip(
     ui: &mut Ui,
     id: Id,
     label: &str,
-    color: Option<egui::Color32>,
+    color: Option<Color32>,
     taken: bool,
     width: f32,
 ) -> egui::Response {
@@ -729,7 +722,7 @@ fn erase_selected(
 fn units(ui: &mut Ui, sandbox: &mut SandboxUi, view: &SandboxView) {
     let palette = &mut sandbox.palette;
     section(ui, &tr!("sandbox.owner", "Owner"));
-    let mut owners: Vec<(u8, String, Option<egui::Color32>)> = view
+    let mut owners: Vec<(u8, String, Option<Color32>)> = view
         .players
         .iter()
         .map(|player| (player.id, player.name.clone(), Some(player.color)))
@@ -779,6 +772,7 @@ fn units(ui: &mut Ui, sandbox: &mut SandboxUi, view: &SandboxView) {
         palette.unit = None;
     }
     let race = palette.race(view);
+    let color = view.player_color(palette.owner(view));
     let recent: Vec<u16> = palette
         .recent
         .iter()
@@ -787,16 +781,23 @@ fn units(ui: &mut Ui, sandbox: &mut SandboxUi, view: &SandboxView) {
         .collect();
     if !recent.is_empty() {
         section(ui, &tr!("sandbox.recent", "Recently used"));
-        if let Some(unit) = unit_grid(ui, view, &recent, palette.unit, "recent") {
+        if let Some(unit) = unit_grid(ui, view, &recent, color, palette.unit, "recent") {
             palette.unit = Some(unit);
         }
     }
     section(ui, &tr!("sandbox.kindUnits", "Units"));
-    if let Some(unit) = unit_grid(ui, view, roster(race, false), palette.unit, "units") {
+    if let Some(unit) = unit_grid(ui, view, roster(race, false), color, palette.unit, "units") {
         palette.unit = Some(unit);
     }
     section(ui, &tr!("sandbox.kindBuildings", "Buildings"));
-    if let Some(unit) = unit_grid(ui, view, roster(race, true), palette.unit, "buildings") {
+    if let Some(unit) = unit_grid(
+        ui,
+        view,
+        roster(race, true),
+        color,
+        palette.unit,
+        "buildings",
+    ) {
         palette.unit = Some(unit);
     }
     section(ui, &tr!("sandbox.count", "Count"));
@@ -809,11 +810,13 @@ fn units(ui: &mut Ui, sandbox: &mut SandboxUi, view: &SandboxView) {
     };
 }
 
-/// A grid of command icons, returning the unit picked from it this frame.
+/// A grid of unit icons in the color of whose they are, returning the unit picked from it this
+/// frame.
 pub(super) fn unit_grid(
     ui: &mut Ui,
     view: &SandboxView,
     units: &[u16],
+    owner: Color32,
     selected: Option<u16>,
     salt: &str,
 ) -> Option<u16> {
@@ -834,48 +837,29 @@ pub(super) fn unit_grid(
             Sense::click(),
         );
         let unit = view.unit(unit_id);
-        let corner_radius = theme::radius(theme::RADIUS_CHIP);
-        let painter = ui.painter();
-        let is_selected = selected == Some(unit_id);
-        painter.rect_filled(
+        let icon = unit.and_then(|unit| unit.icon).unwrap_or(ProductionIcon {
+            texture: None,
+            index: unit_id,
+            size: None,
+            margin: 0.0,
+            wireframe: None,
+        });
+        paint_unit_tile(
+            ui,
             tile,
-            corner_radius,
-            match is_selected {
-                true => theme::alpha(BLUE60, 0.4),
-                false => egui::Color32::from_rgba_unmultiplied(24, 32, 49, 178),
-            },
+            &icon,
+            owner,
+            response.hovered(),
+            1.0,
+            TILE_CODE_SIZE,
         );
-        let edge = if is_selected {
-            BLUE80
-        } else if response.hovered() {
-            theme::alpha(BLUE80, 0.45)
-        } else {
-            theme::alpha(BLUE80, 0.1)
-        };
-        painter.add(Shape::rect_stroke(
-            tile,
-            corner_radius,
-            Stroke::new(theme::HAIRLINE, edge),
-            StrokeKind::Inside,
-        ));
-        widgets::state_overlay(ui, &response, tile, corner_radius);
-        match unit.and_then(|unit| unit.icon.map(|icon| (icon, icon.texture))) {
-            Some((icon, Some(texture))) => icon.paint(
-                ui.painter(),
-                texture,
-                Rect::from_center_size(tile.center(), TILE_ICON),
-                COMMAND_ICON_TINT,
-            ),
-            _ => {
-                // A host that can't draw the game's icons names the unit by its first letters.
-                let short: String = match unit {
-                    Some(unit) => unit.name.chars().take(3).collect(),
-                    None => unit_id.to_string(),
-                };
-                let spec = text::body(12.0, BodyWeight::Medium).with_color(theme::TEXT_SECONDARY);
-                let galley = spec.galley(ui, &short);
-                text::paint(ui.painter(), tile.center() - galley.size() * 0.5, galley);
-            }
+        if selected == Some(unit_id) {
+            ui.painter().add(Shape::rect_stroke(
+                tile,
+                theme::radius(theme::RADIUS_CHIP),
+                Stroke::new(2.0, theme::ACCENT),
+                StrokeKind::Inside,
+            ));
         }
         if let Some(unit) = unit {
             hint(ui, &response, &unit.name, None, &[]);

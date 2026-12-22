@@ -1709,10 +1709,6 @@ const CONSOLE_TOP: f32 = 696.0 / 1080.0;
 /// How far below the bar the notice of a save stands.
 const TOAST_GAP: f32 = 10.0;
 
-/// The yellow the game's command card draws its icons in, which a unit to place is shown in so it
-/// reads as an order to give.
-pub(crate) const COMMAND_ICON_TINT: Color32 = Color32::from_rgb(252, 252, 56);
-
 /// The height of a row that holds a keycap.
 const KEYCAP_ROW_HEIGHT: f32 = 22.0;
 

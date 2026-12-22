@@ -18,8 +18,8 @@ use super::inspector::{CHIP_ROW, chip_rows, choice_chip, note, section, step_res
 use super::levels::{DraftLevelsView, HeadlineKind, LevelTier, LevelsEdit, RunSourceView};
 use super::scenario_play::{clock_of_frames, goal_rule};
 use super::{
-    AreaView, GoalKind, MarkView, SandboxCommand, SandboxView, SpawnRace, Tool, VisionSetting,
-    hint, roster, row,
+    AreaView, GoalKind, MarkView, NEUTRAL_PLAYER, SandboxCommand, SandboxView, SpawnRace, Tool,
+    VisionSetting, hint, roster, row,
 };
 use crate::kit::text::{self, BodyWeight};
 use crate::kit::{theme, widgets};
@@ -1689,11 +1689,13 @@ fn goal_form(
                 .and_then(|x| view.player(x))
                 .and_then(|x| x.race)
                 .unwrap_or(SpawnRace::Terran);
+            let color = view.player_color(form.owner.unwrap_or(NEUTRAL_PLAYER));
             for buildings in [false, true] {
                 if let Some(unit) = unit_grid(
                     ui,
                     view,
                     roster(race, buildings),
+                    color,
                     form.unit_type,
                     match buildings {
                         true => "goal_buildings",

@@ -11,6 +11,7 @@ use super::{Palette, SandboxCommand, SandboxView, Tool, spawn_positions};
 use crate::colors::BLUE80;
 use crate::kit::text::{self, BodyWeight};
 use crate::kit::{theme, tiers};
+use crate::observer::{owner_tint, paint_icon_glow};
 use crate::{tr, tr_plural};
 
 /// What the layer over the map did this frame.
@@ -164,12 +165,9 @@ fn paint_ghost(ui: &Ui, view: &SandboxView, palette: &Palette, unit_id: u16, at:
         && let Some(texture) = icon.texture
         && count == 1
     {
-        icon.paint(
-            painter,
-            texture,
-            Rect::from_center_size(at, GHOST_ICON),
-            super::COMMAND_ICON_TINT,
-        );
+        let rect = Rect::from_center_size(at, GHOST_ICON);
+        paint_icon_glow(painter, rect, 1.0);
+        icon.paint(painter, texture, rect, owner_tint(color));
     }
     let label = tr!(
         "sandbox.ghostLabel",
