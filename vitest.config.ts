@@ -46,6 +46,14 @@ export default defineConfig({
         // No custom transforms needed beyond the standard React/TS handling: client/ and common/
         // contain no legacy decorators or const enums.
         plugins: [react()],
+        // Names every styled component after its file and variable, and derives its class names from
+        // that. Without it, class names depend on how many styled components were created before each
+        // one, so a snapshot holding them would change whenever any module it imports gains or loses
+        // one. `ssr` stays off, unlike in the client builds, because it bakes in ids that are hashed
+        // from the absolute path of the file, which would differ between checkouts.
+        oxc: {
+          plugins: { styledComponents: { displayName: true, fileName: true, ssr: false } },
+        },
         // Mirrors what the client builds inject, so a module reading one of these behaves the same
         // under test as it does in a build. Vitest supplies MODE/DEV/PROD itself.
         //

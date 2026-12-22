@@ -143,19 +143,8 @@ describe('client/messaging/common-message-layout/TextMessage', () => {
     return screen.getByTestId('message-container')
   }
 
-  // styled-components derives its class names from how many styled components were created before
-  // each one, so a snapshot holding them changes whenever any module this one imports, however
-  // indirectly, gains or loses a styled component.
-  const withoutClassNames = (container: HTMLElement): HTMLElement => {
-    const copy = container.cloneNode(true) as HTMLElement
-    for (const element of copy.querySelectorAll('[class]')) {
-      element.removeAttribute('class')
-    }
-    return copy
-  }
-
   test('message as a normal text', () => {
-    expect(withoutClassNames(doRender('This is test message'))).toMatchSnapshot()
+    expect(doRender('This is test message')).toMatchSnapshot()
   })
 
   test('message sent as an emote reads as an action line', () => {
@@ -164,7 +153,7 @@ describe('client/messaging/common-message-layout/TextMessage', () => {
     // The name is still loading in this store, so the glyph and its space are what precede it.
     expect(container.textContent).toContain('* ')
     expect(container.textContent).not.toContain(': ')
-    expect(withoutClassNames(container)).toMatchSnapshot()
+    expect(container).toMatchSnapshot()
   })
 
   test('an emote message with no outcome renders no outcome chip', () => {
@@ -258,49 +247,45 @@ describe('client/messaging/common-message-layout/TextMessage', () => {
   )
 
   test('message with a link', () => {
-    expect(withoutClassNames(doRender('here is a link http://www.example.com'))).toMatchSnapshot()
+    expect(doRender('here is a link http://www.example.com')).toMatchSnapshot()
   })
 
   test('message with a mention', () => {
-    expect(withoutClassNames(doRender('hey <@123>'))).toMatchSnapshot()
+    expect(doRender('hey <@123>')).toMatchSnapshot()
   })
 
   test('message with a link before a mention', () => {
-    expect(withoutClassNames(doRender('http://www.example.com go here <@123>'))).toMatchSnapshot()
+    expect(doRender('http://www.example.com go here <@123>')).toMatchSnapshot()
   })
 
   test('message with a link between mentions', () => {
-    expect(
-      withoutClassNames(doRender('hey <@123> see http://www.example.com go here <@123>')),
-    ).toMatchSnapshot()
+    expect(doRender('hey <@123> see http://www.example.com go here <@123>')).toMatchSnapshot()
   })
 
   test('message with a mention before a link', () => {
-    expect(withoutClassNames(doRender('<@123> go to http://www.example.com'))).toMatchSnapshot()
+    expect(doRender('<@123> go to http://www.example.com')).toMatchSnapshot()
   })
 
   test('message with a mention between links', () => {
     expect(
-      withoutClassNames(
-        doRender('http://www.example.com go here <@123> or here http://www.example.com'),
-      ),
+      doRender('http://www.example.com go here <@123> or here http://www.example.com'),
     ).toMatchSnapshot()
   })
 
   test('message with a mention of self user', () => {
-    expect(withoutClassNames(doRender('Hey <@1>'))).toMatchSnapshot()
+    expect(doRender('Hey <@1>')).toMatchSnapshot()
   })
 
   test('message with only emoji renders them jumbo-sized', () => {
-    expect(withoutClassNames(doRender('🔥🔥 🎉'))).toMatchSnapshot()
+    expect(doRender('🔥🔥 🎉')).toMatchSnapshot()
   })
 
   test('message mixing emoji and text renders them inline-sized', () => {
-    expect(withoutClassNames(doRender('nice game 🔥'))).toMatchSnapshot()
+    expect(doRender('nice game 🔥')).toMatchSnapshot()
   })
 
   test('message with too many emoji for jumbo stays inline-sized', () => {
-    expect(withoutClassNames(doRender('😀😀😀😀😀😀😀😀😀😀😀'))).toMatchSnapshot()
+    expect(doRender('😀😀😀😀😀😀😀😀😀😀😀')).toMatchSnapshot()
   })
 
   // Canary for the invite-card tests below: card rendering depends on lobby-link detection, which
@@ -371,36 +356,28 @@ describe('client/messaging/common-message-layout/TextMessage', () => {
 
   describe('cozy layouts', () => {
     test('header with plain text', () => {
-      expect(
-        withoutClassNames(doRender('This is test message', { layout: 'cozyHeader' })),
-      ).toMatchSnapshot()
+      expect(doRender('This is test message', { layout: 'cozyHeader' })).toMatchSnapshot()
     })
 
     test('continuation with plain text', () => {
-      expect(
-        withoutClassNames(doRender('This is test message', { layout: 'cozyContinuation' })),
-      ).toMatchSnapshot()
+      expect(doRender('This is test message', { layout: 'cozyContinuation' })).toMatchSnapshot()
     })
 
     test('header whose text mentions the self user', () => {
-      expect(withoutClassNames(doRender('Hey <@1>', { layout: 'cozyHeader' }))).toMatchSnapshot()
+      expect(doRender('Hey <@1>', { layout: 'cozyHeader' })).toMatchSnapshot()
     })
 
     test('header with a message-link chip', () => {
       expect(
-        withoutClassNames(
-          doRender(
-            'see this: https://shieldbattery.net/chat/1/some-channel?m=9b2e8d0e-5f3a-4a2b-8c1d-6f5e4d3c2b1a',
-            { layout: 'cozyHeader' },
-          ),
+        doRender(
+          'see this: https://shieldbattery.net/chat/1/some-channel?m=9b2e8d0e-5f3a-4a2b-8c1d-6f5e4d3c2b1a',
+          { layout: 'cozyHeader' },
         ),
       ).toMatchSnapshot()
     })
 
     test('continuation with an emoji-only message', () => {
-      expect(
-        withoutClassNames(doRender('🔥🔥 🎉', { layout: 'cozyContinuation' })),
-      ).toMatchSnapshot()
+      expect(doRender('🔥🔥 🎉', { layout: 'cozyContinuation' })).toMatchSnapshot()
     })
 
     test('an action line ignores a cozy layout', () => {

@@ -5,46 +5,63 @@ exports[`client/messaging/common-message-layout/TextMessage > cozy layouts > con
   data-testid="message-container"
 >
   <div
+    class="message-layout__MessageContainer-dJcYfq fGHOIs common-message-layout__CozyContinuationLayout-dHnQKe iUFuRn"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
+      class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-layout__StyledTooltip-eVZolI drKDKt common-message-layout__ContinuationTimestamp-kOsjtJ kzDfBi"
       tabindex="0"
     >
-      <span>
+      <span
+        class="message-layout__GutterLabel-xKinx fEPQDB"
+      >
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           ] 
         </i>
       </span>
     </div>
-    <span>
+    <span
+      class="common-message-layout__Text-SAWpz common-message-layout__CozyText-eEXjM iGpNzw dINmTx"
+    >
       <div
+        class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-emoji__EmojiTooltip-hYrmXJ sKMiL"
         tabindex="-1"
       >
-        <span>
+        <span
+          class="message-emoji__UnicodeEmoji-fLYSBH NXvtC"
+        >
           🔥
         </span>
       </div>
       <div
+        class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-emoji__EmojiTooltip-hYrmXJ sKMiL"
         tabindex="-1"
       >
-        <span>
+        <span
+          class="message-emoji__UnicodeEmoji-fLYSBH NXvtC"
+        >
           🔥
         </span>
       </div>
        
       <div
+        class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-emoji__EmojiTooltip-hYrmXJ sKMiL"
         tabindex="-1"
       >
-        <span>
+        <span
+          class="message-emoji__UnicodeEmoji-fLYSBH NXvtC"
+        >
           🎉
         </span>
       </div>
@@ -58,27 +75,35 @@ exports[`client/messaging/common-message-layout/TextMessage > cozy layouts > con
   data-testid="message-container"
 >
   <div
+    class="message-layout__MessageContainer-dJcYfq fGHOIs common-message-layout__CozyContinuationLayout-dHnQKe iUFuRn"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
+      class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-layout__StyledTooltip-eVZolI drKDKt common-message-layout__ContinuationTimestamp-kOsjtJ kzDfBi"
       tabindex="0"
     >
-      <span>
+      <span
+        class="message-layout__GutterLabel-xKinx fEPQDB"
+      >
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           ] 
         </i>
       </span>
     </div>
-    <span>
+    <span
+      class="common-message-layout__Text-SAWpz common-message-layout__CozyText-eEXjM iGpNzw dINmTx"
+    >
       This is test message
     </span>
   </div>
@@ -90,53 +115,70 @@ exports[`client/messaging/common-message-layout/TextMessage > cozy layouts > hea
   data-testid="message-container"
 >
   <div
+    class="message-layout__MessageContainer-dJcYfq gVcLZH common-message-layout__CozyHeaderLayout-ePJgAk iwBJk"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
       aria-hidden="true"
+      class="common-message-layout__CozyAvatarSlot-kvCibo ffWjyE"
     >
-      <div>
-        <div />
+      <div
+        class="staff-badge__BadgedAvatarRoot-fIIxVG ejVtrj common-message-layout__CozyAvatar-gERlLY UDoYc"
+      >
+        <div
+          class="avatar__LoadingAvatar-hGPlDo fCokWK staff-badge__FillingAvatar-kGUHfG cyCZAP"
+        />
       </div>
     </div>
     <div>
       <span
+        class="connected-username__Username-jMFAWw kYgZZm common-message-layout__Username-ioFSts hUFdjl"
         tabindex="0"
       >
         <span
           aria-label="Username loading…"
+          class="connected-username__LoadingName-ieLLvn cQsWdS"
         >
                      
         </span>
       </span>
       <div
+        class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa common-message-layout__InlineTooltip-hHSubq wQyWF"
         tabindex="0"
       >
-        <span>
+        <span
+          class="common-message-layout__CozyHeaderTime-jjcNZX iwrqje"
+        >
           <i
             aria-hidden="true"
+            class="message-layout__Separator-hGReUn hpkSzo"
           >
              [
           </i>
           12:00 AM
           <i
             aria-hidden="true"
+            class="message-layout__Separator-hGReUn hpkSzo"
           >
             ]
           </i>
         </span>
       </div>
     </div>
-    <span>
+    <span
+      class="common-message-layout__Text-SAWpz common-message-layout__CozyText-eEXjM iGpNzw dINmTx"
+    >
       Hey
        
       <span
+        class="connected-username__Username-jMFAWw kYgZZm common-message-layout__MentionedUsername-hKAchj cyzaWW"
         tabindex="0"
       >
         @
         <span
           aria-label="Username loading…"
+          class="connected-username__LoadingName-ieLLvn cQsWdS"
         >
                      
         </span>
@@ -151,65 +193,87 @@ exports[`client/messaging/common-message-layout/TextMessage > cozy layouts > hea
   data-testid="message-container"
 >
   <div
+    class="message-layout__MessageContainer-dJcYfq fGHOIs common-message-layout__CozyHeaderLayout-ePJgAk iwBJk"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
       aria-hidden="true"
+      class="common-message-layout__CozyAvatarSlot-kvCibo ffWjyE"
     >
-      <div>
-        <div />
+      <div
+        class="staff-badge__BadgedAvatarRoot-fIIxVG ejVtrj common-message-layout__CozyAvatar-gERlLY UDoYc"
+      >
+        <div
+          class="avatar__LoadingAvatar-hGPlDo fCokWK staff-badge__FillingAvatar-kGUHfG cyCZAP"
+        />
       </div>
     </div>
     <div>
       <span
+        class="connected-username__Username-jMFAWw kYgZZm common-message-layout__Username-ioFSts hUFdjl"
         tabindex="0"
       >
         <span
           aria-label="Username loading…"
+          class="connected-username__LoadingName-ieLLvn cQsWdS"
         >
                      
         </span>
       </span>
       <div
+        class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa common-message-layout__InlineTooltip-hHSubq wQyWF"
         tabindex="0"
       >
-        <span>
+        <span
+          class="common-message-layout__CozyHeaderTime-jjcNZX iwrqje"
+        >
           <i
             aria-hidden="true"
+            class="message-layout__Separator-hGReUn hpkSzo"
           >
              [
           </i>
           12:00 AM
           <i
             aria-hidden="true"
+            class="message-layout__Separator-hGReUn hpkSzo"
           >
             ]
           </i>
         </span>
       </div>
     </div>
-    <span>
+    <span
+      class="common-message-layout__Text-SAWpz common-message-layout__CozyText-eEXjM iGpNzw dINmTx"
+    >
       see this: 
       <a
+        class="message-link-chip__ChipLink-gxcyAh hHraqJ"
         href="https://shieldbattery.net/chat/1/some-channel?m=9b2e8d0e-5f3a-4a2b-8c1d-6f5e4d3c2b1a"
         rel="nofollow noreferrer noopener"
         target="_blank"
       >
         <span
           aria-hidden="true"
+          class="material-icon__IconRoot-jXzxfW iIrmPc message-link-chip__ChipIcon-cOZVQS JAZTG"
         >
           chat
         </span>
         <span
           aria-label="Channel name loading…"
+          class="connected-channel-name__LoadingChannelName-eaLWCn heCTgy"
         >
                      
         </span>
-        <span>
+        <span
+          class="message-link-chip__Separator-iNfreG jVnHvp"
+        >
           ›
         </span>
-        <span>
+        <span
+          class="message-link-chip__Label-iEa-dkJ iTQqwu"
+        >
           message
         </span>
       </a>
@@ -223,45 +287,60 @@ exports[`client/messaging/common-message-layout/TextMessage > cozy layouts > hea
   data-testid="message-container"
 >
   <div
+    class="message-layout__MessageContainer-dJcYfq fGHOIs common-message-layout__CozyHeaderLayout-ePJgAk iwBJk"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
       aria-hidden="true"
+      class="common-message-layout__CozyAvatarSlot-kvCibo ffWjyE"
     >
-      <div>
-        <div />
+      <div
+        class="staff-badge__BadgedAvatarRoot-fIIxVG ejVtrj common-message-layout__CozyAvatar-gERlLY UDoYc"
+      >
+        <div
+          class="avatar__LoadingAvatar-hGPlDo fCokWK staff-badge__FillingAvatar-kGUHfG cyCZAP"
+        />
       </div>
     </div>
     <div>
       <span
+        class="connected-username__Username-jMFAWw kYgZZm common-message-layout__Username-ioFSts hUFdjl"
         tabindex="0"
       >
         <span
           aria-label="Username loading…"
+          class="connected-username__LoadingName-ieLLvn cQsWdS"
         >
                      
         </span>
       </span>
       <div
+        class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa common-message-layout__InlineTooltip-hHSubq wQyWF"
         tabindex="0"
       >
-        <span>
+        <span
+          class="common-message-layout__CozyHeaderTime-jjcNZX iwrqje"
+        >
           <i
             aria-hidden="true"
+            class="message-layout__Separator-hGReUn hpkSzo"
           >
              [
           </i>
           12:00 AM
           <i
             aria-hidden="true"
+            class="message-layout__Separator-hGReUn hpkSzo"
           >
             ]
           </i>
         </span>
       </div>
     </div>
-    <span>
+    <span
+      class="common-message-layout__Text-SAWpz common-message-layout__CozyText-eEXjM iGpNzw dINmTx"
+    >
       This is test message
     </span>
   </div>
@@ -273,41 +352,52 @@ exports[`client/messaging/common-message-layout/TextMessage > message as a norma
   data-testid="message-container"
 >
   <div
+    class="message-layout__MessageContainer-dJcYfq fGHOIs"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
+      class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-layout__StyledTooltip-eVZolI drKDKt"
       tabindex="0"
     >
-      <span>
+      <span
+        class="message-layout__GutterLabel-xKinx fEPQDB"
+      >
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           ] 
         </i>
       </span>
     </div>
     <span
+      class="connected-username__Username-jMFAWw kYgZZm common-message-layout__Username-ioFSts hUFdjl"
       tabindex="0"
     >
       <span
         aria-label="Username loading…"
+        class="connected-username__LoadingName-ieLLvn cQsWdS"
       >
                    
       </span>
     </span>
     <i
       aria-hidden="true"
+      class="message-layout__Separator-hGReUn hpkSzo"
     >
       : 
     </i>
-    <span>
+    <span
+      class="common-message-layout__Text-SAWpz iGpNzw"
+    >
       This is test message
     </span>
   </div>
@@ -319,46 +409,60 @@ exports[`client/messaging/common-message-layout/TextMessage > message mixing emo
   data-testid="message-container"
 >
   <div
+    class="message-layout__MessageContainer-dJcYfq fGHOIs"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
+      class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-layout__StyledTooltip-eVZolI drKDKt"
       tabindex="0"
     >
-      <span>
+      <span
+        class="message-layout__GutterLabel-xKinx fEPQDB"
+      >
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           ] 
         </i>
       </span>
     </div>
     <span
+      class="connected-username__Username-jMFAWw kYgZZm common-message-layout__Username-ioFSts hUFdjl"
       tabindex="0"
     >
       <span
         aria-label="Username loading…"
+        class="connected-username__LoadingName-ieLLvn cQsWdS"
       >
                    
       </span>
     </span>
     <i
       aria-hidden="true"
+      class="message-layout__Separator-hGReUn hpkSzo"
     >
       : 
     </i>
-    <span>
+    <span
+      class="common-message-layout__Text-SAWpz iGpNzw"
+    >
       nice game 
       <div
+        class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-emoji__EmojiTooltip-hYrmXJ sKMiL"
         tabindex="-1"
       >
-        <span>
+        <span
+          class="message-emoji__UnicodeEmoji-fLYSBH iKMUfF"
+        >
           🔥
         </span>
       </div>
@@ -372,40 +476,52 @@ exports[`client/messaging/common-message-layout/TextMessage > message sent as an
   data-testid="message-container"
 >
   <div
+    class="message-layout__MessageContainer-dJcYfq fGHOIs"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
+      class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-layout__StyledTooltip-eVZolI drKDKt"
       tabindex="0"
     >
-      <span>
+      <span
+        class="message-layout__GutterLabel-xKinx fEPQDB"
+      >
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           ] 
         </i>
       </span>
     </div>
-    <span>
+    <span
+      class="common-message-layout__EmoteGlyph-etzYWK gHldZV"
+    >
       * 
     </span>
     <span
+      class="connected-username__Username-jMFAWw kYgZZm common-message-layout__Username-ioFSts common-message-layout__EmoteUsername-coEmbK hUFdjl fDvuGE"
       tabindex="0"
     >
       <span
         aria-label="Username loading…"
+        class="connected-username__LoadingName-ieLLvn cQsWdS"
       >
                    
       </span>
     </span>
      
-    <span>
+    <span
+      class="common-message-layout__Text-SAWpz common-message-layout__EmoteText-hGXTUl iGpNzw mbCaG"
+    >
       waves at everyone
     </span>
   </div>
@@ -417,41 +533,52 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a lin
   data-testid="message-container"
 >
   <div
+    class="message-layout__MessageContainer-dJcYfq fGHOIs"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
+      class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-layout__StyledTooltip-eVZolI drKDKt"
       tabindex="0"
     >
-      <span>
+      <span
+        class="message-layout__GutterLabel-xKinx fEPQDB"
+      >
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           ] 
         </i>
       </span>
     </div>
     <span
+      class="connected-username__Username-jMFAWw kYgZZm common-message-layout__Username-ioFSts hUFdjl"
       tabindex="0"
     >
       <span
         aria-label="Username loading…"
+        class="connected-username__LoadingName-ieLLvn cQsWdS"
       >
                    
       </span>
     </span>
     <i
       aria-hidden="true"
+      class="message-layout__Separator-hGReUn hpkSzo"
     >
       : 
     </i>
-    <span>
+    <span
+      class="common-message-layout__Text-SAWpz iGpNzw"
+    >
       here is a link 
       <a
         href="http://www.example.com"
@@ -470,41 +597,52 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a lin
   data-testid="message-container"
 >
   <div
+    class="message-layout__MessageContainer-dJcYfq fGHOIs"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
+      class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-layout__StyledTooltip-eVZolI drKDKt"
       tabindex="0"
     >
-      <span>
+      <span
+        class="message-layout__GutterLabel-xKinx fEPQDB"
+      >
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           ] 
         </i>
       </span>
     </div>
     <span
+      class="connected-username__Username-jMFAWw kYgZZm common-message-layout__Username-ioFSts hUFdjl"
       tabindex="0"
     >
       <span
         aria-label="Username loading…"
+        class="connected-username__LoadingName-ieLLvn cQsWdS"
       >
                    
       </span>
     </span>
     <i
       aria-hidden="true"
+      class="message-layout__Separator-hGReUn hpkSzo"
     >
       : 
     </i>
-    <span>
+    <span
+      class="common-message-layout__Text-SAWpz iGpNzw"
+    >
       <a
         href="http://www.example.com"
         rel="nofollow noreferrer noopener"
@@ -515,11 +653,13 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a lin
        go here
        
       <span
+        class="connected-username__Username-jMFAWw kYgZZm common-message-layout__MentionedUsername-hKAchj cyzaWW"
         tabindex="0"
       >
         @
         <span
           aria-label="Username loading…"
+          class="connected-username__LoadingName-ieLLvn cQsWdS"
         >
                      
         </span>
@@ -534,49 +674,62 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a lin
   data-testid="message-container"
 >
   <div
+    class="message-layout__MessageContainer-dJcYfq fGHOIs"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
+      class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-layout__StyledTooltip-eVZolI drKDKt"
       tabindex="0"
     >
-      <span>
+      <span
+        class="message-layout__GutterLabel-xKinx fEPQDB"
+      >
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           ] 
         </i>
       </span>
     </div>
     <span
+      class="connected-username__Username-jMFAWw kYgZZm common-message-layout__Username-ioFSts hUFdjl"
       tabindex="0"
     >
       <span
         aria-label="Username loading…"
+        class="connected-username__LoadingName-ieLLvn cQsWdS"
       >
                    
       </span>
     </span>
     <i
       aria-hidden="true"
+      class="message-layout__Separator-hGReUn hpkSzo"
     >
       : 
     </i>
-    <span>
+    <span
+      class="common-message-layout__Text-SAWpz iGpNzw"
+    >
       hey
        
       <span
+        class="connected-username__Username-jMFAWw kYgZZm common-message-layout__MentionedUsername-hKAchj cyzaWW"
         tabindex="0"
       >
         @
         <span
           aria-label="Username loading…"
+          class="connected-username__LoadingName-ieLLvn cQsWdS"
         >
                      
         </span>
@@ -592,11 +745,13 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a lin
        go here
        
       <span
+        class="connected-username__Username-jMFAWw kYgZZm common-message-layout__MentionedUsername-hKAchj cyzaWW"
         tabindex="0"
       >
         @
         <span
           aria-label="Username loading…"
+          class="connected-username__LoadingName-ieLLvn cQsWdS"
         >
                      
         </span>
@@ -611,49 +766,62 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a men
   data-testid="message-container"
 >
   <div
+    class="message-layout__MessageContainer-dJcYfq fGHOIs"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
+      class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-layout__StyledTooltip-eVZolI drKDKt"
       tabindex="0"
     >
-      <span>
+      <span
+        class="message-layout__GutterLabel-xKinx fEPQDB"
+      >
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           ] 
         </i>
       </span>
     </div>
     <span
+      class="connected-username__Username-jMFAWw kYgZZm common-message-layout__Username-ioFSts hUFdjl"
       tabindex="0"
     >
       <span
         aria-label="Username loading…"
+        class="connected-username__LoadingName-ieLLvn cQsWdS"
       >
                    
       </span>
     </span>
     <i
       aria-hidden="true"
+      class="message-layout__Separator-hGReUn hpkSzo"
     >
       : 
     </i>
-    <span>
+    <span
+      class="common-message-layout__Text-SAWpz iGpNzw"
+    >
       hey
        
       <span
+        class="connected-username__Username-jMFAWw kYgZZm common-message-layout__MentionedUsername-hKAchj cyzaWW"
         tabindex="0"
       >
         @
         <span
           aria-label="Username loading…"
+          class="connected-username__LoadingName-ieLLvn cQsWdS"
         >
                      
         </span>
@@ -668,47 +836,60 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a men
   data-testid="message-container"
 >
   <div
+    class="message-layout__MessageContainer-dJcYfq fGHOIs"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
+      class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-layout__StyledTooltip-eVZolI drKDKt"
       tabindex="0"
     >
-      <span>
+      <span
+        class="message-layout__GutterLabel-xKinx fEPQDB"
+      >
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           ] 
         </i>
       </span>
     </div>
     <span
+      class="connected-username__Username-jMFAWw kYgZZm common-message-layout__Username-ioFSts hUFdjl"
       tabindex="0"
     >
       <span
         aria-label="Username loading…"
+        class="connected-username__LoadingName-ieLLvn cQsWdS"
       >
                    
       </span>
     </span>
     <i
       aria-hidden="true"
+      class="message-layout__Separator-hGReUn hpkSzo"
     >
       : 
     </i>
-    <span>
+    <span
+      class="common-message-layout__Text-SAWpz iGpNzw"
+    >
       <span
+        class="connected-username__Username-jMFAWw kYgZZm common-message-layout__MentionedUsername-hKAchj cyzaWW"
         tabindex="0"
       >
         @
         <span
           aria-label="Username loading…"
+          class="connected-username__LoadingName-ieLLvn cQsWdS"
         >
                      
         </span>
@@ -731,41 +912,52 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a men
   data-testid="message-container"
 >
   <div
+    class="message-layout__MessageContainer-dJcYfq fGHOIs"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
+      class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-layout__StyledTooltip-eVZolI drKDKt"
       tabindex="0"
     >
-      <span>
+      <span
+        class="message-layout__GutterLabel-xKinx fEPQDB"
+      >
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           ] 
         </i>
       </span>
     </div>
     <span
+      class="connected-username__Username-jMFAWw kYgZZm common-message-layout__Username-ioFSts hUFdjl"
       tabindex="0"
     >
       <span
         aria-label="Username loading…"
+        class="connected-username__LoadingName-ieLLvn cQsWdS"
       >
                    
       </span>
     </span>
     <i
       aria-hidden="true"
+      class="message-layout__Separator-hGReUn hpkSzo"
     >
       : 
     </i>
-    <span>
+    <span
+      class="common-message-layout__Text-SAWpz iGpNzw"
+    >
       <a
         href="http://www.example.com"
         rel="nofollow noreferrer noopener"
@@ -776,11 +968,13 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a men
        go here
        
       <span
+        class="connected-username__Username-jMFAWw kYgZZm common-message-layout__MentionedUsername-hKAchj cyzaWW"
         tabindex="0"
       >
         @
         <span
           aria-label="Username loading…"
+          class="connected-username__LoadingName-ieLLvn cQsWdS"
         >
                      
         </span>
@@ -803,49 +997,62 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a men
   data-testid="message-container"
 >
   <div
+    class="message-layout__MessageContainer-dJcYfq gVcLZH"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
+      class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-layout__StyledTooltip-eVZolI drKDKt"
       tabindex="0"
     >
-      <span>
+      <span
+        class="message-layout__GutterLabel-xKinx fEPQDB"
+      >
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           ] 
         </i>
       </span>
     </div>
     <span
+      class="connected-username__Username-jMFAWw kYgZZm common-message-layout__Username-ioFSts hUFdjl"
       tabindex="0"
     >
       <span
         aria-label="Username loading…"
+        class="connected-username__LoadingName-ieLLvn cQsWdS"
       >
                    
       </span>
     </span>
     <i
       aria-hidden="true"
+      class="message-layout__Separator-hGReUn hpkSzo"
     >
       : 
     </i>
-    <span>
+    <span
+      class="common-message-layout__Text-SAWpz iGpNzw"
+    >
       Hey
        
       <span
+        class="connected-username__Username-jMFAWw kYgZZm common-message-layout__MentionedUsername-hKAchj cyzaWW"
         tabindex="0"
       >
         @
         <span
           aria-label="Username loading…"
+          class="connected-username__LoadingName-ieLLvn cQsWdS"
         >
                      
         </span>
@@ -860,60 +1067,80 @@ exports[`client/messaging/common-message-layout/TextMessage > message with only 
   data-testid="message-container"
 >
   <div
+    class="message-layout__MessageContainer-dJcYfq fGHOIs"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
+      class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-layout__StyledTooltip-eVZolI drKDKt"
       tabindex="0"
     >
-      <span>
+      <span
+        class="message-layout__GutterLabel-xKinx fEPQDB"
+      >
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           ] 
         </i>
       </span>
     </div>
     <span
+      class="connected-username__Username-jMFAWw kYgZZm common-message-layout__Username-ioFSts hUFdjl"
       tabindex="0"
     >
       <span
         aria-label="Username loading…"
+        class="connected-username__LoadingName-ieLLvn cQsWdS"
       >
                    
       </span>
     </span>
     <i
       aria-hidden="true"
+      class="message-layout__Separator-hGReUn hpkSzo"
     >
       : 
     </i>
-    <span>
+    <span
+      class="common-message-layout__Text-SAWpz iGpNzw"
+    >
       <div
+        class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-emoji__EmojiTooltip-hYrmXJ sKMiL"
         tabindex="-1"
       >
-        <span>
+        <span
+          class="message-emoji__UnicodeEmoji-fLYSBH NXvtC"
+        >
           🔥
         </span>
       </div>
       <div
+        class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-emoji__EmojiTooltip-hYrmXJ sKMiL"
         tabindex="-1"
       >
-        <span>
+        <span
+          class="message-emoji__UnicodeEmoji-fLYSBH NXvtC"
+        >
           🔥
         </span>
       </div>
        
       <div
+        class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-emoji__EmojiTooltip-hYrmXJ sKMiL"
         tabindex="-1"
       >
-        <span>
+        <span
+          class="message-emoji__UnicodeEmoji-fLYSBH NXvtC"
+        >
           🎉
         </span>
       </div>
@@ -927,115 +1154,159 @@ exports[`client/messaging/common-message-layout/TextMessage > message with too m
   data-testid="message-container"
 >
   <div
+    class="message-layout__MessageContainer-dJcYfq fGHOIs"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
+      class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-layout__StyledTooltip-eVZolI drKDKt"
       tabindex="0"
     >
-      <span>
+      <span
+        class="message-layout__GutterLabel-xKinx fEPQDB"
+      >
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
+          class="message-layout__Separator-hGReUn hpkSzo"
         >
           ] 
         </i>
       </span>
     </div>
     <span
+      class="connected-username__Username-jMFAWw kYgZZm common-message-layout__Username-ioFSts hUFdjl"
       tabindex="0"
     >
       <span
         aria-label="Username loading…"
+        class="connected-username__LoadingName-ieLLvn cQsWdS"
       >
                    
       </span>
     </span>
     <i
       aria-hidden="true"
+      class="message-layout__Separator-hGReUn hpkSzo"
     >
       : 
     </i>
-    <span>
+    <span
+      class="common-message-layout__Text-SAWpz iGpNzw"
+    >
       <div
+        class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-emoji__EmojiTooltip-hYrmXJ sKMiL"
         tabindex="-1"
       >
-        <span>
+        <span
+          class="message-emoji__UnicodeEmoji-fLYSBH iKMUfF"
+        >
           😀
         </span>
       </div>
       <div
+        class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-emoji__EmojiTooltip-hYrmXJ sKMiL"
         tabindex="-1"
       >
-        <span>
+        <span
+          class="message-emoji__UnicodeEmoji-fLYSBH iKMUfF"
+        >
           😀
         </span>
       </div>
       <div
+        class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-emoji__EmojiTooltip-hYrmXJ sKMiL"
         tabindex="-1"
       >
-        <span>
+        <span
+          class="message-emoji__UnicodeEmoji-fLYSBH iKMUfF"
+        >
           😀
         </span>
       </div>
       <div
+        class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-emoji__EmojiTooltip-hYrmXJ sKMiL"
         tabindex="-1"
       >
-        <span>
+        <span
+          class="message-emoji__UnicodeEmoji-fLYSBH iKMUfF"
+        >
           😀
         </span>
       </div>
       <div
+        class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-emoji__EmojiTooltip-hYrmXJ sKMiL"
         tabindex="-1"
       >
-        <span>
+        <span
+          class="message-emoji__UnicodeEmoji-fLYSBH iKMUfF"
+        >
           😀
         </span>
       </div>
       <div
+        class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-emoji__EmojiTooltip-hYrmXJ sKMiL"
         tabindex="-1"
       >
-        <span>
+        <span
+          class="message-emoji__UnicodeEmoji-fLYSBH iKMUfF"
+        >
           😀
         </span>
       </div>
       <div
+        class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-emoji__EmojiTooltip-hYrmXJ sKMiL"
         tabindex="-1"
       >
-        <span>
+        <span
+          class="message-emoji__UnicodeEmoji-fLYSBH iKMUfF"
+        >
           😀
         </span>
       </div>
       <div
+        class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-emoji__EmojiTooltip-hYrmXJ sKMiL"
         tabindex="-1"
       >
-        <span>
+        <span
+          class="message-emoji__UnicodeEmoji-fLYSBH iKMUfF"
+        >
           😀
         </span>
       </div>
       <div
+        class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-emoji__EmojiTooltip-hYrmXJ sKMiL"
         tabindex="-1"
       >
-        <span>
+        <span
+          class="message-emoji__UnicodeEmoji-fLYSBH iKMUfF"
+        >
           😀
         </span>
       </div>
       <div
+        class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-emoji__EmojiTooltip-hYrmXJ sKMiL"
         tabindex="-1"
       >
-        <span>
+        <span
+          class="message-emoji__UnicodeEmoji-fLYSBH iKMUfF"
+        >
           😀
         </span>
       </div>
       <div
+        class="tooltip__TooltipChildrenContainer-bHzoaW ewGnBa message-emoji__EmojiTooltip-hYrmXJ sKMiL"
         tabindex="-1"
       >
-        <span>
+        <span
+          class="message-emoji__UnicodeEmoji-fLYSBH iKMUfF"
+        >
           😀
         </span>
       </div>
