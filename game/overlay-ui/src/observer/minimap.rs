@@ -354,9 +354,10 @@ fn actions_title() -> String {
     )
 }
 
-/// The pixels wholly inside the minimap's `square`, which its frame leaves clear. With the view at an
-/// edge of the map, SC:R draws a line of its screen box along the square's edge, and a pixel only
-/// partly in the square would show some of it beside the frame.
+/// The part of the minimap's `square` its frame doesn't cover, in whole pixels.
+///
+/// Where an edge of the square falls partway through a pixel, the frame covers that pixel. Part of
+/// SC:R's white view box would show in it otherwise, when the view is at that edge of the map.
 pub fn clear_square(square: Rect, pixels_per_point: f32) -> Rect {
     /// Allows for float error in an edge that is on a whole pixel.
     const SLACK: f32 = 0.01;
