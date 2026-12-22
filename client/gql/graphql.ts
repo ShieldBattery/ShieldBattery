@@ -2858,8 +2858,7 @@ export type MapPageFiles_FamilyFragmentFragment = {
   id: string
   name: string
   listed: boolean
-  filesLocked: boolean
-  current: { id: Types.SbMapId; name: string; kind: MapKind }
+  current: { id: Types.SbMapId; name: string }
   defaultMap: { id: Types.SbMapId } | null
   defaultSetBy?: { id: Types.SbUserId; name: string } | null
   owner: { id: Types.SbUserId } | null
@@ -2882,6 +2881,13 @@ export type MapPageFilesUnlinkMutation = {
     previousFamily: { id: string } | null
   }
 }
+
+export type MapPageSettings_FamilyFragmentFragment = {
+  id: string
+  filesLocked: boolean
+  current: { id: Types.SbMapId; kind: MapKind }
+  owner: { id: Types.SbUserId } | null
+} & { ' $fragmentName'?: 'MapPageSettings_FamilyFragmentFragment' }
 
 export type MapPageStats_FamilyFragmentFragment = {
   id: string
@@ -2953,6 +2959,7 @@ export type MapPageFamilyQuery = {
         MapPage_FeaturedFragmentFragment: MapPage_FeaturedFragmentFragment
         MapPageStats_FamilyFragmentFragment: MapPageStats_FamilyFragmentFragment
         MapPageFiles_FamilyFragmentFragment: MapPageFiles_FamilyFragmentFragment
+        MapPageSettings_FamilyFragmentFragment: MapPageSettings_FamilyFragmentFragment
       }
     }
   } | null
@@ -6560,7 +6567,6 @@ export const MapPageFiles_FamilyFragmentFragmentDoc = {
           { kind: 'Field', name: { kind: 'Name', value: 'id' } },
           { kind: 'Field', name: { kind: 'Name', value: 'name' } },
           { kind: 'Field', name: { kind: 'Name', value: 'listed' } },
-          { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
           {
             kind: 'Field',
             name: { kind: 'Name', value: 'current' },
@@ -6569,7 +6575,6 @@ export const MapPageFiles_FamilyFragmentFragmentDoc = {
               selections: [
                 { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                 { kind: 'Field', name: { kind: 'Name', value: 'name' } },
-                { kind: 'Field', name: { kind: 'Name', value: 'kind' } },
               ],
             },
           },
@@ -6658,6 +6663,42 @@ export const MapPageFiles_FamilyFragmentFragmentDoc = {
     },
   ],
 } as unknown as DocumentNode<MapPageFiles_FamilyFragmentFragment, unknown>
+export const MapPageSettings_FamilyFragmentFragmentDoc = {
+  kind: 'Document',
+  definitions: [
+    {
+      kind: 'FragmentDefinition',
+      name: { kind: 'Name', value: 'MapPageSettings_FamilyFragment' },
+      typeCondition: { kind: 'NamedType', name: { kind: 'Name', value: 'MapFamily' } },
+      selectionSet: {
+        kind: 'SelectionSet',
+        selections: [
+          { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'current' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'kind' } },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'owner' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<MapPageSettings_FamilyFragmentFragment, unknown>
 export const MapPageStats_FamilyFragmentFragmentDoc = {
   kind: 'Document',
   definitions: [
@@ -20794,6 +20835,10 @@ export const MapPageFamilyDocument = {
                         kind: 'FragmentSpread',
                         name: { kind: 'Name', value: 'MapPageFiles_FamilyFragment' },
                       },
+                      {
+                        kind: 'FragmentSpread',
+                        name: { kind: 'Name', value: 'MapPageSettings_FamilyFragment' },
+                      },
                     ],
                   },
                 },
@@ -20930,7 +20975,6 @@ export const MapPageFamilyDocument = {
           { kind: 'Field', name: { kind: 'Name', value: 'id' } },
           { kind: 'Field', name: { kind: 'Name', value: 'name' } },
           { kind: 'Field', name: { kind: 'Name', value: 'listed' } },
-          { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
           {
             kind: 'Field',
             name: { kind: 'Name', value: 'current' },
@@ -20939,7 +20983,6 @@ export const MapPageFamilyDocument = {
               selections: [
                 { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                 { kind: 'Field', name: { kind: 'Name', value: 'name' } },
-                { kind: 'Field', name: { kind: 'Name', value: 'kind' } },
               ],
             },
           },
@@ -20995,6 +21038,37 @@ export const MapPageFamilyDocument = {
                   name: { kind: 'Name', value: 'MapPageFiles_FileFragment' },
                 },
               ],
+            },
+          },
+        ],
+      },
+    },
+    {
+      kind: 'FragmentDefinition',
+      name: { kind: 'Name', value: 'MapPageSettings_FamilyFragment' },
+      typeCondition: { kind: 'NamedType', name: { kind: 'Name', value: 'MapFamily' } },
+      selectionSet: {
+        kind: 'SelectionSet',
+        selections: [
+          { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'current' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'kind' } },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'owner' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
             },
           },
         ],

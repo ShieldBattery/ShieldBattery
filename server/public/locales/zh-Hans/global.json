@@ -2540,6 +2540,7 @@
       "relinquishVerified": "工作人员已确认您是此地图的作者。移除后，您将失去作者权限，并需要工作人员重新确认。",
       "restricted": "您已被限制发布地图，因此无法认领地图。",
       "sendClaim": "提交申请",
+      "settingsTitle": "设置",
       "unpublishedGroup": "不公开列出",
       "uploadFile": "上传文件"
     },

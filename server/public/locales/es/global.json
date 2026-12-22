@@ -2652,6 +2652,7 @@
       "relinquishVerified": "El staff verificó que eres el creador de este mapa. Si te quitas, perderás los controles de creador y el staff tendrá que verificarte de nuevo.",
       "restricted": "Tienes restringida la publicación de mapas, así que no puedes reclamar mapas.",
       "sendClaim": "Enviar solicitud",
+      "settingsTitle": "Ajustes",
       "unpublishedGroup": "No listados",
       "uploadFile": "Subir archivo"
     },

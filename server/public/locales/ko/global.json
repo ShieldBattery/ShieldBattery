@@ -2540,6 +2540,7 @@
       "relinquishVerified": "운영진이 이 맵의 제작자로 확인한 상태입니다. 제작자에서 제외하면 제작자 기능을 쓸 수 없게 되고, 다시 운영진의 확인을 받아야 합니다.",
       "restricted": "맵 게시가 제한되어 있어 맵 제작자로 신청할 수 없습니다.",
       "sendClaim": "신청 보내기",
+      "settingsTitle": "설정",
       "unpublishedGroup": "일부 공개",
       "uploadFile": "파일 업로드"
     },

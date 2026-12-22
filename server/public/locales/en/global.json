@@ -2596,6 +2596,7 @@
       "relinquishVerified": "Staff verified you as this map's maker. If you remove your credit, you'll lose maker controls and need staff to verify you again.",
       "restricted": "You're restricted from publishing maps, so you can't claim maps.",
       "sendClaim": "Send claim",
+      "settingsTitle": "Settings",
       "unpublishedGroup": "Unlisted",
       "uploadFile": "Upload file"
     },

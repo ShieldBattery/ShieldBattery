@@ -101,6 +101,7 @@ import { MapLiveGames, MapOpenLobbies, MapRecentGames } from './map-page-activit
 import { MapCollectionsCard } from './map-page-collections'
 import { MapFilesCard } from './map-page-files'
 import { MapGamesPage } from './map-page-games'
+import { MapSettingsCard } from './map-page-settings'
 import { MapMatchupsCard, MapStatsCard } from './map-page-stats'
 import { forceTeamsText, umsForceLayout } from './map-page-summaries'
 import { fileChangeErrorText } from './map-publish'
@@ -136,6 +137,7 @@ const MapPageFamilyQuery = graphql(/* GraphQL */ `
         ...MapPage_FeaturedFragment
         ...MapPageStats_FamilyFragment
         ...MapPageFiles_FamilyFragment
+        ...MapPageSettings_FamilyFragment
       }
     }
   }
@@ -349,6 +351,7 @@ export function MapPage({ pageId, subPage, correctUrl = true }: MapPageProps) {
             <MapHero mapId={file.id} name={filterColorCodes(file.name)} file={file.file} />
             <MapFacts map={file} />
             <MapFilesCard family={family} selected={file} />
+            <MapSettingsCard family={family} />
             <MapCollectionsCard familyId={family.id} />
           </LeftColumn>
           <RightColumn>

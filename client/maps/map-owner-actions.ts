@@ -1,7 +1,23 @@
 import { TFunction } from 'i18next'
 import { CombinedError, useMutation } from 'urql'
+import { RestrictionKind } from '../../common/users/restrictions'
+import { SbUserId } from '../../common/users/sb-user-id'
 import { graphql } from '../gql'
 import { MapKind, MapOwnerClaimBlockedReason } from '../gql/graphql'
+import { useAppSelector } from '../redux-hooks'
+
+/**
+ * Returns whether the current user can change a map as its owner: `ownerId` is them, and they aren't
+ * restricted from publishing maps.
+ */
+export function useIsActiveMapOwner(ownerId: SbUserId | undefined): boolean {
+  return useAppSelector(s => {
+    const self = s.auth.self
+    return (
+      !!self && ownerId === self.user.id && !self.restrictions.has(RestrictionKind.MapPublishing)
+    )
+  })
+}
 
 /** What the views of a map show about who made it, so they update from a mutation's result. */
 export const MapOwner_FamilyOwnerFragment = graphql(/* GraphQL */ `
