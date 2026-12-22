@@ -4,7 +4,7 @@
 //! settings, saving), then hiding the controls and leaving.
 //!
 //! Every control is named where the bar has the room. Where it hasn't, the names go one by one, the
-//! least needed first, and on the narrowest screens the single step goes with them. Which ones do
+//! least needed first, then the gaps between them close, and the single step goes last. Which do
 //! differs only between the setup and the rest of the game, where starting from here needs its room
 //! and its name, and never left of Play, which so stays under the pointer that pressed it.
 
@@ -127,6 +127,14 @@ pub(super) enum BarMenu {
     SaveFrom { as_new: bool },
 }
 
+/// Which of its names the scenario's control has.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+enum ScenarioName {
+    Full,
+    /// The one of a game that is a scenario already, where making one has no room for its own.
+    Short,
+}
+
 /// Which of the bar's controls are named, and what else gives way where they don't all fit.
 #[derive(Copy, Clone, PartialEq, Debug)]
 struct Fit {
@@ -134,7 +142,7 @@ struct Fit {
     restart: bool,
     walls: bool,
     start_from_here: bool,
-    scenario: bool,
+    scenario: Option<ScenarioName>,
     step: bool,
     gap: f32,
 }
@@ -145,30 +153,31 @@ struct Names {
     walls: String,
     start_from_here: String,
     scenario: String,
+    scenario_short: String,
     settings: String,
 }
 
 impl Names {
     fn new(view: &SandboxView) -> Names {
+        let scenario_short = tr!("sandbox.scenario", "Scenario");
         Names {
             restart: tr!("sandbox.restart", "Restart"),
             walls: tr!("sandbox.checkWalls", "Check walls"),
             start_from_here: tr!("sandbox.startFromHere", "Start from here"),
             scenario: match is_authored(view) {
-                true => tr!("sandbox.scenario", "Scenario"),
+                true => scenario_short.clone(),
                 false => tr!("sandbox.makeScenario", "Make a scenario"),
             },
+            scenario_short,
             settings: tr!("sandbox.settings", "Settings"),
         }
     }
 }
 
-/// How the bar's controls fit in `room`, `unnamed` being how wide they are with none of the ones
-/// that can go unnamed named and `named` how much each name adds, the least needed first: the
-/// settings, Restart, checking walls, the scenario and starting from here. `step` is what the
-/// single step takes.
-fn fit(room: f32, unnamed: f32, named: [f32; 5], step: f32) -> Fit {
-    let mut keeps = [true; 5];
+/// Which of the names, `named` being how much each adds to controls `unnamed` wide and the least
+/// needed first, there is room for, and how wide the controls are with them.
+fn fit_names<const N: usize>(room: f32, unnamed: f32, named: [f32; N]) -> ([bool; N], f32) {
+    let mut keeps = [true; N];
     let mut width = unnamed + named.iter().sum::<f32>();
     for (keep, name) in keeps.iter_mut().zip(named) {
         if width <= room {
@@ -177,22 +186,79 @@ fn fit(room: f32, unnamed: f32, named: [f32; 5], step: f32) -> Fit {
         *keep = false;
         width -= name;
     }
-    let has_step = width <= room;
-    if !has_step {
-        width -= step;
+    (keeps, width)
+}
+
+/// How wide the bar's controls are in all, with none of the ones that can go unnamed named, and
+/// what each of the things that can go adds.
+#[derive(Copy, Clone)]
+struct Widths {
+    unnamed: f32,
+    settings: f32,
+    restart: f32,
+    walls: f32,
+    scenario: f32,
+    /// The scenario's shorter name.
+    scenario_short: f32,
+    start_from_here: f32,
+    step: f32,
+    /// How much narrower the controls are with the gaps between them tight.
+    tight: f32,
+}
+
+impl Widths {
+    /// How the controls of a game that has run on from the setup fit in `room`: the names go
+    /// first, then the gaps between the controls close, and the single step goes last.
+    fn fit_ran_on(&self, room: f32) -> Fit {
+        let named = [
+            self.settings,
+            self.restart,
+            self.walls,
+            self.scenario,
+            self.start_from_here,
+        ];
+        let (keeps, width) = fit_names(room, self.unnamed, named);
+        let [settings, restart, walls, scenario, start_from_here] = keeps;
+        let is_tight = width > room;
+        Fit {
+            settings,
+            restart,
+            walls,
+            start_from_here,
+            scenario: scenario.then_some(ScenarioName::Full),
+            step: !is_tight || width - self.tight <= room,
+            gap: match is_tight {
+                true => TIGHT_GAP,
+                false => ITEM_GAP,
+            },
+        }
     }
-    let [settings, restart, walls, scenario, start_from_here] = keeps;
-    Fit {
-        settings,
-        restart,
-        walls,
-        start_from_here,
-        scenario,
-        step: has_step,
-        gap: match width <= room {
-            true => ITEM_GAP,
-            false => TIGHT_GAP,
-        },
+
+    /// How the controls fit on the setup, without starting from here, which takes
+    /// `start_from_here`. What stands up to Play is as in `ran_on`.
+    fn fit_setup(&self, room: f32, start_from_here: f32, ran_on: Fit) -> Fit {
+        let mut fixed = self.unnamed - start_from_here;
+        if ran_on.restart {
+            fixed += self.restart;
+        }
+        if !ran_on.step {
+            fixed -= self.step;
+        }
+        if ran_on.gap == TIGHT_GAP {
+            fixed -= self.tight;
+        }
+        let names = |scenario| fit_names(room, fixed, [self.settings, self.walls, scenario]).0;
+        let (keeps, name) = match names(self.scenario) {
+            keeps @ [_, _, true] => (keeps, ScenarioName::Full),
+            _ => (names(self.scenario_short), ScenarioName::Short),
+        };
+        let [settings, walls, scenario] = keeps;
+        Fit {
+            settings,
+            walls,
+            scenario: scenario.then_some(name),
+            ..ran_on
+        }
     }
 }
 
@@ -211,14 +277,7 @@ impl Sizes {
         let play = play_width(ui);
         let clock = clock_width(ui, &clock_text(view));
         let save = save_width(ui);
-        let named = [
-            &names.settings,
-            &names.restart,
-            &names.walls,
-            &names.scenario,
-            &names.start_from_here,
-        ]
-        .map(|name| name_width(ui, name));
+        let name = |name: &str| name_width(ui, name);
         // Restart, the single step, starting from here, checking walls, the scenario, the settings,
         // hiding and leaving, between Play, the clock, the speed, Save and the two dividers.
         const CHIPS: f32 = 8.0;
@@ -234,25 +293,22 @@ impl Sizes {
             + CHEVRON_WIDTH
             + 2.0 * DIVIDER_WIDTH
             + (CONTROLS - 1.0) * ITEM_GAP;
-        let step = theme::HIT_PANEL + ITEM_GAP;
-        let ran_on = fit(room, unnamed, named, step);
+        let chip = theme::HIT_PANEL + ITEM_GAP;
+        let widths = Widths {
+            unnamed,
+            settings: name(&names.settings),
+            restart: name(&names.restart),
+            walls: name(&names.walls),
+            scenario: name(&names.scenario),
+            scenario_short: name(&names.scenario_short),
+            start_from_here: name(&names.start_from_here),
+            step: chip,
+            tight: (CONTROLS - 1.0) * (ITEM_GAP - TIGHT_GAP),
+        };
+        let ran_on = widths.fit_ran_on(room);
         let fit = match can_start_from_here(view) {
             true => ran_on,
-            false => {
-                let [settings, restart, walls, scenario, _] = named;
-                let unnamed = unnamed - (clock_room - clock) - theme::HIT_PANEL - ITEM_GAP;
-                Fit {
-                    restart: ran_on.restart,
-                    step: ran_on.step,
-                    gap: ran_on.gap,
-                    ..fit(
-                        room,
-                        unnamed,
-                        [settings, restart, walls, scenario, 0.0],
-                        step,
-                    )
-                }
-            }
+            false => widths.fit_setup(room, chip + clock_room - clock, ran_on),
         };
         Sizes {
             fit,
@@ -520,9 +576,13 @@ impl SandboxUi {
 
         let no_scenario = no_scenario_note(view);
         let making = matches!(self.panel, Some(Panel::Scenario(_)));
+        let name = match fit.scenario {
+            Some(ScenarioName::Short) => &names.scenario_short,
+            Some(ScenarioName::Full) | None => &names.scenario,
+        };
         let scenario = chip(
             ui,
-            ChipSpec::new(Icon::Scenario, &names.scenario, !fit.scenario)
+            ChipSpec::new(Icon::Scenario, name, fit.scenario.is_none())
                 .enabled(no_scenario.is_none())
                 .lit(making),
         );
@@ -1285,27 +1345,48 @@ pub(super) fn hidden_bar(ctx: &Context, origin: Pos2, hidden: &mut bool) -> Rect
 mod test {
     use super::*;
 
-    const NAMES: [f32; 5] = [70.0, 65.0, 90.0, 120.0, 110.0];
+    const WIDTHS: Widths = Widths {
+        unnamed: 700.0,
+        settings: 70.0,
+        restart: 65.0,
+        walls: 90.0,
+        scenario: 120.0,
+        scenario_short: 73.0,
+        start_from_here: 110.0,
+        step: 42.0,
+        tight: 39.0,
+    };
 
     #[test]
     fn names_go_the_least_needed_first_as_the_room_shrinks() {
-        let all = fit(1200.0, 700.0, NAMES, 42.0);
-        assert!(all.settings && all.restart && all.walls && all.start_from_here && all.scenario);
+        let all = WIDTHS.fit_ran_on(1200.0);
+        assert!(all.settings && all.restart && all.walls && all.start_from_here);
+        assert_eq!(all.scenario, Some(ScenarioName::Full));
         assert!(all.step);
-        let some = fit(1090.0, 700.0, NAMES, 42.0);
-        assert!(!some.settings && some.restart && some.walls && some.scenario);
-        let fewer = fit(1000.0, 700.0, NAMES, 42.0);
-        assert!(!fewer.restart && !fewer.walls && fewer.scenario && fewer.start_from_here);
-        let one = fit(830.0, 700.0, NAMES, 42.0);
-        assert!(!one.scenario && one.start_from_here && one.step);
+        let some = WIDTHS.fit_ran_on(1090.0);
+        assert!(!some.settings && some.restart && some.walls && some.scenario.is_some());
+        let fewer = WIDTHS.fit_ran_on(1000.0);
+        assert!(!fewer.restart && !fewer.walls && fewer.scenario.is_some());
+        let one = WIDTHS.fit_ran_on(830.0);
+        assert!(one.scenario.is_none() && one.start_from_here && one.step);
+        assert_eq!(one.gap, ITEM_GAP);
     }
 
     #[test]
-    fn the_step_goes_after_every_name_and_the_gaps_close_last() {
-        let glyphs = fit(670.0, 700.0, NAMES, 42.0);
-        assert!(!glyphs.start_from_here && !glyphs.step);
-        assert_eq!(glyphs.gap, ITEM_GAP);
-        let tight = fit(600.0, 700.0, NAMES, 42.0);
+    fn the_gaps_close_after_every_name_and_the_step_goes_last() {
+        let tight = WIDTHS.fit_ran_on(670.0);
+        assert!(!tight.start_from_here && tight.step);
         assert_eq!(tight.gap, TIGHT_GAP);
+        assert!(!WIDTHS.fit_ran_on(650.0).step);
+    }
+
+    #[test]
+    fn the_setup_has_names_for_the_room_starting_from_here_would_take() {
+        let on_setup = |room| WIDTHS.fit_setup(room, 42.0, WIDTHS.fit_ran_on(room));
+        assert_eq!(on_setup(1000.0).scenario, Some(ScenarioName::Full));
+        let narrow = on_setup(695.0);
+        assert_eq!(narrow.scenario, Some(ScenarioName::Short));
+        assert!(narrow.step && !narrow.walls);
+        assert_eq!(on_setup(640.0).scenario, None);
     }
 }

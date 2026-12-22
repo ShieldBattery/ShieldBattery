@@ -306,6 +306,9 @@ impl Tiles {
 const PAD: f32 = 10.0;
 const ROW: f32 = 28.0;
 
+/// The most a section's name takes.
+const SECTION_HEIGHT: f32 = 20.0;
+
 /// The button the palette is put away to.
 const TAB: Vec2 = vec2(92.0, 36.0);
 
@@ -338,7 +341,7 @@ impl SandboxUi {
                 docked_frame(ui, PAD, |ui| {
                     ui.set_width(tiles.width());
                     scrolled_body(ui, "sb_sandbox_palette_body", tiles.width(), height, |ui| {
-                        contents(ui, palette, view, tiles);
+                        contents(ui, palette, view, tiles, height);
                     });
                 })
             })
@@ -408,8 +411,9 @@ fn collapsed(ctx: &Context, palette: &mut Palette, at: Pos2) -> Rect {
 }
 
 /// Whose units are placed, the race listed, its units and its buildings, how many a press places,
-/// and the units placed last. Those come last so that a first one moves nothing under the pointer.
-fn contents(ui: &mut Ui, palette: &mut Palette, view: &SandboxView, tiles: Tiles) {
+/// and the units placed last. Those come last so that a first one moves nothing under the pointer,
+/// and only where they fit in `height`, as each is among the units above.
+fn contents(ui: &mut Ui, palette: &mut Palette, view: &SandboxView, tiles: Tiles, height: f32) {
     ui.spacing_mut().item_spacing = vec2(0.0, tiles.row_gap);
     owners(ui, palette, view);
     races(ui, palette, view);
@@ -432,7 +436,8 @@ fn contents(ui: &mut Ui, palette: &mut Palette, view: &SandboxView, tiles: Tiles
         .filter(|&unit| view.unit(unit).is_some())
         .take(tiles.columns)
         .collect();
-    if !recent.is_empty() {
+    let taken = SECTION_HEIGHT + tiles.size.y + 2.0 * tiles.row_gap;
+    if !recent.is_empty() && ui.min_rect().height() + taken <= height {
         section(ui, &tr!("sandbox.recent", "Recently used"));
         let picked = (palette.unit, palette.count());
         let clicked = unit_grid(ui, view, &recent, owner, picked, "recent", tiles);

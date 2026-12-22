@@ -121,8 +121,8 @@ pub(super) struct PlayUi {
     hints_menu_open: bool,
     /// How many times the held rewind key has repeated since it last rewound.
     rewind_repeats: u32,
-    /// The mode whose bar ran past its band with its controls named, and so names them no more.
-    squeezed: Option<(ScenarioMode, bool)>,
+    /// The mode whose bar ran past its band, and how far it is squeezed for that.
+    squeezed: Option<((ScenarioMode, bool), Squeeze)>,
     memo: Option<Memo>,
 }
 
@@ -343,14 +343,28 @@ pub(super) fn frame(
     let mut out = PlayOutcome::default();
     let screen = ctx.viewport_rect();
     mode_edge(ctx, session.mode, screen);
-    let squeeze = (session.mode, session.from_builder);
-    let layout = BarLayout {
-        compact: layout.compact || state.squeezed == Some(squeeze),
-        ..*layout
+    let shown = (session.mode, session.from_builder);
+    let roomiest = match layout.compact {
+        true => Squeeze::Glyphs,
+        false => Squeeze::Named,
     };
-    let bar = bar(ctx, state, view, session, &layout, &mut out.commands);
-    if !layout.compact && bar.rect.right() > layout.band_end {
-        state.squeezed = Some(squeeze);
+    let squeeze = match state.squeezed {
+        Some((of, squeeze)) if of == shown => squeeze.max(roomiest),
+        _ => roomiest,
+    };
+    let bar = bar(
+        ctx,
+        state,
+        view,
+        session,
+        layout,
+        squeeze,
+        &mut out.commands,
+    );
+    if bar.rect.right() > layout.band_end
+        && let Some(tighter) = squeeze.tighter()
+    {
+        state.squeezed = Some((shown, tighter));
         ctx.request_repaint();
     }
     out.hit_rects.push(bar.rect);
@@ -461,6 +475,27 @@ const BAR_HEIGHT: f32 = 38.0;
 /// The least room between a card and the goals panel beside it.
 const CARD_GAP: f32 = 12.0;
 
+/// What a mode's bar goes without where it would run past its band.
+#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Squeeze {
+    /// Nothing.
+    Named,
+    /// The names of its controls.
+    Glyphs,
+    /// Those, the mode's and the scenario's.
+    Bare,
+}
+
+impl Squeeze {
+    fn tighter(self) -> Option<Squeeze> {
+        match self {
+            Squeeze::Named => Some(Squeeze::Glyphs),
+            Squeeze::Glyphs => Some(Squeeze::Bare),
+            Squeeze::Bare => None,
+        }
+    }
+}
+
 /// How wide the scenario's name may run on the bar.
 const NAME_WIDTH: f32 = 220.0;
 const NAME_WIDTH_COMPACT: f32 = 96.0;
@@ -472,8 +507,10 @@ fn bar(
     view: &SandboxView,
     session: &SessionView,
     layout: &BarLayout,
+    squeeze: Squeeze,
     asked: &mut Vec<SandboxCommand>,
 ) -> BarPlaces {
+    let compact = squeeze > Squeeze::Named;
     let mut hints = None;
     let corner_radius = theme::radius(theme::RADIUS_PANEL);
     let rect = Area::new(Id::new("sb_scenario_bar"))
@@ -489,22 +526,24 @@ fn bar(
                 .show(ui, |ui| {
                     row(ui, BAR_HEIGHT, |ui| {
                         ui.spacing_mut().item_spacing = vec2(ITEM_GAP, 0.0);
-                        mode_pill(ui, session.mode, layout.compact);
-                        scenario_name(ui, view, layout.compact);
+                        mode_pill(ui, session.mode, squeeze);
+                        if squeeze < Squeeze::Bare {
+                            scenario_name(ui, view, compact);
+                        }
                         match session.mode {
                             ScenarioMode::Opening => {}
                             ScenarioMode::Watch => {
-                                watch_controls(ui, view, session, layout.compact, asked)
+                                watch_controls(ui, view, session, compact, asked)
                             }
                             ScenarioMode::Try => {
-                                hints = try_controls(ui, state, session, layout.compact, asked);
+                                hints = try_controls(ui, state, session, compact, asked);
                             }
                             ScenarioMode::Review => {
-                                review_controls(ui, view, session, layout.compact, asked)
+                                review_controls(ui, view, session, compact, asked)
                             }
                         }
                         divider(ui);
-                        way_out(ui, session.from_builder, layout.compact, asked);
+                        way_out(ui, session.from_builder, compact, asked);
                     });
                 });
             let rect = frame.response.rect;
@@ -548,7 +587,7 @@ fn scenario_name(ui: &mut Ui, view: &SandboxView, compact: bool) {
 }
 
 /// The pill at the bar's start naming the mode, in its color.
-fn mode_pill(ui: &mut Ui, mode: ScenarioMode, compact: bool) {
+fn mode_pill(ui: &mut Ui, mode: ScenarioMode, squeeze: Squeeze) {
     let (icon, label) = match mode {
         ScenarioMode::Opening => (Icon::Scenario, tr!("sandbox.modeScenario", "Scenario")),
         ScenarioMode::Watch => (Icon::Watch, tr!("sandbox.modeWatching", "Watching")),
@@ -559,11 +598,15 @@ fn mode_pill(ui: &mut Ui, mode: ScenarioMode, compact: bool) {
     let spec = text::button_label(14.0).with_letter_spacing(1.4);
     let galley = spec.galley(ui, &label);
     let icon_size = 18.0;
-    let (pad, gap) = match compact {
-        true => (10.0, 6.0),
-        false => (14.0, 8.0),
+    let (pad, gap) = match squeeze {
+        Squeeze::Named => (14.0, 8.0),
+        Squeeze::Glyphs | Squeeze::Bare => (10.0, 6.0),
     };
-    let width = pad + icon_size + gap + galley.size().x + pad;
+    let named = match squeeze {
+        Squeeze::Named | Squeeze::Glyphs => gap + galley.size().x,
+        Squeeze::Bare => 0.0,
+    };
+    let width = pad + icon_size + named + pad;
     let (rect, response) = ui.allocate_exact_size(vec2(width, BAR_HEIGHT - 4.0), Sense::hover());
     let corner_radius = theme::radius(theme::RADIUS_CHIP);
     let text_color = match mode {
@@ -587,15 +630,11 @@ fn mode_pill(ui: &mut Ui, mode: ScenarioMode, compact: bool) {
         icon,
         text_color,
     );
-    text::paint_tinted(
-        painter,
-        pos2(
-            left + icon_size + gap,
-            rect.center().y - galley.size().y * 0.5,
-        ),
-        galley,
-        text_color,
-    );
+    if squeeze < Squeeze::Bare {
+        let y = rect.center().y - galley.size().y * 0.5;
+        let at = pos2(left + icon_size + gap, y);
+        text::paint_tinted(painter, at, galley, text_color);
+    }
     let note = match mode {
         ScenarioMode::Opening => tr!(
             "sandbox.modeScenarioNote",

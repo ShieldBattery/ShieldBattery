@@ -95,6 +95,7 @@ fn the_busiest_bar_fits_its_band_at_1080p_with_its_names() {
         let pixels = vec2(1920.0, 1080.0);
         let size = pixels / pixels_per_point(pixels.x, pixels.y, size_percent);
         let (bar, band_end) = bar_and_band(size);
+        let (_, view) = busiest();
         assert!(bar.left() >= BAND_START * size.y / 1080.0, "{bar:?}");
         assert!(bar.right() < band_end, "{bar:?} runs past {band_end}");
         for icon in [
@@ -104,18 +105,21 @@ fn the_busiest_bar_fits_its_band_at_1080p_with_its_names() {
             Icon::Scenario,
             Icon::Settings,
         ] {
-            assert!(chip_width(size, icon).unwrap() > 60.0, "{icon:?} is named");
+            assert!(
+                chip_width(&view, size, icon).unwrap() > 60.0,
+                "{icon:?} is named"
+            );
         }
-        assert!(chip_width(size, Icon::Step).is_some());
+        assert!(chip_width(&view, size, Icon::Step).is_some());
     }
 }
 
-/// How wide the busiest bar's chip of `icon` is on a screen of `size`, if it has it.
-fn chip_width(size: Vec2, icon: Icon) -> Option<f32> {
+/// How wide the bar's chip of `icon` is on a screen of `size`, if it has it.
+fn chip_width(view: &SandboxView, size: Vec2, icon: Icon) -> Option<f32> {
     let ctx = context();
-    let (mut ui, view) = busiest();
-    frame(&ctx, &mut ui, &view, size);
-    frame(&ctx, &mut ui, &view, size);
+    let mut ui = SandboxUi::default();
+    frame(&ctx, &mut ui, view, size);
+    frame(&ctx, &mut ui, view, size);
     ctx.read_response(Id::new(("sb_sandbox_chip", icon)))
         .map(|x| x.rect.width())
 }
@@ -149,19 +153,19 @@ fn the_bar_keeps_the_names_needed_most_at_720p() {
     let size = vec2(1280.0, 720.0);
     let (bar, band_end) = bar_and_band(size);
     assert!(bar.right() < band_end, "{bar:?} runs past {band_end}");
-    let named = |view: &SandboxView, icon| {
-        let ctx = context();
-        let mut ui = SandboxUi::default();
-        frame(&ctx, &mut ui, view, size);
-        frame(&ctx, &mut ui, view, size);
-        let chip = |icon| ctx.read_response(Id::new(("sb_sandbox_chip", icon)));
-        chip(icon).is_some_and(|x| x.rect.width() > 60.0)
-    };
+    let named = |view, icon| chip_width(view, size, icon).is_some_and(|x| x > 60.0);
     let (_, ran_on) = busiest();
     let (_, setup) = on_setup();
     assert!(named(&ran_on, Icon::StartFromHere));
     assert!(named(&setup, Icon::Scenario) && named(&setup, Icon::Walls));
     assert!(!named(&setup, Icon::Settings));
+}
+
+#[test]
+fn the_setups_bar_names_the_scenario_on_the_narrowest_screen() {
+    let (_, view) = on_setup();
+    let width = chip_width(&view, vec2(1024.0, 640.0), Icon::Scenario);
+    assert!(width.unwrap() > 60.0);
 }
 
 #[test]
@@ -188,6 +192,25 @@ fn play_stays_where_it_is_as_the_game_leaves_the_setup() {
 fn a_four_by_three_screen_gets_a_played_scenarios_bar_in_glyphs() {
     let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1600.0, 1200.0));
     assert!(BarLayout::for_screen(screen).compact);
+}
+
+#[test]
+fn the_units_placed_last_are_listed_only_where_they_fit() {
+    let height = |size: Vec2, recent: &[u16]| {
+        let ctx = context();
+        let (mut ui, view) = on_setup();
+        ui.palette.recent = recent.to_vec();
+        for _ in 0..3 {
+            frame(&ctx, &mut ui, &view, size);
+        }
+        let palette = ctx.memory(|x| x.area_rect(Id::new("sb_sandbox_palette")));
+        palette.unwrap().height()
+    };
+    let more = |tall: f32| height(vec2(1280.0, tall), &[37]) - height(vec2(1280.0, tall), &[]);
+    let added: Vec<f32> = (0..=30).map(|x| more(480.0 + x as f32 * 20.0)).collect();
+    assert_eq!(added[0], 0.0);
+    assert!(*added.last().unwrap() > 40.0);
+    assert!(added.iter().all(|&x| x == 0.0 || x > 40.0), "{added:?}");
 }
 
 /// Where the unit palette and the panel, open on the settings, are on a screen of `size`.
@@ -1045,9 +1068,13 @@ fn drawn(view: &SandboxView, size: Vec2, ids: &[&str]) -> (SandboxFrame, Vec<Opt
 }
 
 #[test]
-fn the_scenario_bar_fits_the_band_in_every_mode_at_1080p_and_720p() {
+fn the_scenario_bar_fits_the_band_in_every_mode_and_at_every_size() {
     for mode in MODES {
-        for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
+        for size in [
+            vec2(1920.0, 1080.0),
+            vec2(1280.0, 720.0),
+            vec2(1024.0, 640.0),
+        ] {
             let mut view = session_view(mode);
             view.session.as_mut().unwrap().from_builder = true;
             let (_, rects) = drawn(&view, size, &["sb_scenario_bar", "sb_scenario_timeline"]);
