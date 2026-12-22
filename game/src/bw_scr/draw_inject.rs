@@ -216,8 +216,8 @@ impl RenderTarget {
             clip_rect.width() * self.w_recip,
             clip_rect.height() * self.h_recip,
         ];
-        // The overlay's screen is a whole number of points, so it can miss the shown part's
-        // edges by a sliver of a pixel.
+        // Going from pixels to points and back can leave it a sliver of a pixel short of the shown
+        // part's edges.
         let half_x = self.bw_w_recip * 0.5;
         let half_y = self.bw_h_recip * 0.5;
         if shown[0] <= half_x
