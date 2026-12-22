@@ -16,6 +16,7 @@ import { RatingChartPoint, RatingChartSeason } from '../rating-chart-data'
 interface FixtureSeason extends RatingChartSeason {
   /** Roughly what fraction of a mode's games were played in this season. */
   share: number
+  /** Required here: the generator spreads games across the season's full length. */
   endDate: number
 }
 

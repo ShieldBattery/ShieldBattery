@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'vitest'
-import { MatchmakingDivision } from '../../common/matchmaking'
+import {
+  getAllDivisionsWithBounds,
+  getDivisionContext,
+  makeSeasonId,
+  MATCHMAKING_BONUS_FREEZE_PERIOD_MS,
+  MatchmakingDivision,
+  MatchmakingSeasonJson,
+} from '../../common/matchmaking'
 import {
   bandOpacity,
   buildSeasonBands,
@@ -148,15 +155,42 @@ describe('buildSeasonBands', () => {
     expect(goldOf(groups[0])).toBe(goldOf(groups[1]))
   })
 
-  test('the newest season accrues without an end-of-season freeze', () => {
-    // getTotalBonusPool only deducts the freeze period when it knows the season's end. The
-    // newest season has no following season to bound it, so it keeps accruing — which is
-    // right while it's live, and means its bounds sit slightly above an equally-long
-    // completed season once it's over.
-    const groups = buildSeasonBands(history, seasons, true, now)
-    const goldOf = (g: (typeof groups)[number]) =>
-      g.bands.find(b => b.division === MatchmakingDivision.Gold1)!.low
-    expect(goldOf(groups[2])).toBeGreaterThan(goldOf(groups[0]))
+  describe('end-of-season bonus pool freeze', () => {
+    // The newest season, still live and with its end already scheduled.
+    const end = START + 3 * SEASON_LENGTH
+    const freezeStart = end - MATCHMAKING_BONUS_FREEZE_PERIOD_MS
+    const scheduled = [season(1, true), season(2, false), { ...season(3, true), endDate: end }]
+    const bandsOf = (seasonList: RatingChartSeason[], at: number) =>
+      buildSeasonBands(history, seasonList, true, at)[2].bands
+
+    test('bands stop growing once the freeze starts', () => {
+      expect(bandsOf(scheduled, end - 1)).toEqual(bandsOf(scheduled, freezeStart))
+    })
+
+    test('bands match where players are actually placed', () => {
+      const s3 = scheduled[2]
+      const placementSeason: MatchmakingSeasonJson = {
+        id: makeSeasonId(s3.id),
+        name: s3.name,
+        startDate: s3.startDate,
+        endDate: s3.endDate,
+        resetMmr: s3.resetMmr,
+        divisionTableVersion: s3.divisionTableVersion,
+      }
+      for (const at of [freezeStart, end - 1]) {
+        const expected = getAllDivisionsWithBounds(
+          true,
+          getDivisionContext(new Date(at), placementSeason),
+        ).map(([division, low, high]) => ({ division, low, high }))
+        expect(bandsOf(scheduled, at)).toEqual(expected)
+      }
+    })
+
+    test('a live season with no scheduled end keeps accruing', () => {
+      const champLow = (at: number) =>
+        bandsOf(seasons, at).find(b => b.division === MatchmakingDivision.Champion)!.low
+      expect(champLow(end - 1)).toBeGreaterThan(champLow(freezeStart))
+    })
   })
 
   test('solo and team ladders have different bounds', () => {
