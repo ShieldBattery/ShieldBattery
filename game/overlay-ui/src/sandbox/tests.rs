@@ -1,6 +1,7 @@
 use egui::{Color32, Context, Event, Id, Modifiers, PointerButton, RawInput, Rect, pos2, vec2};
 
 use super::*;
+use crate::kit::pixels::{SIZE_PERCENTS, pixels_per_point};
 
 fn context() -> Context {
     let ctx = Context::default();
@@ -75,11 +76,38 @@ fn bar_and_band(size: Vec2) -> (Rect, f32) {
 
 #[test]
 fn the_busiest_bar_fits_its_band_at_1080p_with_its_names() {
-    let size = vec2(1920.0, 1080.0);
-    assert!(!BarLayout::for_screen(Rect::from_min_size(pos2(0.0, 0.0), size)).compact);
-    let (bar, band_end) = bar_and_band(size);
-    assert_eq!(bar.left(), BAND_START + 8.0);
-    assert!(bar.right() < band_end, "{bar:?} runs past {band_end}");
+    // The default size, and the one a point is a pixel at.
+    for size_percent in [100, 90] {
+        let pixels = vec2(1920.0, 1080.0);
+        let size = pixels / pixels_per_point(pixels.x, pixels.y, size_percent);
+        assert!(!BarLayout::for_screen(Rect::from_min_size(pos2(0.0, 0.0), size)).compact);
+        let (bar, band_end) = bar_and_band(size);
+        assert!(bar.left() >= BAND_START * size.y / 1080.0, "{bar:?}");
+        assert!(bar.right() < band_end, "{bar:?} runs past {band_end}");
+    }
+}
+
+#[test]
+fn the_bar_keeps_off_the_network_chip_and_the_resources_at_every_size() {
+    for pixels in [
+        vec2(1280.0, 720.0),
+        vec2(1280.0, 960.0),
+        vec2(1920.0, 1080.0),
+        vec2(2560.0, 1440.0),
+    ] {
+        for size_percent in SIZE_PERCENTS {
+            let size = pixels / pixels_per_point(pixels.x, pixels.y, size_percent);
+            let (bar, band_end) = bar_and_band(size);
+            assert!(
+                bar.left() >= BAND_START * size.y / 1080.0,
+                "{pixels:?} at {size_percent}%: {bar:?}"
+            );
+            assert!(
+                bar.right() < band_end,
+                "{pixels:?} at {size_percent}%: {bar:?} runs past {band_end}"
+            );
+        }
+    }
 }
 
 #[test]

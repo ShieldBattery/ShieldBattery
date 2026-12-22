@@ -41,6 +41,7 @@ use crate::colors::{BLUE60, BLUE70, BLUE80, BLUE99, GREY_BLUE80};
 use crate::kit::text::{self, BodyWeight};
 use crate::kit::widgets::{self, ButtonPlate, MenuSide};
 use crate::kit::{motion, theme};
+use crate::net_quality::DESIGN_HEIGHT;
 use crate::observer::ProductionIcon;
 use crate::playback_controls::{ARROW_SIZE, SpeedArrow, paint_speed_arrow, play_pause_button};
 use crate::{tr, tr_plural};
@@ -1682,7 +1683,7 @@ const RUNG_WIDTH: f32 = 42.0;
 const ICON_SIZE: f32 = 18.0;
 
 /// How wide the scenario's name may run on the bar.
-const TITLE_WIDTH: f32 = 260.0;
+const TITLE_WIDTH: f32 = 228.0;
 const TITLE_WIDTH_COMPACT: f32 = 150.0;
 /// Play's controls leave a narrow screen's bar less room for the title.
 const TITLE_WIDTH_COMPACT_PLAY: f32 = 110.0;
@@ -1732,7 +1733,8 @@ struct BarLayout {
     band_end: f32,
 }
 
-/// Where the band the bar stands in starts: past the network chip in the screen's top left corner.
+/// Where the band the bar stands in starts, past the network chip in the screen's top left corner,
+/// on a 1080-point-tall screen; it scales with the screen's height, as the chip does.
 const BAND_START: f32 = 136.0;
 
 /// How wide the resource readout in the screen's top right corner is on a 1080-point-tall screen;
@@ -1740,15 +1742,16 @@ const BAND_START: f32 = 136.0;
 const RESOURCES_WIDTH: f32 = 480.0;
 
 /// The narrowest band the bar's controls are named in.
-const NAMED_BAND: f32 = 1200.0;
+const NAMED_BAND: f32 = 1173.0;
 
 impl BarLayout {
     fn for_screen(screen: Rect) -> BarLayout {
-        let band_end = screen.right()
-            - RESOURCES_WIDTH * screen.height() / crate::kit::pixels::REFERENCE_HEIGHT;
+        let scale = screen.height() / DESIGN_HEIGHT;
+        let band_start = screen.left() + BAND_START * scale;
+        let band_end = screen.right() - RESOURCES_WIDTH * scale;
         BarLayout {
-            origin: pos2(screen.left() + BAND_START + 8.0, screen.top() + 8.0),
-            compact: band_end - (screen.left() + BAND_START) < NAMED_BAND,
+            origin: pos2(band_start + 8.0, screen.top() + 8.0),
+            compact: band_end - band_start < NAMED_BAND,
             band_end,
         }
     }
