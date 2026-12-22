@@ -143,7 +143,7 @@ export function copyCampaign(
 }
 
 /**
- * Records that the viewer played a scenario from a campaign's page, so the Scenarios tab offers to
+ * Records that the viewer played a scenario from a campaign's page, so the Practice tab offers to
  * carry on with the campaign.
  */
 export function recordCampaignPlay(id: SbCampaignId, spec: RequestHandlingSpec<void>): ThunkAction {

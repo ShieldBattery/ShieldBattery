@@ -278,7 +278,7 @@ function LoadedCampaignPage({
     <CenteredContentContainer>
       <PageContent>
         <OutlinedButton
-          label={t('scenarios.tab.title', 'Scenarios')}
+          label={t('scenarios.tab.practice', 'Practice')}
           iconStart='arrow_back'
           onClick={() => push(urlForScenariosTab())}
         />

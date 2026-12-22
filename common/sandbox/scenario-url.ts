@@ -6,10 +6,10 @@ import { makeSbScenarioId, SbScenarioId } from './scenario-api'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-/** The path of the Play page's Scenarios tab. */
+/** The path of the Play page's Practice tab. */
 export const SCENARIOS_TAB_PATH = '/play/scenarios'
 
-/** The pages of the Play page's Scenarios tab past its front page, as the segment after its path. */
+/** The pages of the Play page's Practice tab past its front page, as the segment after its path. */
 export enum ScenariosTabPage {
   Official = 'official',
   Public = 'public',
@@ -22,7 +22,7 @@ export const ALL_SCENARIOS_TAB_PAGES: ReadonlyArray<ScenariosTabPage> =
   Object.values(ScenariosTabPage)
 
 /**
- * Returns the URL of the Scenarios tab of the Play page, or of one of its pages, with an optional
+ * Returns the URL of the Practice tab of the Play page, or of one of its pages, with an optional
  * query string (without the `?`).
  */
 export function urlForScenariosTab(page?: ScenariosTabPage, search?: string): string {

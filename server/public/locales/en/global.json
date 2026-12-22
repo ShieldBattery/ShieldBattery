@@ -349,7 +349,7 @@
       "passed": "{{done}} of {{total}} passed"
     },
     "publish": {
-      "body": "It's listed on the Scenarios tab, where everyone can find, play and copy it.",
+      "body": "It's listed on the Practice tab, where everyone can find, play and copy it.",
       "title": "Make “{{name}}” public?",
       "unlistedScenarios": "Players can open every scenario in it, your unlisted ones too."
     },
@@ -2753,7 +2753,7 @@
       "publishedOn": "Published {{date}}",
       "recentGames": "Recent games",
       "recentGamesError": "Couldn't load recent games",
-      "scenarios": "Scenarios",
+      "sandbox": "Sandbox",
       "season": "Season",
       "seasonNumber": "Season {{season}}",
       "size": "Size",
@@ -3719,7 +3719,7 @@
       "yourProgress": "Your progress"
     },
     "publish": {
-      "body": "It's listed on the Scenarios tab and on its map's page, where everyone can find, play and copy it.",
+      "body": "It's listed on the Practice tab and on its map's page, where everyone can find, play and copy it.",
       "confirm": "Make public",
       "title": "Make “{{name}}” public?",
       "versions": "Players play the version you last passed. When you change what it asks, they keep that version until you pass the new one."
@@ -3749,9 +3749,9 @@
       "noneSaved": "You haven't saved a scenario yet.",
       "official": "Official scenarios",
       "officialEmpty": "There are no official scenarios yet.",
+      "practice": "Practice",
       "public": "From players",
       "publicEmpty": "No player has made a scenario public yet.",
-      "title": "Scenarios",
       "yours": "Your scenarios"
     },
     "tile": {

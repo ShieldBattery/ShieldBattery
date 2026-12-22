@@ -45,7 +45,7 @@ function tabToLabel(t: TFunction, tab: PlayTab, lobbyCount: number): string {
         lobbyCount,
       })
     case PlayTab.Scenarios:
-      return t('scenarios.tab.title', 'Scenarios')
+      return t('scenarios.tab.practice', 'Practice')
     default:
       return tab satisfies never
   }

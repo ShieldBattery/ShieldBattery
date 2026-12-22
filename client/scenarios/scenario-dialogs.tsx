@@ -412,7 +412,7 @@ export function ScenarioPublishDialog({
         <Body>
           {t(
             'scenarios.publish.body',
-            "It's listed on the Scenarios tab and on its map's page, where everyone can find, " +
+            "It's listed on the Practice tab and on its map's page, where everyone can find, " +
               'play and copy it.',
           )}
         </Body>

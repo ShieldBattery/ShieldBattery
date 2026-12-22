@@ -88,7 +88,7 @@ import { DescriptionForm, NameForm } from './map-edit-forms'
 import { correctedMapPageUrl, SelectedFileState, urlForMapFile } from './map-family-files'
 import { useToggleMapFavorite } from './map-favorites'
 import { featuredChipText } from './map-feature-weeks'
-import { useMapHostAction } from './map-host-action'
+import { useMapHostAction, useOpenNewScenario } from './map-host-action'
 import { MapFileImage } from './map-image'
 import { claimMenuState } from './map-owner'
 import {
@@ -347,7 +347,7 @@ export function MapPage({ pageId, subPage, correctUrl = true }: MapPageProps) {
     content = (
       <SandboxPage
         mapId={file.id}
-        backUrl={urlForMapFile(family, file.id, MapPageSubPage.Scenarios)}
+        backUrl={urlForMapFile(family, file.id)}
         scrollParent={scroller}
       />
     )
@@ -1293,6 +1293,7 @@ function MapActions({
   const selfUser = useSelfUser()
   const canManageMaps = useHasAnyPermission('manageMaps')
   const { isLobbyHost, play } = useMapHostAction()
+  const openNewScenario = useOpenNewScenario()
 
   const [toggleFavorite, favoritePending] = useToggleMapFavorite()
   const unpublish = useUnpublishMap()
@@ -1389,8 +1390,8 @@ function MapActions({
       }),
     )
 
-  // The menu's items, in the order they're shown: changing the map, then taking it out of places,
-  // then reporting it. Adding and removing its other versions is done from the versions card.
+  // The menu's items, in the order they're shown after the map's scenarios: changing the map, then
+  // taking it out of places, then reporting it. Adding and removing its other versions is done from the versions card.
   const editItems: MenuEntry[] = []
   const removeItems: MenuEntry[] = []
   const reportItems: MenuEntry[] = []
@@ -1596,9 +1597,16 @@ function MapActions({
         ),
     })
   }
-  const menuItems = [...editItems, ...removeItems, ...reportItems]
-  // A menu holding only the report item is shown as a button for it instead
-  const reportOnly = menuItems.length === 1 && reportItems.length === 1
+  const menuItems: MenuEntry[] = [
+    {
+      icon: 'checklist',
+      text: t('maps.scenarios.title', 'Scenarios on this map'),
+      onClick: () => push(urlForMapFile(family, map.id, MapPageSubPage.Scenarios)),
+    },
+    ...editItems,
+    ...removeItems,
+    ...reportItems,
+  ]
 
   const favoriteLabel = map.isFavorited
     ? t('maps.thumbnail.removeFromStarred', 'Remove from Starred')
@@ -1620,10 +1628,10 @@ function MapActions({
         />
       )}
       <OutlinedButton
-        label={t('maps.page.scenarios', 'Scenarios')}
+        label={t('maps.page.sandbox', 'Sandbox')}
         iconStart='science'
-        testName='scenarios-button'
-        onClick={() => push(urlForMapFile(family, map.id, MapPageSubPage.Scenarios))}
+        testName='sandbox-button'
+        onClick={() => openNewScenario(urlForMapFile(family, map.id, MapPageSubPage.NewScenario))}
       />
       {!map.listed && selfUser && (map.inLibrary || canManageMaps) ? (
         <OutlinedButton
@@ -1658,58 +1666,42 @@ function MapActions({
           onClick={() => push(urlForMapCompare(map.id))}
         />
       </Tooltip>
-      {reportOnly ? (
-        <Tooltip
-          text={t('maps.report.iconLabel', 'Report a problem')}
-          position='bottom'
-          tabIndex={-1}>
-          <IconButton
-            icon={<MaterialIcon icon='flag' />}
-            ariaLabel={t('maps.report.iconLabel', 'Report a problem')}
-            onClick={openReportDialog}
-          />
-        </Tooltip>
-      ) : null}
-      {!reportOnly && menuItems.length ? (
-        <>
-          <Tooltip
-            text={t('maps.thumbnail.mapActions', 'Map actions')}
-            position='bottom'
-            tabIndex={-1}
-            disabled={menuOpen}>
-            <IconButton
-              ref={anchorRef}
-              icon={<MaterialIcon icon='more_vert' />}
-              ariaLabel={t('maps.thumbnail.mapActions', 'Map actions')}
-              ariaHasPopup='menu'
-              ariaExpanded={menuOpen}
-              onClick={openMenu}
+      <Tooltip
+        text={t('maps.thumbnail.mapActions', 'Map actions')}
+        position='bottom'
+        tabIndex={-1}
+        disabled={menuOpen}>
+        <IconButton
+          ref={anchorRef}
+          icon={<MaterialIcon icon='more_vert' />}
+          ariaLabel={t('maps.thumbnail.mapActions', 'Map actions')}
+          ariaHasPopup='menu'
+          ariaExpanded={menuOpen}
+          onClick={openMenu}
+        />
+      </Tooltip>
+      <Popover
+        open={menuOpen}
+        onDismiss={closeMenu}
+        anchorX={anchorX ?? 0}
+        anchorY={anchorY ?? 0}
+        originX='right'
+        originY='top'>
+        <MenuList>
+          {menuItems.map(({ icon, text, onClick, disabled }) => (
+            <MenuItem
+              key={text}
+              icon={<MaterialIcon icon={icon} filled={false} />}
+              text={text}
+              disabled={disabled}
+              onClick={() => {
+                closeMenu()
+                onClick()
+              }}
             />
-          </Tooltip>
-          <Popover
-            open={menuOpen}
-            onDismiss={closeMenu}
-            anchorX={anchorX ?? 0}
-            anchorY={anchorY ?? 0}
-            originX='right'
-            originY='top'>
-            <MenuList>
-              {menuItems.map(({ icon, text, onClick, disabled }) => (
-                <MenuItem
-                  key={text}
-                  icon={<MaterialIcon icon={icon} filled={false} />}
-                  text={text}
-                  disabled={disabled}
-                  onClick={() => {
-                    closeMenu()
-                    onClick()
-                  }}
-                />
-              ))}
-            </MenuList>
-          </Popover>
-        </>
-      ) : null}
+          ))}
+        </MenuList>
+      </Popover>
     </ActionRow>
   )
 }

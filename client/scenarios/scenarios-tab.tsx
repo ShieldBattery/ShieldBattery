@@ -89,7 +89,7 @@ const RecentGrid = styled.ol`
 `
 
 /**
- * The Scenarios tab of the Play page: its front page at `/play/scenarios`, and the full lists
+ * The Practice tab of the Play page: its front page at `/play/scenarios`, and the full lists
  * (official, public, the viewer's own) at the pages below it.
  */
 export function ScenariosTab() {
@@ -123,7 +123,7 @@ function ScenariosHome() {
     <Root>
       <Header>
         <TitleBlock>
-          <PageTitle>{t('scenarios.tab.title', 'Scenarios')}</PageTitle>
+          <PageTitle>{t('scenarios.tab.practice', 'Practice')}</PageTitle>
         </TitleBlock>
         <NewSandboxButton align='right' />
       </Header>
@@ -336,7 +336,7 @@ function CampaignListPage() {
     <Root>
       <ListHeader>
         <OutlinedButton
-          label={t('scenarios.tab.title', 'Scenarios')}
+          label={t('scenarios.tab.practice', 'Practice')}
           iconStart='arrow_back'
           onClick={() => push(urlForScenariosTab())}
         />
@@ -408,7 +408,7 @@ function ScenarioOnlyListPage({
     <Root>
       <ListHeader>
         <OutlinedButton
-          label={t('scenarios.tab.title', 'Scenarios')}
+          label={t('scenarios.tab.practice', 'Practice')}
           iconStart='arrow_back'
           onClick={() => push(urlForScenariosTab())}
         />

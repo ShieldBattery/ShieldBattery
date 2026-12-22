@@ -497,7 +497,7 @@ export function CampaignPublishDialog({
         <Body>
           {t(
             'campaigns.publish.body',
-            "It's listed on the Scenarios tab, where everyone can find, play and copy it.",
+            "It's listed on the Practice tab, where everyone can find, play and copy it.",
           )}
         </Body>
         <Intro>
