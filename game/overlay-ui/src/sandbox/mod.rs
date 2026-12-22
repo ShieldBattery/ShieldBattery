@@ -33,8 +33,8 @@ mod session;
 
 use egui::epaint::Shadow;
 use egui::{
-    Align, Align2, Area, Color32, Context, Frame, Id, Layout, Margin, Order, Pos2, Rect, Response,
-    Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    Align, Align2, Area, Color32, Context, Event, Frame, Id, Layout, Margin, MouseWheelUnit, Order,
+    Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
 use crate::colors::{BLUE60, BLUE70, BLUE80, BLUE99, GREY_BLUE80};
@@ -659,10 +659,16 @@ struct Palette {
     unit: Option<u16>,
     /// The units placed last, most recent first.
     recent: Vec<u16>,
+    /// How far the wheel has turned towards the count's next step, for a wheel that turns by less
+    /// than a notch at a time.
+    wheel: f32,
 }
 
 /// How many units the palette's recent row holds.
 const RECENT_LEN: usize = 6;
+
+/// How far one notch of a mouse wheel turns it, as the host reports a turn.
+const WHEEL_NOTCH: f32 = 120.0;
 
 impl Palette {
     fn owner(&self, view: &SandboxView) -> u8 {
@@ -688,6 +694,41 @@ impl Palette {
 
     fn count(&self) -> u8 {
         PLACE_COUNTS[self.count.min(PLACE_COUNTS.len() - 1)]
+    }
+
+    /// Moves the count along [`PLACE_COUNTS`] by `steps`, stopping at either end.
+    fn step_count(&mut self, steps: i32) {
+        let last = PLACE_COUNTS.len() as i32 - 1;
+        self.count = (self.count as i32 + steps).clamp(0, last) as usize;
+    }
+
+    /// Steps the count with what the wheel turned this frame, a notch to the step and up for more,
+    /// whatever key is held with it: a game being played has no use for the wheel.
+    fn step_count_with_wheel(&mut self, ctx: &Context) {
+        let turned: f32 = ctx.input(|input| {
+            input
+                .events
+                .iter()
+                .map(|event| match event {
+                    Event::MouseWheel { unit, delta, .. } => match unit {
+                        MouseWheelUnit::Point => delta.y / WHEEL_NOTCH,
+                        MouseWheelUnit::Line | MouseWheelUnit::Page => delta.y,
+                    },
+                    _ => 0.0,
+                })
+                .sum()
+        });
+        if turned == 0.0 {
+            return;
+        }
+        // A turn back starts over rather than undoing the part of a step already turned.
+        if turned * self.wheel < 0.0 {
+            self.wheel = 0.0;
+        }
+        self.wheel += turned;
+        let steps = self.wheel.trunc();
+        self.wheel -= steps;
+        self.step_count(steps as i32);
     }
 
     fn note_placed(&mut self, unit_id: u16) {
@@ -784,6 +825,8 @@ pub struct SandboxFrame {
     pub commands: Vec<SandboxCommand>,
     /// The screen rects the controls own this frame.
     pub hit_rects: Vec<Rect>,
+    /// Those of them that take the mouse wheel as well as the pointer.
+    pub wheel_rects: Vec<Rect>,
 }
 
 impl SandboxUi {
@@ -1091,9 +1134,9 @@ impl SandboxUi {
         }
         if view.mode == Mode::Edit {
             panels.push(self.draw_rail(ctx, view, screen, minimap, layout.compact));
-            panels.push(inspector::draw(
-                ctx, self, view, preview, screen, &mut asked,
-            ));
+            let inspector = inspector::draw(ctx, self, view, preview, screen, &mut asked);
+            panels.push(inspector);
+            out.wheel_rects.push(inspector);
             match self.tool {
                 Tool::Units | Tool::Erase => {
                     let placing = self.tool == Tool::Units && self.palette.unit.is_some();
@@ -1102,10 +1145,13 @@ impl SandboxUi {
                             ctx,
                             self.tool,
                             view,
-                            &self.palette,
+                            &mut self.palette,
                             &mut self.drag_origin,
                         );
                         out.hit_rects.extend(outcome.hit_rect);
+                        if placing {
+                            out.wheel_rects.extend(outcome.hit_rect);
+                        }
                         for command in &outcome.commands {
                             if let SandboxCommand::Spawn { unit_id, .. } = command {
                                 self.palette.note_placed(*unit_id);
@@ -2165,7 +2211,10 @@ fn chip(ui: &mut Ui, spec: ChipSpec<'_>) -> Response {
     // The allocation is made inside the scope: a scope allocates its own rect in the bar, and one
     // left empty beside the chip would still take a gap of the bar's spacing.
     ui.scope(|ui| {
-        let (rect, response) = ui.allocate_exact_size(vec2(width, theme::HIT_PANEL), sense);
+        let (rect, _) = ui.allocate_exact_size(vec2(width, theme::HIT_PANEL), Sense::hover());
+        // Named for its glyph, which one chip of a bar has, so a press and its release are of one
+        // chip whatever came or went beside it between them.
+        let response = ui.interact(rect, Id::new(("sb_sandbox_chip", spec.icon)), sense);
         if !ui.is_rect_visible(rect) {
             return response;
         }

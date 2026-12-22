@@ -216,8 +216,25 @@ const LOOK_AT_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct UiRect {
     area: Rect,
-    /// Currently and probably forever only true for the debug window.
+    /// Whether the wheel turned over it is the overlay's rather than the game's.
     capture_mouse_scroll: bool,
+}
+
+/// The mouse button a window message is of, with its index in the overlay's records of the buttons
+/// held, and whether it says the button went down; `None` for any other message.
+///
+/// The second press of a double click comes as a message of its own in place of the press, to a
+/// window whose class asks for it, and is a press like any other to the overlay: two quick clicks on
+/// one of its controls are two clicks.
+fn button_change(msg: u32) -> Option<(PointerButton, usize, bool)> {
+    use winapi::um::winuser::*;
+    match msg {
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => Some((PointerButton::Primary, 0, true)),
+        WM_LBUTTONUP => Some((PointerButton::Primary, 0, false)),
+        WM_RBUTTONDOWN | WM_RBUTTONDBLCLK => Some((PointerButton::Secondary, 1, true)),
+        WM_RBUTTONUP => Some((PointerButton::Secondary, 1, false)),
+        _ => None,
+    }
 }
 
 /// Where the game's own replay controls plate is nudged to, which is the one piece of BW's
@@ -1355,7 +1372,7 @@ impl OverlayState {
                         self.add_debug_ui_contents(bw, ctx, ui);
                     });
             });
-        self.force_add_ui_rect(&res, true);
+        self.force_add_ui_rect(&res);
     }
 
     fn add_debug_ui_contents(&mut self, bw: &BwVars, ctx: &egui::Context, ui: &mut egui::Ui) {
@@ -1803,15 +1820,11 @@ impl OverlayState {
     /// Makes an area the overlay drew interactable by the player, whether or not one of BW's own
     /// menus is on top. Only for the debug window; every other rect the frame owns comes from the
     /// shell.
-    fn force_add_ui_rect<T>(
-        &mut self,
-        response: &Option<egui::InnerResponse<T>>,
-        capture_mouse_scroll: bool,
-    ) {
+    fn force_add_ui_rect<T>(&mut self, response: &Option<egui::InnerResponse<T>>) {
         if let Some(res) = response {
             self.ui_rects.push(UiRect {
                 area: res.response.rect,
-                capture_mouse_scroll,
+                capture_mouse_scroll: true,
             });
         }
     }
@@ -1930,30 +1943,23 @@ impl OverlayState {
                     self.events.push(Event::PointerMoved(pos));
                     None
                 }
-                // The second press of a double click, which goes to the game as before.
-                WM_LBUTTONDBLCLK => {
+                WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN
+                | WM_RBUTTONUP | WM_RBUTTONDBLCLK => {
+                    let (button, button_idx, pressed) = button_change(msg)?;
                     let x = lparam as i16;
                     let y = (lparam >> 16) as i16;
                     let pos = self.window_pos_to_egui(x as i32, y as i32);
                     let over_ui = self.ui_rects.iter().any(|x| x.area.contains(pos));
-                    if !over_ui && !self.capture.blocks_game_pointer() {
-                        self.sandbox_selection_press(true, pos);
+                    // A double click's second press off the overlay goes to the game untouched.
+                    if matches!(msg, WM_LBUTTONDBLCLK | WM_RBUTTONDBLCLK) && !over_ui {
+                        if button == PointerButton::Primary && !self.capture.blocks_game_pointer() {
+                            self.sandbox_selection_press(true, pos);
+                        }
+                        return None;
                     }
-                    None
-                }
-                WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP => {
                     crate::first_person::viewer_used_mouse();
-                    let (button, button_idx) = match msg {
-                        WM_LBUTTONUP | WM_LBUTTONDOWN => (PointerButton::Primary, 0),
-                        WM_RBUTTONUP | WM_RBUTTONDOWN => (PointerButton::Secondary, 1),
-                        _ => return None,
-                    };
-                    let pressed = matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN);
-                    let x = lparam as i16;
-                    let y = (lparam >> 16) as i16;
-                    let pos = self.window_pos_to_egui(x as i32, y as i32);
                     let handle = if pressed {
-                        self.ui_rects.iter().any(|x| x.area.contains(pos))
+                        over_ui
                     } else {
                         self.captured_mouse_down[button_idx]
                     };
@@ -2863,11 +2869,26 @@ fn vkey_to_egui_key(key: i32) -> Option<Key> {
 #[cfg(test)]
 mod tests {
     use super::{
-        MinimapMap, MinimapPlace, numbered_from_one, of_same_kind, scaled_mouse_pos_to_egui,
-        without_unit,
+        MinimapMap, MinimapPlace, button_change, numbered_from_one, of_same_kind,
+        scaled_mouse_pos_to_egui, without_unit,
     };
 
     use egui::pos2;
+
+    #[test]
+    fn the_second_press_of_a_double_click_is_a_press() {
+        use winapi::um::winuser::*;
+        for (down, double, up) in [
+            (WM_LBUTTONDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONUP),
+            (WM_RBUTTONDOWN, WM_RBUTTONDBLCLK, WM_RBUTTONUP),
+        ] {
+            let (button, index, pressed) = button_change(down).unwrap();
+            assert!(pressed);
+            assert_eq!(button_change(double), Some((button, index, true)));
+            assert_eq!(button_change(up), Some((button, index, false)));
+        }
+        assert_eq!(button_change(WM_MOUSEMOVE), None);
+    }
 
     #[test]
     fn the_control_the_game_draws_the_map_in_is_all_map() {

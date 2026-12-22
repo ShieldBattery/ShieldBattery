@@ -929,6 +929,7 @@ impl Shell {
             }
             let out = self.sandbox.frame(ctx, view, self.host.minimap_rect);
             hit_rects.extend(out.hit_rects.into_iter().map(HitRect::new));
+            hit_rects.extend(out.wheel_rects.into_iter().map(HitRect::scrolling));
             self.intents
                 .extend(out.commands.into_iter().map(Intent::Sandbox));
         }

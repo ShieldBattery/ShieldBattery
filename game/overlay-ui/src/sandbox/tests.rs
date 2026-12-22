@@ -237,6 +237,162 @@ fn placing_ends_with_the_power_it_needs() {
     assert_eq!(ui.palette.unit, None);
 }
 
+/// Runs one frame of `view` that takes `events`.
+fn frame_with(
+    ctx: &Context,
+    ui: &mut SandboxUi,
+    view: &SandboxView,
+    size: Vec2,
+    events: Vec<Event>,
+) -> SandboxFrame {
+    ctx.begin_pass(RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), size)),
+        events,
+        ..Default::default()
+    });
+    let out = ui.frame(ctx, view, None);
+    let mut pass = ctx.end_pass();
+    let _ = ctx.tessellate(pass.shapes, ctx.pixels_per_point());
+    pass.textures_delta.clear();
+    out
+}
+
+/// A Zergling in hand in Edit on a drawn 1080p screen, with the pointer at `at`.
+fn placing_at(at: egui::Pos2) -> (Context, SandboxUi, SandboxView) {
+    let ctx = context();
+    let (mut ui, mut view) = busiest();
+    view.mode = Mode::Edit;
+    view.can_spawn = true;
+    ui.tool = Tool::Units;
+    ui.palette.unit = Some(37);
+    for _ in 0..2 {
+        frame_with(&ctx, &mut ui, &view, SCREEN, vec![Event::PointerMoved(at)]);
+    }
+    (ctx, ui, view)
+}
+
+const SCREEN: Vec2 = vec2(1920.0, 1080.0);
+
+fn button(at: egui::Pos2, button: PointerButton, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos: at,
+        button,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+fn wheel(notches: f32, modifiers: Modifiers) -> Event {
+    Event::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        delta: vec2(0.0, notches * WHEEL_NOTCH),
+        phase: egui::TouchPhase::Move,
+        modifiers,
+    }
+}
+
+#[test]
+fn every_press_places_however_fast_and_far_the_pointer_moves() {
+    let spots: Vec<egui::Pos2> = (0..8)
+        .map(|index| pos2(500.0 + index as f32 * 60.0, 300.0))
+        .collect();
+    let (ctx, mut ui, view) = placing_at(spots[0]);
+    let mut placed = Vec::new();
+    // Two presses to a frame, each let go of well away from where it was made.
+    for pair in spots.chunks(2) {
+        let events = pair
+            .iter()
+            .flat_map(|&at| {
+                let away = at + vec2(25.0, 10.0);
+                [
+                    Event::PointerMoved(at),
+                    button(at, PointerButton::Primary, true),
+                    Event::PointerMoved(away),
+                    button(away, PointerButton::Primary, false),
+                ]
+            })
+            .collect();
+        placed.extend(frame_with(&ctx, &mut ui, &view, SCREEN, events).commands);
+    }
+    let expected: Vec<SandboxCommand> = spots
+        .iter()
+        .map(|&at| SandboxCommand::Spawn {
+            unit_id: 37,
+            owner: 0,
+            count: 1,
+            at,
+        })
+        .collect();
+    assert_eq!(placed, expected);
+    assert_eq!(ui.palette.unit, Some(37), "still in hand");
+}
+
+#[test]
+fn a_press_on_a_panel_places_nothing_and_a_right_press_lets_go_of_the_unit() {
+    let on_map = pos2(700.0, 300.0);
+    let (ctx, mut ui, view) = placing_at(on_map);
+    let on_bar = area(&ctx, "sb_sandbox_bar").expect("the bar").center();
+    let events = vec![
+        Event::PointerMoved(on_bar),
+        button(on_bar, PointerButton::Primary, true),
+    ];
+    let out = frame_with(&ctx, &mut ui, &view, SCREEN, events);
+    assert_eq!(out.commands, []);
+    let events = vec![
+        button(on_bar, PointerButton::Primary, false),
+        Event::PointerMoved(on_map),
+        button(on_map, PointerButton::Secondary, true),
+    ];
+    let out = frame_with(&ctx, &mut ui, &view, SCREEN, events);
+    assert_eq!(out.commands, []);
+    assert_eq!(ui.palette.unit, None);
+}
+
+#[test]
+fn the_wheel_over_the_map_steps_the_count_of_the_unit_in_hand() {
+    let at = pos2(700.0, 300.0);
+    let (ctx, mut ui, view) = placing_at(at);
+    let mut turn = |notches: f32, modifiers| {
+        let events = vec![wheel(notches, modifiers)];
+        let out = frame_with(&ctx, &mut ui, &view, SCREEN, events);
+        assert!(out.wheel_rects.iter().any(|x| x.contains(at)));
+        ui.palette.count()
+    };
+    assert_eq!(turn(1.0, Modifiers::NONE), 2);
+    assert_eq!(turn(2.0, Modifiers::NONE), 4);
+    assert_eq!(turn(1.0, Modifiers::CTRL), 5);
+    assert_eq!(turn(1.0, Modifiers::SHIFT), 6);
+    assert_eq!(turn(-3.0, Modifiers::NONE), 3);
+    // A wheel that turns by parts of a notch steps once they make a whole one.
+    assert_eq!(turn(0.5, Modifiers::NONE), 3);
+    assert_eq!(turn(0.5, Modifiers::NONE), 4);
+    assert_eq!(turn(-20.0, Modifiers::NONE), 1);
+    assert_eq!(turn(20.0, Modifiers::NONE), 24);
+}
+
+#[test]
+fn the_wheel_over_the_map_is_the_games_with_nothing_in_hand() {
+    let at = pos2(700.0, 300.0);
+    let (ctx, mut ui, view) = placing_at(at);
+    ui.palette.unit = None;
+    let events = vec![wheel(1.0, Modifiers::NONE)];
+    let out = frame_with(&ctx, &mut ui, &view, SCREEN, events);
+    assert_eq!(ui.palette.count(), 1);
+    assert!(!out.wheel_rects.iter().any(|x| x.contains(at)));
+}
+
+#[test]
+fn the_wheel_over_the_count_row_steps_it() {
+    let (ctx, mut ui, view) = placing_at(pos2(700.0, 300.0));
+    ui.palette.unit = None;
+    let at = widget(&ctx, Id::new("sb_sandbox_count"));
+    let events = vec![Event::PointerMoved(at)];
+    frame_with(&ctx, &mut ui, &view, SCREEN, events);
+    let events = vec![wheel(1.0, Modifiers::NONE)];
+    frame_with(&ctx, &mut ui, &view, SCREEN, events);
+    assert_eq!(ui.palette.count(), 2);
+}
+
 #[test]
 fn switching_mode_lets_go_of_the_unit_being_placed() {
     let (mut ui, _) = busiest();

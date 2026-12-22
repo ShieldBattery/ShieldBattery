@@ -12,9 +12,8 @@ use egui::{
 
 use super::icons::{Icon, paint_icon};
 use super::{
-    EDGE_GAP, HEALTH_STEPS, NEUTRAL_PLAYER, PANEL_SHADOW, PLACE_COUNTS, RESOURCE_STEPS,
-    SandboxCommand, SandboxUi, SandboxView, SelectionView, SpawnRace, Tool, hint, roster, row,
-    thousands,
+    EDGE_GAP, HEALTH_STEPS, NEUTRAL_PLAYER, PANEL_SHADOW, RESOURCE_STEPS, SandboxCommand,
+    SandboxUi, SandboxView, SelectionView, SpawnRace, Tool, hint, roster, row, thousands,
 };
 use crate::colors::{BLUE60, BLUE80, BLUE99};
 use crate::kit::text::{self, BodyWeight};
@@ -801,13 +800,18 @@ fn units(ui: &mut Ui, sandbox: &mut SandboxUi, view: &SandboxView) {
         palette.unit = Some(unit);
     }
     section(ui, &tr!("sandbox.count", "Count"));
+    let size = vec2(ui.available_width(), CHIP_ROW);
+    let row = Rect::from_min_size(ui.cursor().min, size);
+    if ui
+        .interact(row, Id::new("sb_sandbox_count"), Sense::hover())
+        .contains_pointer()
+    {
+        palette.step_count_with_wheel(ui.ctx());
+        // The turn is the count's, not the palette's to scroll with too.
+        ui.input_mut(|input| input.smooth_scroll_delta = Vec2::ZERO);
+    }
     let label = format!("×{}", palette.count());
-    let delta = widgets::stepper(ui, &label, vec2(ui.available_width(), CHIP_ROW));
-    palette.count = match delta.signum() {
-        1 => (palette.count + 1).min(PLACE_COUNTS.len() - 1),
-        -1 => palette.count.saturating_sub(1),
-        _ => palette.count,
-    };
+    palette.step_count(widgets::stepper(ui, &label, size));
 }
 
 /// A grid of unit icons in the color of whose they are, returning the unit picked from it this

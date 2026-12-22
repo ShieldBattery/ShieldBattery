@@ -3,8 +3,8 @@
 //! the tool in use takes that nothing on screen shows.
 
 use egui::{
-    Area, Color32, Context, Id, Order, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
-    pos2, vec2,
+    Area, Color32, Context, Event, Id, LayerId, Order, PointerButton, Pos2, Rect, Sense, Shape,
+    Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
 use super::{Palette, SandboxCommand, SandboxView, Tool, spawn_positions};
@@ -39,13 +39,13 @@ pub(super) fn console_top(ctx: &Context, screen: Rect) -> f32 {
 }
 
 /// Takes presses on the map above the console while units are being placed or erased, and draws
-/// what a press will do. A placement stays picked after a click, so one unit can be placed again
-/// and again; a right click or `Esc` lets go of it.
+/// what a press will do. A placement stays picked after a press, so one unit can be placed again
+/// and again; a right press or `Esc` lets go of it, and the wheel steps how many a press places.
 pub(super) fn armed_layer(
     ctx: &Context,
     tool: Tool,
     view: &SandboxView,
-    palette: &Palette,
+    palette: &mut Palette,
     drag_origin: &mut Option<Pos2>,
 ) -> ArmedOutcome {
     let screen = ctx.viewport_rect();
@@ -65,19 +65,25 @@ pub(super) fn armed_layer(
                     let Some(unit_id) = palette.unit else {
                         return;
                     };
-                    if response.secondary_clicked() {
-                        outcome.disarm = true;
-                        return;
+                    if response.hovered() {
+                        palette.step_count_with_wheel(ctx);
                     }
-                    if response.clicked()
-                        && let Some(at) = response.interact_pointer_pos()
-                    {
-                        outcome.commands.push(SandboxCommand::Spawn {
-                            unit_id,
-                            owner: palette.owner(view),
-                            count: palette.count(),
-                            at,
-                        });
+                    for (button, at) in presses_on(ctx, response.layer_id) {
+                        match button {
+                            PointerButton::Primary => {
+                                outcome.commands.push(SandboxCommand::Spawn {
+                                    unit_id,
+                                    owner: palette.owner(view),
+                                    count: palette.count(),
+                                    at,
+                                });
+                            }
+                            PointerButton::Secondary => {
+                                outcome.disarm = true;
+                                return;
+                            }
+                            _ => (),
+                        }
                     }
                     // Not drawn while the pointer is over a panel standing on the map.
                     if response.hovered()
@@ -120,6 +126,33 @@ pub(super) fn armed_layer(
             }
         });
     outcome
+}
+
+/// The buttons pressed over `layer` this frame, and where, in the order they were.
+///
+/// A placement acts on the press rather than on a click, which is a press and a release close
+/// together: placing one unit after another quickly, the pointer is on its way to the next spot
+/// before the button is up.
+fn presses_on(ctx: &Context, layer: LayerId) -> Vec<(PointerButton, Pos2)> {
+    let pressed: Vec<(PointerButton, Pos2)> = ctx.input(|input| {
+        input
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                Event::PointerButton {
+                    pos,
+                    button,
+                    pressed: true,
+                    ..
+                } => Some((*button, *pos)),
+                _ => None,
+            })
+            .collect()
+    });
+    pressed
+        .into_iter()
+        .filter(|&(_, at)| ctx.layer_id_at(at) == Some(layer))
+        .collect()
 }
 
 /// Draws where a placement at `at` puts its units: each one's box where the game will make it,
@@ -278,7 +311,7 @@ pub(super) fn cursor_label(ctx: &Context, label: &str, panels: &[Rect]) {
         at.y = pointer.y - CURSOR_LABEL_OFFSET.y - size.y;
     }
     let rect = Rect::from_min_size(at, size);
-    let painter = ctx.layer_painter(egui::LayerId::new(
+    let painter = ctx.layer_painter(LayerId::new(
         Order::Foreground,
         Id::new("sb_sandbox_cursor_label"),
     ));
