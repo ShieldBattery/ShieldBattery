@@ -24,6 +24,7 @@
 
 use std::mem;
 use std::ptr::null;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -60,6 +61,7 @@ mod scenario;
 mod session;
 mod start;
 mod state;
+mod walls;
 
 use conditions::CheatSetting;
 pub(super) use control::intercept as intercept_command;
@@ -70,6 +72,7 @@ pub(super) use orders::running_commands;
 use playback::Counts;
 pub(super) use start::create_starting_units;
 use start::log_starting_players;
+pub use walls::Gap as WallGap;
 
 pub use authoring::{
     Change as AuthoringChange, DraftPanel, Editing as RulesEditing, GroupPanel, LevelChange,
@@ -133,6 +136,8 @@ pub enum SandboxAction {
         x: i32,
         y: i32,
     },
+    /// Shows which units get through the gaps beside buildings, or stops.
+    CheckWalls(bool),
     /// Kills every unit the local player has selected.
     KillSelection,
     /// Kills every unit, whoever owns it, standing inside the map pixels from `(left, top)` to
@@ -364,6 +369,7 @@ pub(super) fn reset_for_game_init() {
     camera::reset_for_game_init();
     authoring::reset_for_game_init();
     control::reset_for_game_init();
+    walls::reset_for_game_init();
     #[cfg(debug_assertions)]
     debug::reset_for_game_init();
     WANTED_CHEAT_FLAGS.store(0, Ordering::Relaxed);
@@ -733,6 +739,7 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 false => debug!("Sandbox: set the speed: an attempt runs at full speed"),
             },
             // The setup is held still until the game runs from it, and an attempt never stops.
+            SandboxAction::CheckWalls(on) => walls::set(on),
             SandboxAction::SetPaused(false) if mode::mode() == Mode::Setup => {
                 mode::leave_setup(bw);
                 pace::set_paused(bw, false);
@@ -1062,13 +1069,11 @@ unsafe fn erase(bw: &BwScr, units: &[Unit], asked: &str) -> Option<usize> {
 
 /// Whether `unit` is one of the map's mineral fields or geysers: a neutral unit that holds
 /// resources. A gas building holds them too, but is a player's.
-#[cfg(debug_assertions)]
 fn is_map_resource(unit: Unit) -> bool {
     unit.player() == NEUTRAL_PLAYER && unit.id().is_resource_container()
 }
 
 /// The player the map's neutral units belong to.
-#[cfg(debug_assertions)]
 const NEUTRAL_PLAYER: u8 = 11;
 
 /// `Unit::order_flags`: the unit is removed rather than killed when its death order runs.
@@ -1167,6 +1172,10 @@ pub struct PanelState {
     pub selection_order: Option<OrderView>,
     /// The scenario controls.
     pub scenario: overlay_ui::sandbox::ScenarioView,
+    /// Whether the gaps between buildings can be checked: the map's terrain could be read.
+    pub can_check_walls: bool,
+    /// The gaps beside the buildings and what gets through them, while they are checked.
+    pub walls: Option<Arc<Vec<WallGap>>>,
     /// The scenario played, while one is.
     pub session: Option<SessionPanel>,
     /// What the builder makes of the scenario, where the game can save one.
@@ -1222,6 +1231,8 @@ pub(super) unsafe fn panel_state(bw: &BwScr) -> Option<PanelState> {
             state: state::panel(),
             mode: mode::mode(),
             clock: mode::clock_at(bw.rollback_frame_count().unwrap_or(0)),
+            can_check_walls: walls::can_check(bw),
+            walls: walls::found(bw),
             edited: mode::has_edits_to_lose(),
             players,
             acting_as: control::acting_as(bw),

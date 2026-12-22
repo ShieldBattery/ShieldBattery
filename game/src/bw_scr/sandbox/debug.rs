@@ -22,7 +22,8 @@ use crate::debug_control::{
     DebugSandboxAction, SandboxAttemptNote, SandboxCutNote, SandboxDraftLevelsNote,
     SandboxFollowingNote, SandboxGoalNote, SandboxMomentNote, SandboxPlaybackNote,
     SandboxPositionKind, SandboxPositionNote, SandboxRulesNote, SandboxRunNote, SandboxSaveNote,
-    SandboxSessionNote, SandboxSettleReport, SandboxSnapshot, SandboxSnapshotMode,
+    SandboxSessionNote, SandboxSettleReport, SandboxSnapshot, SandboxSnapshotMode, SandboxWallGap,
+    SandboxWallUnit, SandboxWallsNote,
 };
 use crate::game_thread;
 use crate::sandbox_scenario::{MomentResult, ScenarioAttempt};
@@ -44,6 +45,7 @@ static NOTES: Mutex<Notes> = Mutex::new(Notes {
     session: None,
     reference_hashes: Vec::new(),
     saves: Vec::new(),
+    walls: None,
 });
 
 struct Notes {
@@ -55,6 +57,7 @@ struct Notes {
     session: Option<SandboxSessionNote>,
     reference_hashes: Vec<String>,
     saves: Vec<SandboxSaveNote>,
+    walls: Option<SandboxWallsNote>,
 }
 
 impl Notes {
@@ -81,6 +84,7 @@ pub(super) fn reset_for_game_init() {
     notes.runs.clear();
     notes.attempts.clear();
     notes.session = None;
+    notes.walls = None;
     notes.reference_hashes.clear();
     notes.saves.clear();
 }
@@ -327,6 +331,36 @@ pub(super) fn note_attempt(attempt: &ScenarioAttempt) {
     );
 }
 
+/// Notes the gaps the check of walls shows, and where the units that may walk through them stand.
+pub(super) unsafe fn note_walls(bw: &BwScr, gaps: &[super::WallGap]) {
+    let units = unsafe {
+        bw.active_units()
+            .filter(|x| !x.id().is_building() && !super::is_map_resource(*x))
+            .map(|unit| SandboxWallUnit {
+                unit_type: unit.id().0,
+                player: unit.player(),
+                x: unit.position().x,
+                y: unit.position().y,
+            })
+            .collect()
+    };
+    let gaps = gaps
+        .iter()
+        .map(|gap| SandboxWallGap {
+            from: gap.from,
+            to: gap.to,
+            fits: gap.fits.iter().map(|x| x.0).collect(),
+            open: gap.open,
+        })
+        .collect();
+    NOTES.lock().walls = Some(SandboxWallsNote { gaps, units });
+}
+
+/// Forgets the gaps noted, the check being off.
+pub(super) fn forget_walls() {
+    NOTES.lock().walls = None;
+}
+
 /// Notes how a save went: the scenario it saved, or why it didn't.
 pub(super) fn note_saved(result: Result<&str, &str>) {
     let mut notes = NOTES.lock();
@@ -372,6 +406,7 @@ pub fn act(action: DebugSandboxAction) {
         DebugSandboxAction::Flip => session(SessionAsk::Flip),
         DebugSandboxAction::TryFromHere => session(SessionAsk::TryFromHere),
         DebugSandboxAction::SetPaused { paused } => SandboxAction::SetPaused(paused),
+        DebugSandboxAction::CheckWalls { on } => SandboxAction::CheckWalls(on),
         DebugSandboxAction::StepFrame => SandboxAction::StepFrame,
         DebugSandboxAction::SetSpeed { quarters } => {
             match super::SPEEDS.into_iter().find(|x| x.quarters() == quarters) {
@@ -585,6 +620,7 @@ pub fn snapshot() -> Option<SandboxSnapshot> {
         }),
         reference_hashes: notes.reference_hashes.clone(),
         saves: notes.saves.clone(),
+        walls: notes.walls.clone(),
     })
 }
 

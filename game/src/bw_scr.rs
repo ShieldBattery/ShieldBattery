@@ -233,6 +233,12 @@ pub struct BwScr {
     /// tile. `None` when the analysis could not place them, which costs the observer panels their
     /// map-vision reading and nothing else.
     map_tile_flags: Option<Value<*mut u32>>,
+    /// The map's tiles as the tileset's graphics, `width * height` of them, and the tileset's flags
+    /// of the sixteen 8x8 pixel pieces of each graphic, whose lowest bit is a piece that can be
+    /// walked on. `None` when the analysis could not place them, which costs a sandbox game its
+    /// check of walls and nothing else.
+    vx4_map_tiles: Option<Value<*mut u16>>,
+    minitile_data: Option<Value<*mut u16>>,
     /// The map's tiles as tileset tile ids, `width * height` of them, which the map's chk is read
     /// into. `None` when the analysis could not place them, which leaves the buffer uncleared before
     /// map load (see `clear_map_tiles_before_map_load`).

@@ -80,6 +80,13 @@ pub(super) fn roster(race: SpawnRace, buildings: bool) -> &'static [u16] {
     }
 }
 
+/// The kinds of unit the palette lists that aren't buildings, those that fly included.
+pub fn mobile_units() -> impl Iterator<Item = u16> {
+    SpawnRace::ALL
+        .into_iter()
+        .flat_map(|race| roster(race, false).iter().copied())
+}
+
 /// Every unit the palette can list, `describe` giving each one's name in the game's language, its
 /// icon, the box it is placed with in map pixels and whether it is a building.
 ///

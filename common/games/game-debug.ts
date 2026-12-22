@@ -281,6 +281,16 @@ export interface GameSandboxDebugState {
   referenceHashes: string[]
   /** Each save the app answered, or that failed before it could be sent. */
   saves: Array<{ seq: number; id: string | null; error: string | null }>
+  /** What the check of walls shows, or `null` while it is off. */
+  walls: {
+    /**
+     * The gaps beside buildings: the line across each in map pixels, and the ids of the kinds of
+     * unit that get through, all of them where it is `open`.
+     */
+    gaps: Array<{ from: [number, number]; to: [number, number]; fits: number[]; open: boolean }>
+    /** Every unit that isn't a building. */
+    units: Array<{ unitType: number; player: number; x: number; y: number }>
+  } | null
 }
 
 /**
@@ -324,6 +334,8 @@ export type GameDebugSandboxAction =
   | { kind: 'seek'; frame: number }
   /** Pauses, or resumes: on the setup, the game runs from it. */
   | { kind: 'setPaused'; paused: boolean }
+  /** Shows which units get through the gaps beside buildings, or stops. */
+  | { kind: 'checkWalls'; on: boolean }
   | { kind: 'setSpeed'; quarters: 1 | 2 | 4 | 8 | 16 | 32 }
   | { kind: 'setReveal'; on: boolean }
   | { kind: 'setHints'; hints: 'always' | 'fading' | 'off' }

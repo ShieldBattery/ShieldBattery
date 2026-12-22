@@ -34,6 +34,7 @@ mod reference;
 mod scenario_play;
 mod session;
 mod settings;
+mod walls;
 
 use egui::epaint::Shadow;
 use egui::{
@@ -61,7 +62,7 @@ pub use levels::{
     ReachedView, RunSourceView,
 };
 use palette::Palette;
-pub use palette::{SpawnRace, spawn_units};
+pub use palette::{SpawnRace, mobile_units, spawn_units};
 pub use placement::spawn_positions;
 pub use scenario_play::{
     CONTINUE_KEY, FLIP_KEY, FOLLOW_KEY, REWIND_KEY, TRY_KEY, WATCH_KEY, handed_over_notice,
@@ -72,6 +73,7 @@ pub use session::{
     ScenarioMode, SessionCommand, SessionView, VisionSetting,
 };
 pub use settings::{Research, ResearchState, ResearchView, research_views};
+pub use walls::WallView;
 
 /// The speeds the game can run at, slowest first, as the bar's stepper names them.
 pub const SPEED_LABELS: [&str; 6] = ["×0.25", "×0.5", "×1", "×2", "×4", "×8"];
@@ -360,6 +362,8 @@ pub enum SandboxCommand {
         count: u8,
         at: Pos2,
     },
+    /// Show which units get through the gaps beside buildings, or stop.
+    CheckWalls(bool),
     /// Remove the units the local player has selected.
     RemoveSelection,
     /// Set the selected units' health to this percent of their most.
@@ -510,6 +514,10 @@ pub struct SandboxView {
     pub scenario_draft: Option<ScenarioDraftView>,
     /// How many units of each kind each player has on the setup, for a goal to count.
     pub roster: Vec<RosterEntry>,
+    /// Whether the gaps beside buildings can be checked.
+    pub can_check_walls: bool,
+    /// The gaps beside the buildings, while they are checked.
+    pub walls: Option<Vec<WallView>>,
 }
 
 impl Default for SandboxView {
@@ -536,6 +544,8 @@ impl Default for SandboxView {
             session: None,
             scenario_draft: None,
             roster: Vec::new(),
+            can_check_walls: true,
+            walls: None,
         }
     }
 }
@@ -1049,6 +1059,7 @@ impl SandboxUi {
                 panels.push(panel);
                 out.wheel_rects.push(panel);
             }
+            walls::paint(ctx, view, &panels);
             self.map_layers(ctx, view, preview.is_some(), &mut out, &mut asked);
         }
         let cursor_hint = match (recording, self.palette.unit) {

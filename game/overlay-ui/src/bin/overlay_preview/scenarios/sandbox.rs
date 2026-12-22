@@ -11,7 +11,7 @@ use overlay_ui::sandbox::{
     HintsSetting, LevelTier, LevelView, LevelsView, MarkView, Mode, MomentOutcome, MomentView,
     OrderView, Page, Panel, PlayerView, PreparingView, ReachedView, Research, ResearchState,
     RosterEntry, RunShown, RunSourceView, SandboxUi, SandboxView, ScenarioDraftView, ScenarioMode,
-    ScenarioView, SelectionView, SessionView, SideControl, SpawnRace, StateUnavailable,
+    ScenarioView, SelectionView, SessionView, SideControl, SpawnRace, StateUnavailable, WallView,
     research_views, spawn_units,
 };
 use serde::{Deserialize, Serialize};
@@ -24,6 +24,8 @@ pub struct Knobs {
     pub run: bool,
     /// Whether something was changed since.
     pub edited: bool,
+    /// Whether the gaps between buildings are checked.
+    pub walls: bool,
     pub paused: bool,
     pub open: OpenKnob,
     /// Whether another player's units are selected.
@@ -100,6 +102,7 @@ impl Default for Knobs {
         Knobs {
             run: false,
             edited: false,
+            walls: false,
             paused: true,
             open: OpenKnob::Nothing,
             selection: false,
@@ -181,6 +184,8 @@ pub enum Preset {
     PausedEdited,
     /// Run on a map that can't go back to its setup.
     NoReturn,
+    /// The gaps of a wall checked.
+    Walls,
     ScenarioOpening,
     ScenarioOpeningBare,
     ScenarioOpeningPreparing,
@@ -229,7 +234,7 @@ pub enum Preset {
 }
 
 impl Preset {
-    pub const ALL: [Preset; 38] = [
+    pub const ALL: [Preset; 39] = [
         Preset::Setup,
         Preset::PaletteAway,
         Preset::Units,
@@ -239,6 +244,7 @@ impl Preset {
         Preset::Running,
         Preset::PausedEdited,
         Preset::NoReturn,
+        Preset::Walls,
         Preset::ScenarioOpening,
         Preset::ScenarioOpeningBare,
         Preset::ScenarioOpeningPreparing,
@@ -281,6 +287,7 @@ impl Preset {
             Preset::Running => "running",
             Preset::PausedEdited => "paused-edited",
             Preset::NoReturn => "no-return",
+            Preset::Walls => "walls",
             Preset::ScenarioOpening => "scenario-opening",
             Preset::ScenarioOpeningBare => "scenario-opening-bare",
             Preset::ScenarioOpeningPreparing => "scenario-opening-preparing",
@@ -342,6 +349,10 @@ impl Preset {
             Preset::NoReturn => {
                 sandbox.run = true;
                 sandbox.eud = true;
+            }
+            Preset::Walls => {
+                sandbox.walls = true;
+                knobs.host.pointer = Some((768.0, 402.0));
             }
             Preset::ScenarioOpening => sandbox.scenario = PlayKnob::Opening,
             Preset::ScenarioOpeningBare => sandbox.scenario = PlayKnob::OpeningBare,
@@ -1101,8 +1112,46 @@ pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
             roster(1, 38, "Zerg Hydralisk", 4),
             roster(1, 41, "Zerg Drone", 9),
         ],
+        walls: knobs.walls.then(|| walls(screen)),
         ..SandboxView::default()
     }
+}
+
+/// Gaps that let through no unit, some, and every one, two of them close together.
+fn walls(screen: Rect) -> Vec<WallView> {
+    let at = |x: f32, y: f32| {
+        pos2(
+            screen.left() + screen.width() * x / 1920.0,
+            screen.top() + screen.height() * y / 1080.0,
+        )
+    };
+    let wall = |from: (f32, f32), to: (f32, f32), fits: &[u16], open| WallView {
+        from: at(from.0, from.1),
+        to: at(to.0, to.1),
+        fits: fits.to_vec(),
+        open,
+    };
+    vec![
+        wall((820.0, 330.0), (826.0, 330.0), &[], false),
+        wall(
+            (980.0, 400.0),
+            (1000.0, 400.0),
+            &[ZERGLING, 0, 7, 41],
+            false,
+        ),
+        wall(
+            (1000.0, 440.0),
+            (1000.0, 470.0),
+            &[ZERGLING, 0, 7, 41, 65],
+            false,
+        ),
+        wall(
+            (1300.0, 520.0),
+            (1380.0, 560.0),
+            &[ZERGLING, 0, 65, 66],
+            true,
+        ),
+    ]
 }
 
 pub fn knobs_ui(knobs: &mut crate::knobs::Knobs, ui: &mut egui::Ui) -> bool {
@@ -1120,6 +1169,7 @@ pub fn knobs_ui(knobs: &mut crate::knobs::Knobs, ui: &mut egui::Ui) -> bool {
     ui.add_space(4.0);
     changed |= ui.checkbox(&mut sandbox.run, "run on").changed();
     changed |= ui.checkbox(&mut sandbox.edited, "changed since").changed();
+    changed |= ui.checkbox(&mut sandbox.walls, "walls checked").changed();
     changed |= ui.checkbox(&mut sandbox.paused, "paused").changed();
     changed |= ui.checkbox(&mut sandbox.selection, "selection").changed();
     changed |= ui.checkbox(&mut sandbox.named, "saved scenario").changed();

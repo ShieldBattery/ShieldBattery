@@ -1947,6 +1947,12 @@ impl<'e> Analysis<'e> {
         self.0.vx4_map_tiles()
     }
 
+    /// Pointer global holding the tileset's flags of each 8x8 pixel piece of its VX4 graphics,
+    /// sixteen `u16`s a graphic.
+    pub fn minitile_data(&mut self) -> Option<Operand<'e>> {
+        self.0.minitile_data()
+    }
+
     /// Pointer global holding the pre-creep terrain tiles, used to restore terrain when creep
     /// recedes.
     pub fn creep_original_tiles(&mut self) -> Option<Operand<'e>> {

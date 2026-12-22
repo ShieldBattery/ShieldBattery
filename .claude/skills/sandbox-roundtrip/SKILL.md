@@ -6,7 +6,7 @@ description: Check that a saved sandbox position still comes back exactly and th
 # Sandbox round trip
 
 ```bash
-node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,drift,clock,play,record,editrecord,preview,finish,long,gas,untouched,v1,zgoals,tgoals,nogoals,layered,fallback,rules,levels,cut,handover]
+node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,drift,clock,walls,play,record,editrecord,preview,finish,long,gas,untouched,v1,zgoals,tgoals,nogoals,layered,fallback,rules,levels,cut,handover]
 ```
 
 Unattended, a few minutes. It needs the dev stack up (**dev-env** skill), a debug game DLL built
@@ -59,6 +59,9 @@ Each case prints one `PASS`/`FAIL` line per check, with a diff on failure.
 | `24e restart while paused lands paused at 0:00 without the changes` | The setup comes back with its hash, paused at 0:00, and saves as it did at first. |
 | `24f the other side's units take orders as the game runs` | A move given as the Zerg side, not recording, is taken while the game runs. |
 | `24g starting from here makes the moment the setup` | The game stands paused at 0:00 on the frame it had reached, and the save holds the Marine placed and the Zerglings where the order took them. |
+| `25a says what each wall lets through` | `walls`: on open ground, a ring of Armories, one of Supply Depots and one of Engineering Bays, with a Zergling, a Zealot and a Dragoon in each. The check of walls says none of the three gets out of the first, the Zergling alone out of the second and all of them out of the third. |
+| `25b the units that get out are those` | Each unit is sent straight at a gap, and after 200 frames the ones outside their ring are exactly the ones the check named. |
+| `25c follows the buildings` | A corner of the Armories killed, the check finds the gap between the two beside it, which lets nothing by, and going back to the setup brings back the gaps as they were. |
 | `9a opens` | `play`: the muta sample (`common/sandbox/scenario-muta-sample.json`, a copy with a moment added on frame 0) opens to be played, its reference run followed to its end as it opens, from the start hash it was recorded from. |
 | `9b watch = followed` | Watching the reference run at 8x ends on the state hash it was followed to, and notes a state hash for each of its frames. |
 | `9c watch again` | Watching it again ends on the same hash. |

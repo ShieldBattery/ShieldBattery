@@ -180,6 +180,10 @@ pub enum DebugSandboxAction {
     TryFromHere,
     /// Pause the world or resume it, where the person can: resumed on the setup, the game runs from
     /// it.
+    /// Show which units get through the gaps beside buildings, or stop.
+    CheckWalls {
+        on: bool,
+    },
     SetPaused {
         paused: bool,
     },
@@ -641,6 +645,36 @@ pub struct SandboxSnapshot {
     pub reference_hashes: Vec<String>,
     /// Each save the app answered, or that failed before it could be sent.
     pub saves: Vec<SandboxSaveNote>,
+    /// What the check of walls shows, while it is on.
+    pub walls: Option<SandboxWallsNote>,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxWallsNote {
+    pub gaps: Vec<SandboxWallGap>,
+    /// Every unit that isn't a building.
+    pub units: Vec<SandboxWallUnit>,
+}
+
+/// A gap beside a building: the line across it in map pixels, and the ids of the kinds of unit that
+/// get through, all of them where it is `open`.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxWallGap {
+    pub from: (i32, i32),
+    pub to: (i32, i32),
+    pub fits: Vec<u16>,
+    pub open: bool,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxWallUnit {
+    pub unit_type: u16,
+    pub player: u8,
+    pub x: i16,
+    pub y: i16,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]
@@ -1430,6 +1464,20 @@ mod tests {
                     id: None,
                     error: Some("no".to_string()),
                 }],
+                walls: Some(SandboxWallsNote {
+                    gaps: vec![SandboxWallGap {
+                        from: (10, 20),
+                        to: (29, 20),
+                        fits: vec![37],
+                        open: false,
+                    }],
+                    units: vec![SandboxWallUnit {
+                        unit_type: 37,
+                        player: 0,
+                        x: 5,
+                        y: 6,
+                    }],
+                }),
             }),
         };
 
@@ -1512,6 +1560,10 @@ mod tests {
                     "draftLevels": null,
                     "referenceHashes": ["0123456789abcdef"],
                     "saves": [{ "seq": 2, "id": null, "error": "no" }],
+                    "walls": {
+                        "gaps": [{ "from": [10, 20], "to": [29, 20], "fits": [37], "open": false }],
+                        "units": [{ "unitType": 37, "player": 0, "x": 5, "y": 6 }],
+                    },
                 },
             })
         );

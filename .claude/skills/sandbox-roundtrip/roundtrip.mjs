@@ -20,8 +20,8 @@ const HELP = `usage: node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--inst
   --x86         run against the 32-bit game: sets launch32Bit for the instance's session, restarting
                 the instance if it runs with the other setting, and puts it back afterwards
   --keep        leave the scenario files, the last game and the instance running, for debugging
-  --only        run only these cases: terran, zerg, protoss, drift, clock, play, record, editrecord,
-                preview, finish, long, gas, untouched, v1, zgoals, tgoals, nogoals, layered,
+  --only        run only these cases: terran, zerg, protoss, drift, clock, walls, play, record,
+                editrecord, preview, finish, long, gas, untouched, v1, zgoals, tgoals, nogoals, layered,
                 fallback, rules, levels, cut, handover
 
 Needs the dev stack running and a debug game DLL. Exit code 0 only if every check passed.`
@@ -35,6 +35,7 @@ const FIXTURES = ['terran', 'zerg', 'protoss', 'drift']
 /** The cases beyond the fixtures' own round trips. */
 const CASES = [
   'clock',
+  'walls',
   'play',
   'record',
   'editrecord',
@@ -2118,6 +2119,174 @@ async function clockCase(game, runId) {
   game.end()
 }
 
+const ZEALOT = 65
+const DRAGOON = 66
+
+/**
+ * Rings of buildings on open ground of The Gardens, by the top left tile of each: every gap of the
+ * Armories is too tight for each of the units sent at them, the Supply Depots let only the Zergling
+ * out, and the Engineering Bays all three. Each unit is sent at the gap after building `after` of
+ * the bottom wall, or of a side wall.
+ */
+const WALL_RINGS = [
+  {
+    name: 'Armories',
+    unitType: 123,
+    size: [3, 2],
+    count: 4,
+    at: [20, 16],
+    out: [],
+    sent: [
+      { unitType: ZERGLING, wall: 'bottom', after: 1 },
+      { unitType: ZEALOT, wall: 'bottom', after: 2 },
+      { unitType: DRAGOON, wall: 'bottom', after: 3 },
+    ],
+  },
+  {
+    name: 'Supply Depots',
+    unitType: 109,
+    size: [3, 2],
+    count: 4,
+    at: [34, 16],
+    out: [ZERGLING],
+    sent: [
+      { unitType: ZERGLING, wall: 'bottom', after: 1 },
+      { unitType: ZEALOT, wall: 'bottom', after: 2 },
+      { unitType: DRAGOON, wall: 'bottom', after: 3 },
+    ],
+  },
+  {
+    name: 'Engineering Bays',
+    unitType: 122,
+    size: [4, 3],
+    count: 3,
+    at: [90, 17],
+    out: [ZERGLING, ZEALOT, DRAGOON],
+    sent: [
+      { unitType: ZERGLING, wall: 'left', after: 1 },
+      { unitType: ZEALOT, wall: 'right', after: 1 },
+      { unitType: DRAGOON, wall: 'left', after: 2 },
+    ],
+  },
+]
+
+/** The buildings of a ring, the box they fill, and its units with where each is sent. */
+function wallRing({ unitType, size: [width, height], count, at: [left, top], sent }) {
+  const buildings = []
+  for (let row = 0; row < count; row++) {
+    for (let column = 0; column < count; column++) {
+      if (row > 0 && row < count - 1 && column > 0 && column < count - 1) continue
+      const x = (left + column * width) * 32 + width * 16
+      const y = (top + row * height) * 32 + height * 16
+      buildings.push({ unitType, x, y })
+    }
+  }
+  const boxAt = by => ({
+    left: (left + by * width) * 32,
+    top: (top + by * height) * 32,
+    right: (left + (count - by) * width) * 32,
+    bottom: (top + (count - by) * height) * 32,
+  })
+  const [box, inside] = [boxAt(0), boxAt(1)]
+  const within = (value, low, high) => Math.min(Math.max(value, low + 24), high - 24)
+  const units = sent.map(({ unitType: kind, wall, after }) => {
+    const x = (left + after * width) * 32
+    const y = (top + after * height) * 32
+    const middle = { x: (inside.left + inside.right) / 2, y: (inside.top + inside.bottom) / 2 }
+    const [from, to] =
+      wall === 'bottom'
+        ? [
+            { x: within(x, inside.left, inside.right), y: middle.y },
+            { x, y: box.bottom + 72 },
+          ]
+        : [
+            { x: middle.x + (wall === 'left' ? -40 : 40), y: within(y, inside.top, inside.bottom) },
+            { x: wall === 'left' ? box.left - 72 : box.right + 72, y },
+          ]
+    return { unitType: kind, ...from, order: { kind: 'move', ...to } }
+  })
+  return { buildings, box, units }
+}
+
+/** Whether map pixel (`x`, `y`) is within `margin` of `box`. */
+const isNear = (box, x, y, margin) =>
+  x > box.left - margin && x < box.right + margin && y > box.top - margin && y < box.bottom + margin
+
+/**
+ * The check of walls against the game itself: rings of buildings whose gaps let out no unit, the
+ * Zergling alone and every unit, with one of each kind inside sent straight at a gap. The units the
+ * check says some gap of a ring lets through are the ones that get out of it.
+ */
+async function wallsCase(game, runId) {
+  const id = randomUUID()
+  const rings = WALL_RINGS.map(ring => ({ ...ring, ...wallRing(ring) }))
+  const units = rings
+    .flatMap(ring => [...ring.buildings, ...ring.units])
+    .map((unit, index) => ({
+      index,
+      owner: PERSON,
+      hitPoints: 20,
+      shields: 0,
+      energy: 0,
+      order: { kind: 'none' },
+      ...unit,
+    }))
+  const base = readJsonFile(path.join(FIXTURE_DIR, 'drift.json'))
+  writeScenario({ ...base, id, name: `zz round trip walls ${runId}`, description: '', units })
+  const names = kinds => kinds.map(x => ({ [ZERGLING]: 'Zergling', [ZEALOT]: 'Zealot', [DRAGOON]: 'Dragoon' })[x]).join(', ') || 'none'
+  const kinds = [ZERGLING, ZEALOT, DRAGOON]
+  /** Which of the three kinds the check says get out of each ring. */
+  const leaks = walls =>
+    rings.map(({ box }) => {
+      const gaps = walls.gaps.filter(({ from, to }) => isNear(box, (from[0] + to[0]) / 2, (from[1] + to[1]) / 2, 0))
+      return { gaps: gaps.length, out: kinds.filter(kind => gaps.some(x => x.fits.includes(kind))) }
+    })
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+
+  await check('walls', '25a says what each wall lets through', async () => {
+    const opened = await openOnSetup(game, id)
+    if (opened.walls !== null) throw fail('the walls are checked before that is asked for')
+    await game.act('checkWalls', { on: true })
+    const { walls } = await game.waitFor('the gaps', s => s.walls?.gaps.length && s)
+    for (const [index, leak] of leaks(walls).entries()) {
+      const { name, buildings, out } = rings[index]
+      if (leak.gaps < buildings.length) throw fail(`${name}: ${leak.gaps} gaps found between ${buildings.length} buildings`)
+      if (!same(leak.out, out)) throw fail(`${name}: said to let out ${names(leak.out)}, not ${names(out)}`)
+    }
+    return { detail: rings.map(x => `${x.name}: ${names(x.out)}`).join('; ') }
+  })
+  await check('walls', '25b the units that get out are those', async () => {
+    await game.act('setPaused', { paused: false })
+    const { walls } = await game.waitFor('the units to have gone', s => s.clock >= 200 && s.walls && s)
+    for (const { name, box, out } of rings) {
+      // Each unit was sent 72 pixels past its ring.
+      const near = walls.units.filter(x => isNear(box, x.x, x.y, 100) && kinds.includes(x.unitType))
+      if (near.length !== kinds.length) throw fail(`${name}: ${near.length} units by it, not ${kinds.length}`)
+      const got = kinds.filter(kind => near.some(x => x.unitType === kind && !isNear(box, x.x, x.y, 0)))
+      if (!same(got, out)) throw fail(`${name}: ${names(got)} got out, not ${names(out)}`)
+    }
+    return { detail: `${walls.units.length} units on the map after 200 frames` }
+  })
+  await check('walls', '25c follows the buildings', async () => {
+    // Without the building in the corner of the ring, the two beside it stand corner to corner,
+    // which lets nothing by either and is one gap rather than two.
+    const [{ buildings }] = rings
+    const [{ x, y }] = buildings
+    const armories = async () => leaks((await game.sandbox()).walls)[0]
+    const before = await armories()
+    await game.act('killInArea', { left: x - 4, top: y - 4, right: x + 4, bottom: y + 4 })
+    await game.waitFor('the gaps to change', s => s.walls && leaks(s.walls)[0].gaps === before.gaps - 1)
+    const without = await armories()
+    if (without.out.length) throw fail(`said to let out ${names(without.out)} with its corner gone`)
+    await game.act('backToSetup')
+    await game.waitFor('the ring to be whole again', s => s.mode === 'setup' && s.walls && same(leaks(s.walls)[0], before))
+    await game.act('checkWalls', { on: false })
+    await game.waitFor('the check to be off', s => s.walls === null)
+    return { detail: `${before.gaps} gaps, ${without.gaps} without a corner` }
+  })
+  game.end()
+}
+
 /**
  * Layered recording: the Zerglings recorded first by the author acting as the Zerg side, then a
  * take of the person's side alone, in which the Zerglings play their recording back; the reference
@@ -3052,6 +3221,7 @@ async function main() {
     for (const name of cases) {
       try {
         if (name === 'clock') await clockCase(game, runId)
+        else if (name === 'walls') await wallsCase(game, runId)
         else if (name === 'play') await playCase(game, runId)
         else if (name === 'record') await recordCase(game, runId)
         else if (name === 'editrecord') await editRecordCase(game, runId)

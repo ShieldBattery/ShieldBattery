@@ -13,7 +13,7 @@ use overlay_ui::sandbox::{
     RecordingSideView, ReferenceStale, Research, ResearchState, RosterEntry, RunShown,
     RunSourceView, SandboxCommand, SandboxView, SaveFrom, ScenarioDraftView, ScenarioEdit,
     ScenarioMode, SelectionView, SessionCommand, SessionView, SideControl, SideEnd, SpawnRace,
-    StateUnavailable, VisionSetting, research_views, spawn_units,
+    StateUnavailable, VisionSetting, WallView, research_views, spawn_units,
 };
 
 use super::{BwVars, MapView, production, stats};
@@ -134,6 +134,22 @@ pub(super) fn build_view(
                 count,
             })
             .collect(),
+        can_check_walls: state.can_check_walls,
+        walls: state
+            .walls
+            .as_ref()
+            .map(|gaps| gaps.iter().map(|gap| wall_view(bw, gap, screen)).collect()),
+    }
+}
+
+/// A gap beside a building, moved from map pixels to the overlay's points on `screen`.
+fn wall_view(bw: &BwVars, gap: &sandbox::WallGap, screen: Rect) -> WallView {
+    let point = |(x, y): (i32, i32)| to_screen(bw.map_view, screen, x as f32, y as f32);
+    WallView {
+        from: point(gap.from),
+        to: point(gap.to),
+        fits: gap.fits.iter().map(|x| x.0).collect(),
+        open: gap.open,
     }
 }
 
@@ -724,6 +740,7 @@ pub(super) fn action_for(
         SandboxCommand::Restart => SandboxAction::Restart,
         SandboxCommand::StartFromHere => SandboxAction::StartFromHere,
         SandboxCommand::SetPaused(paused) => SandboxAction::SetPaused(paused),
+        SandboxCommand::CheckWalls(on) => SandboxAction::CheckWalls(on),
         SandboxCommand::StepFrame => SandboxAction::StepFrame,
         SandboxCommand::SetSpeed(index) => SandboxAction::SetSpeed(*SPEEDS.get(index)?),
         SandboxCommand::SaveScenario { as_new, from } => SandboxAction::SaveScenario {
@@ -980,6 +997,8 @@ mod tests {
             session: None,
             draft: None,
             roster: Vec::new(),
+            can_check_walls: true,
+            walls: None,
         }
     }
 

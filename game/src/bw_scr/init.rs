@@ -322,6 +322,8 @@ impl BwScr {
         let snet_local_player_list = analysis.snet_local_player_list();
         let units = analysis.units().ok_or("units")?;
         let map_tile_flags = analysis.map_tile_flags();
+        let vx4_map_tiles = analysis.vx4_map_tiles();
+        let minitile_data = analysis.minitile_data();
         let tileset_indexed_map_tiles = analysis.tileset_indexed_map_tiles();
         let creep_original_tiles = analysis.creep_original_tiles();
         // Non-fatal: without the registry the in-game options screen still saves what the player
@@ -805,6 +807,8 @@ impl BwScr {
             order_limit: Value::new(ctx, order_limit),
             units: Value::new(ctx, units),
             map_tile_flags: map_tile_flags.map(|flags| Value::new(ctx, flags)),
+            vx4_map_tiles: vx4_map_tiles.map(|tiles| Value::new(ctx, tiles)),
+            minitile_data: minitile_data.map(|flags| Value::new(ctx, flags)),
             tileset_indexed_map_tiles: tileset_indexed_map_tiles
                 .map(|tiles| Value::new(ctx, tiles)),
             creep_original_tiles: creep_original_tiles.map(|tiles| Value::new(ctx, tiles)),

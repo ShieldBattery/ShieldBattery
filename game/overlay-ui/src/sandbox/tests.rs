@@ -1,6 +1,6 @@
 use egui::{
-    Color32, Context, Event, Id, Modifiers, MouseWheelUnit, PointerButton, RawInput, Rect, Vec2,
-    pos2, vec2,
+    Color32, Context, Event, Id, LayerId, Modifiers, MouseWheelUnit, Order, PointerButton,
+    RawInput, Rect, Vec2, pos2, vec2,
 };
 
 use super::bar::{BAND_START, RESOURCES_WIDTH};
@@ -100,6 +100,7 @@ fn the_busiest_bar_fits_its_band_at_1080p_with_its_names() {
         for icon in [
             Icon::Restart,
             Icon::StartFromHere,
+            Icon::Walls,
             Icon::Scenario,
             Icon::Settings,
         ] {
@@ -148,8 +149,39 @@ fn the_bar_keeps_the_names_needed_most_at_720p() {
     let size = vec2(1280.0, 720.0);
     let (bar, band_end) = bar_and_band(size);
     assert!(bar.right() < band_end, "{bar:?} runs past {band_end}");
-    assert!(chip_width(size, Icon::Scenario).unwrap() > 60.0);
-    assert!(chip_width(size, Icon::Settings).unwrap() < 60.0);
+    let named = |view: &SandboxView, icon| {
+        let ctx = context();
+        let mut ui = SandboxUi::default();
+        frame(&ctx, &mut ui, view, size);
+        frame(&ctx, &mut ui, view, size);
+        let chip = |icon| ctx.read_response(Id::new(("sb_sandbox_chip", icon)));
+        chip(icon).is_some_and(|x| x.rect.width() > 60.0)
+    };
+    let (_, ran_on) = busiest();
+    let (_, setup) = on_setup();
+    assert!(named(&ran_on, Icon::StartFromHere));
+    assert!(named(&setup, Icon::Scenario) && named(&setup, Icon::Walls));
+    assert!(!named(&setup, Icon::Settings));
+}
+
+#[test]
+fn play_stays_where_it_is_as_the_game_leaves_the_setup() {
+    for size in [
+        vec2(1024.0, 640.0),
+        vec2(1280.0, 720.0),
+        vec2(1600.0, 900.0),
+        vec2(1920.0, 1080.0),
+    ] {
+        let restart = |(mut ui, view): (SandboxUi, SandboxView)| {
+            let ctx = context();
+            frame(&ctx, &mut ui, &view, size);
+            frame(&ctx, &mut ui, &view, size);
+            ctx.read_response(Id::new(("sb_sandbox_chip", Icon::Restart)))
+                .unwrap()
+                .rect
+        };
+        assert_eq!(restart(on_setup()), restart(busiest()), "{size:?}");
+    }
 }
 
 #[test]
@@ -413,7 +445,9 @@ fn every_press_places_however_fast_and_far_the_pointer_moves() {
 fn a_press_on_a_panel_places_nothing_and_a_right_press_lets_go_of_the_unit() {
     let on_map = pos2(700.0, 300.0);
     let (ctx, mut ui, view) = placing_at(on_map);
-    let on_bar = area(&ctx, "sb_sandbox_bar").expect("the bar").center();
+    // On the bar itself, clear of its controls.
+    let bar = area(&ctx, "sb_sandbox_bar").expect("the bar");
+    let on_bar = bar.left_center() + vec2(3.0, 0.0);
     let events = vec![
         Event::PointerMoved(on_bar),
         button(on_bar, PointerButton::Primary, true),
@@ -728,6 +762,53 @@ fn restart_is_a_chip_and_a_key_once_there_is_a_setup_to_go_back_to() {
     let (taken, out) = keyed(&view, &[(egui::Key::F5, Modifiers::NONE)]);
     assert_eq!(taken, [false]);
     assert_eq!(out.commands, []);
+}
+
+#[test]
+fn checking_walls_turns_on_and_off_paused_or_running() {
+    for paused in [true, false] {
+        for (_, mut view) in [on_setup(), busiest()] {
+            view.paused = paused;
+            assert_eq!(
+                click_chip(&view, Icon::Walls),
+                Some(vec![SandboxCommand::CheckWalls(true)])
+            );
+            view.walls = Some(Vec::new());
+            assert_eq!(
+                click_chip(&view, Icon::Walls),
+                Some(vec![SandboxCommand::CheckWalls(false)])
+            );
+            view.can_check_walls = false;
+            assert_eq!(click_chip(&view, Icon::Walls), Some(vec![]));
+        }
+    }
+}
+
+#[test]
+fn the_pointer_over_a_gap_lists_the_units_that_fit() {
+    let (mut ui, mut view) = on_setup();
+    let middle = pos2(SCREEN.x * 0.5, SCREEN.y * 0.4);
+    view.walls = Some(vec![WallView {
+        from: middle - vec2(20.0, 0.0),
+        to: middle + vec2(20.0, 0.0),
+        fits: vec![37, 0, 65],
+        open: false,
+    }]);
+    let ctx = context();
+    let mut listed = |at| {
+        ctx.begin_pass(RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), SCREEN)),
+            events: vec![Event::PointerMoved(at)],
+            ..Default::default()
+        });
+        ui.frame(&ctx, &view, None);
+        let list = LayerId::new(Order::Foreground, Id::new("sb_sandbox_walls_list"));
+        let listed = ctx.graphics(|x| x.get(list).is_some_and(|x| !x.is_empty()));
+        ctx.end_pass().textures_delta.clear();
+        listed
+    };
+    assert!(!listed(middle + vec2(0.0, 80.0)));
+    assert!(listed(middle));
 }
 
 #[test]
