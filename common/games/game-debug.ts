@@ -290,8 +290,10 @@ export type GameDebugSandboxAction =
         | 'save'
         | 'play'
         | 'edit'
-        /** In Play: makes the position it has reached the edited one. */
-        | 'keep'
+        /** In Play: runs it from the edited position again. */
+        | 'restart'
+        /** In Play: makes the position it has reached the edited one, and goes back to Edit on it. */
+        | 'editFromHere'
         | 'record'
         | 'watch'
         | 'try'

@@ -8,8 +8,9 @@
 //! as soon as it opens.
 //!
 //! Play runs the game from the edited position. Leaving Play puts the edited position back as it
-//! was when Play began ([`super::state`]), unless Keep this position made the position Play had
-//! reached the edited one. A game that can't keep its state (a map with EUD triggers) can't go
+//! was when Play began ([`super::state`]), unless it was left by Edit from here, which makes the
+//! position Play has reached the edited one. Restarting Play puts it back too and runs from it
+//! again. A game that can't keep its state (a map with EUD triggers) can't go
 //! back: leaving Play there holds the world still where it is. Recording the scenario's reference
 //! run is Play with the person's commands kept (see [`super::session`]).
 //!
@@ -152,18 +153,40 @@ pub(super) unsafe fn leave_play(bw: &BwScr) {
     }
 }
 
-/// Makes the position Play has reached the edited one. Not while recording the reference run,
-/// which starts from the position it was recorded from.
-pub(super) unsafe fn keep_position(bw: &BwScr) {
-    if mode() != Mode::Play || session::is_recording() {
-        debug!("Sandbox: keep this position: not playing, or recording");
+/// Runs Play from the edited position again, at the speed it ran at. Not while recording the
+/// reference run, which is of one run, nor where there is no edited position to go back to.
+pub(super) unsafe fn restart_play(bw: &BwScr) {
+    if mode() != Mode::Play || session::is_recording() || !state::is_kept() {
+        debug!("Sandbox: restart Play: not playing, recording, or no position is kept");
         return;
     }
-    let kept = unsafe { state::save(bw) };
-    if kept {
-        authoring::drop_lost_while_running();
+    unsafe {
+        leave_play(bw);
+        enter_play(bw);
     }
-    debug!("Sandbox: kept the position Play reached as the edited one: {kept}");
+}
+
+/// Makes the position Play has reached the edited one, and holds the world still on it in Edit.
+/// Not while recording the reference run, which starts from the position it was recorded from.
+///
+/// A position that can't be kept leaves Play running rather than losing it to the one Play
+/// started from. A game that keeps no position at all has none to lose it to: Edit carries on from
+/// where Play stops there.
+pub(super) unsafe fn edit_from_here(bw: &BwScr) {
+    if mode() != Mode::Play || session::is_recording() {
+        debug!("Sandbox: edit from here: not playing, or recording");
+        return;
+    }
+    unsafe {
+        let kept = state::save(bw);
+        if kept {
+            authoring::drop_lost_while_running();
+        } else if state::is_kept() {
+            warn!("Sandbox: edit from here: the position Play reached couldn't be kept");
+            return;
+        }
+        leave_play(bw);
+    }
 }
 
 /// Puts a new game in Edit.

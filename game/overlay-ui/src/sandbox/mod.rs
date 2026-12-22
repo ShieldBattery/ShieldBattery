@@ -9,9 +9,10 @@
 //! units. A line above the console says what the tool does with the map.
 //!
 //! In Play the game runs from the edited position, and the bar adds what a running game needs: its
-//! pause, speed and single step, and a way to keep the position it has reached as the edited one.
-//! Going back to Edit returns the game to the edited position. Try plays the scenario being made as
-//! a player would, its goals judged, and has controls of its own.
+//! pause, a restart from the edited position, its speed and single step, and a way to edit the
+//! moment it has reached. Going back to Edit returns the game to the edited position. Try, there
+//! once the scenario being made has a goal to pass, plays it as a player would, its goals judged,
+//! and has controls of its own.
 //!
 //! Everything the player asks for goes out as a [`SandboxCommand`]; what the game makes of it comes
 //! back on a later frame's [`SandboxView`]. The shell owns a [`SandboxUi`], which keeps what is the
@@ -86,6 +87,10 @@ pub const HIDE_KEY: &str = "Scroll Lock";
 
 /// The keycap of the key that pauses and resumes the game.
 pub const PAUSE_KEY: &str = "Pause";
+
+/// The keycap of the key that runs Play from the edited position again: the one that tries a
+/// played scenario again.
+pub const RESTART_KEY: &str = TRY_KEY;
 
 /// The player id the map's neutral units belong to.
 pub const NEUTRAL_PLAYER: u8 = 11;
@@ -380,8 +385,10 @@ fn scenario_saved_text(save: &ScenarioSaveView) -> String {
 pub enum SandboxCommand {
     /// Edit the game, back at the edited position, play it from there, or try its scenario.
     SetMode(Mode),
-    /// Make the position Play has reached the edited one.
-    KeepPosition,
+    /// Run Play from the edited position again.
+    RestartPlay,
+    /// Make the position Play has reached the edited one, and edit it.
+    EditFromHere,
     SetPaused(bool),
     /// Simulate one frame of a paused game.
     StepFrame,
@@ -738,7 +745,7 @@ impl Palette {
     }
 }
 
-/// A notice under the bar: of a scenario save, a kept position, or a Play that can't go back.
+/// A notice under the bar: of a scenario save, or a Play that can't go back.
 #[derive(Clone, Debug)]
 struct Toast {
     text: String,
@@ -846,7 +853,12 @@ impl SandboxUi {
                 return;
             }
         }
-        if let SandboxCommand::SetMode(mode) = command {
+        let entered = match command {
+            SandboxCommand::SetMode(mode) => Some(mode),
+            SandboxCommand::EditFromHere => Some(Mode::Edit),
+            _ => None,
+        };
+        if let Some(mode) = entered {
             if mode == Mode::Play && self.mode == Mode::Edit && self.no_return {
                 self.toast = Some(Toast {
                     text: tr!(
@@ -874,16 +886,6 @@ impl SandboxUi {
             SandboxCommand::Session(SessionCommand::Save | SessionCommand::SetOpponent(_))
         ) {
             self.play.note_asked();
-        }
-        if let SandboxCommand::KeepPosition = command {
-            self.toast = Some(Toast {
-                text: tr!(
-                    "sandbox.positionKept",
-                    "Position kept. Edit now starts from here."
-                ),
-                long: false,
-                since: None,
-            });
         }
         self.pending.push(command);
     }
@@ -933,7 +935,8 @@ impl SandboxUi {
         true
     }
 
-    /// What `key` asks of the builder: a tool picked by its key, and what the tool in use takes.
+    /// What `key` asks of the builder: a tool picked by its key, Play started again, and what the
+    /// tool in use takes.
     fn builder_key(
         &mut self,
         key: egui::Key,
@@ -956,6 +959,9 @@ impl SandboxUi {
                 self.set_tool(tool, None);
             }
             return Some(Vec::new());
+        }
+        if key == egui::Key::F5 && modifiers.is_none() && can_restart(view) {
+            return Some(vec![SandboxCommand::RestartPlay]);
         }
         if self.tool == Tool::Reference && (in_builder || self.recording) {
             let view = view.clone();
@@ -1040,7 +1046,7 @@ impl SandboxUi {
         self.reference.remember(view);
         self.groups.remember(view);
         self.previewing = view.session.as_ref().is_some_and(|x| x.preview);
-        self.recording = view.scenario_draft.as_ref().is_some_and(|x| x.recording);
+        self.recording = is_recording(view);
         self.last_view = Some(view.clone());
         self.mode = view.mode;
         self.paused = view.paused;
@@ -1119,7 +1125,7 @@ impl SandboxUi {
         if let Some(rect) = self.save_menu(ctx, &bar, &mut asked) {
             panels.push(rect);
         }
-        let recording = view.scenario_draft.as_ref().is_some_and(|x| x.recording);
+        let recording = is_recording(view);
         if (view.mode == Mode::Edit && self.tool == Tool::Reference) || recording {
             panels.extend(reference::strip(
                 ctx,
@@ -1252,16 +1258,8 @@ impl SandboxUi {
         asked: &mut Vec<SandboxCommand>,
         places: &mut BarPlaces,
     ) {
-        match mode_switch(ui, view, compact) {
-            Some(Mode::Scenario) if try_needs_goal(view) => {
-                // Nothing to pass yet: Try takes the person to where a goal to pass is added.
-                if view.mode != Mode::Edit {
-                    asked.push(SandboxCommand::SetMode(Mode::Edit));
-                }
-                self.set_tool(Tool::Goals, None);
-            }
-            Some(mode) => asked.push(SandboxCommand::SetMode(mode)),
-            None => (),
+        if let Some(mode) = mode_switch(ui, view, compact) {
+            asked.push(SandboxCommand::SetMode(mode));
         }
         scenario_title(ui, view, compact);
 
@@ -1275,6 +1273,24 @@ impl SandboxUi {
             hint(ui, &play, &play_title, None, &[PAUSE_KEY]);
             if play.clicked() {
                 asked.push(SandboxCommand::SetPaused(!view.paused));
+            }
+            // A take is of one run, so there is none to start over while recording.
+            if !is_recording(view) {
+                let label = tr!("sandbox.restart", "Restart");
+                let restart = chip(
+                    ui,
+                    ChipSpec::new(Icon::Restart, &label, true).enabled(can_restart(view)),
+                );
+                let note = view.state_unavailable.map(|_| {
+                    tr!(
+                        "sandbox.restartNoReturn",
+                        "This map can't go back to the edited position."
+                    )
+                });
+                hint(ui, &restart, &label, note.as_deref(), &[RESTART_KEY]);
+                if restart.clicked() {
+                    asked.push(SandboxCommand::RestartPlay);
+                }
             }
             if let Some(speed) = speed_stepper(ui, view) {
                 asked.push(SandboxCommand::SetSpeed(speed));
@@ -1303,30 +1319,23 @@ impl SandboxUi {
                 }
                 asked.push(SandboxCommand::StepFrame);
             }
-            divider(ui);
-            let keep_label = tr!("sandbox.keepPosition", "Keep this position");
-            let can_keep = view.state_unavailable.is_none();
-            let keep = chip(
-                ui,
-                ChipSpec::new(Icon::Keep, &keep_label, false).enabled(can_keep),
-            );
-            let keep_note = match view.state_unavailable {
-                None => tr!(
-                    "sandbox.keepPositionNote",
-                    "Makes this moment the edited position: Edit and Save start from here."
-                ),
-                Some(_) => tr!(
-                    "sandbox.keepPositionUnavailable",
-                    "This game can't keep its position: Edit stays where Play stops."
-                ),
-            };
-            hint(ui, &keep, &keep_label, Some(&keep_note), &[]);
-            if keep.clicked() {
-                asked.push(SandboxCommand::KeepPosition);
+            // Where Play can't go back to the edited position, Edit itself carries on from here.
+            if can_restart(view) {
+                divider(ui);
+                let label = tr!("sandbox.editFromHere", "Edit from here");
+                let edit = chip(ui, ChipSpec::new(Icon::Edit, &label, false));
+                let note = tr!(
+                    "sandbox.editFromHereNote",
+                    "Stops on this moment and edits it, in place of the position Play started from."
+                );
+                hint(ui, &edit, &label, Some(&note), &[]);
+                if edit.clicked() {
+                    asked.push(SandboxCommand::EditFromHere);
+                }
             }
         }
 
-        // A narrow screen has no room for Save beside Play's named Keep, and Play can't save.
+        // A narrow screen has no room for Save beside Play's named chip, and Play can't save.
         if !(compact && view.mode == Mode::Play) {
             divider(ui);
             places.save = self.save_button(ui, view, compact);
@@ -1399,8 +1408,8 @@ impl SandboxUi {
                 }
                 (Mode::Play | Mode::Scenario, None) => tr!(
                     "sandbox.saveInEdit",
-                    "Save writes the edited position. Go back to Edit to save it, or keep this \
-                     position first."
+                    "Save writes the edited position. Go back to Edit to save it, or pick Edit \
+                     from here to save this moment."
                 ),
                 (Mode::Edit, None) => match &scenario.name {
                     Some(name) => tr!(
@@ -1829,43 +1838,41 @@ fn is_authored(view: &SandboxView) -> bool {
     })
 }
 
-/// Why the scenario being made can't be tried from the builder, or `None` where it can.
-fn try_unavailable(view: &SandboxView) -> Option<String> {
-    match &view.scenario_draft {
-        None => Some(tr!(
-            "sandbox.modeTryUnavailable",
-            "This game can't be saved as a scenario, so it can't hold goals."
-        )),
-        Some(_) if view.state_unavailable.is_some() => Some(tr!(
-            "sandbox.modeTryNoReturn",
-            "This map can't go back to the edited position, so its scenario can't be tried here."
-        )),
-        Some(_) => None,
-    }
+/// Whether there is a scenario to try: one being made with something to pass, which an attempt
+/// needs.
+fn has_try(view: &SandboxView) -> bool {
+    view.scenario_draft.as_ref().is_some_and(|x| x.playable())
 }
 
-/// Whether Try, picked, opens the Goals tool instead: the scenario being made has nothing to pass
-/// yet, which an attempt needs.
-fn try_needs_goal(view: &SandboxView) -> bool {
-    try_unavailable(view).is_none() && view.scenario_draft.as_ref().is_some_and(|x| !x.playable())
+/// Whether a take is being recorded.
+fn is_recording(view: &SandboxView) -> bool {
+    view.scenario_draft.as_ref().is_some_and(|x| x.recording)
+}
+
+/// Whether Play can be run from the edited position again: not where the game can't go back to it,
+/// nor while recording, whose take is of one run.
+fn can_restart(view: &SandboxView) -> bool {
+    view.mode == Mode::Play && view.state_unavailable.is_none() && !is_recording(view)
 }
 
 /// The switch between Edit, Play and Try, the first thing on the bar and the boldest: a segment
-/// for each, the mode the game is in lit. Try is disabled, with the reason on its card, in a game
-/// whose scenario can't be tried at all; one with nothing to pass yet still takes the click, which
-/// its caller turns into the Goals tool. Returns the mode the player switched to.
+/// for each, the mode the game is in lit. Try is there only once the scenario has something to
+/// pass, and disabled, with the reason on its card, in a game that can't go back to the edited
+/// position. Returns the mode the player switched to.
 fn mode_switch(ui: &mut Ui, view: &SandboxView, compact: bool) -> Option<Mode> {
     let width = |mode: Mode| match (compact, view.mode == mode) {
         (false, _) => MODE_SIZE.x,
         (true, true) => MODE_WIDTH_COMPACT,
         (true, false) => MODE_GLYPH_WIDTH,
     };
-    let modes = [
+    let mut modes = vec![
         (Mode::Edit, Icon::Edit, tr!("sandbox.modeEdit", "Edit")),
         (Mode::Play, Icon::Play, tr!("sandbox.modePlay", "Play")),
-        (Mode::Scenario, Icon::Try, tr!("sandbox.modeTry", "Try")),
     ];
-    let try_unavailable = try_unavailable(view);
+    if has_try(view) {
+        modes.push((Mode::Scenario, Icon::Try, tr!("sandbox.modeTry", "Try")));
+    }
+    let can_try = view.state_unavailable.is_none();
     let (rect, _) = ui.allocate_exact_size(
         vec2(modes.iter().map(|x| width(x.0)).sum(), MODE_SIZE.y),
         Sense::hover(),
@@ -1878,12 +1885,12 @@ fn mode_switch(ui: &mut Ui, view: &SandboxView, compact: bool) -> Option<Mode> {
         StrokeKind::Inside,
     ));
     let mut switched = None;
-    let mode_at = modes.each_ref().map(|x| x.0);
+    let mode_at: Vec<Mode> = modes.iter().map(|x| x.0).collect();
     let mut left = rect.left();
     for (index, (mode, icon, label)) in modes.into_iter().enumerate() {
         let half = Rect::from_min_size(pos2(left, rect.top()), vec2(width(mode), rect.height()));
         left = half.right();
-        let enabled = mode != Mode::Scenario || try_unavailable.is_none();
+        let enabled = mode != Mode::Scenario || can_try;
         let sense = match enabled {
             true => Sense::click(),
             false => Sense::hover(),
@@ -1964,12 +1971,15 @@ fn mode_switch(ui: &mut Ui, view: &SandboxView, compact: bool) -> Option<Mode> {
                 "sandbox.modePlayNote",
                 "Run the game from the edited position."
             ),
-            Mode::Scenario => match (&try_unavailable, try_needs_goal(view)) {
-                (Some(why), _) => why.clone(),
-                (None, true) => tr!("sandbox.modeTryNeedsGoal", "Add a goal to pass first."),
-                (None, false) => tr!(
+            Mode::Scenario => match can_try {
+                true => tr!(
                     "sandbox.modeTryNote",
                     "Try the scenario from the edited position as a player would."
+                ),
+                false => tr!(
+                    "sandbox.modeTryNoReturn",
+                    "This map can't go back to the edited position, so its scenario can't be \
+                     tried here."
                 ),
             },
         };

@@ -1,9 +1,9 @@
-//! Keeping a sandbox game's edited position while it is tested, and putting it back after.
+//! Keeping a sandbox game's edited position while it is played, and putting it back after.
 //!
-//! A sandbox game keeps one state of its simulation: the edited position, taken as Test starts and
-//! again each time Keep this position replaces it (see [`super::mode`]). It is put back each time
-//! Test ends, as often as the person likes, and the game plays on from it like from any other
-//! frame.
+//! A sandbox game keeps one state of its simulation: the edited position, taken as Play starts and
+//! again each time Edit from here replaces it (see [`super::mode`]). It is put back each time Play
+//! ends or is restarted, as often as the person likes, and the game plays on from it like from any
+//! other frame.
 //!
 //! A state is a snapshot of the rollback engine's layout ([`Snapshots`]), compressed and kept for
 //! as long as the game runs the way replay seeking keeps its keyframes ([`crate::replay_seek`]),
@@ -385,6 +385,11 @@ pub(super) unsafe fn prepare(bw: &BwScr) {
             Err(refused) => debug!("Sandbox: no snapshot layout yet: {}", refused.describe()),
         }
     }
+}
+
+/// Whether there is an edited position to put back.
+pub(super) fn is_kept() -> bool {
+    STATES.lock().edited.is_some()
 }
 
 /// Takes the simulation's state as it is now as the edited position, in place of the one kept

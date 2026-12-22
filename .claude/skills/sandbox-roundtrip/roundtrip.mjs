@@ -1504,7 +1504,7 @@ async function gasCase(game, runId) {
 }
 
 const FIREBAT = 32
-/** How many frames Play runs before Keep this position in the `untouched` case's last check. */
+/** How many frames Play runs before Edit from here in the `untouched` case's last check. */
 const KEEP_AFTER_FRAMES = 16
 
 /** `value` as JSON with every object's keys in order, to compare values whatever their order. */
@@ -1620,7 +1620,7 @@ async function untouchedCase(game, runId) {
     const kept = await game.waitFor('Play', s => s.mode === 'play' && s.positions.find(x => x.seq > before && x.kind === 'kept'))
     await game.waitFor(`Play to run ${KEEP_AFTER_FRAMES} frames`, s => s.frame >= kept.frame + KEEP_AFTER_FRAMES, 60000)
     before = maxSeq(await game.sandbox())
-    await game.act('keep')
+    await game.act('editFromHere')
     const reached = await game.waitFor('the position reached to be kept', s => s.positions.find(x => x.seq > before && x.kind === 'kept'))
     await backToEdit(game)
     const saved = await saveTo(game, keptFile)

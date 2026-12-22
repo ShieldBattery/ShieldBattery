@@ -575,15 +575,75 @@ fn playing_a_map_that_cant_go_back_says_so() {
     assert!(ui.toast.is_none());
 }
 
+/// Whether the bar's chip of `icon` is drawn for `view`, and the commands a click on it asks for.
+fn click_chip(view: &SandboxView, icon: Icon) -> Option<Vec<SandboxCommand>> {
+    let size = vec2(1920.0, 1080.0);
+    let id = Id::new(("sb_sandbox_chip", icon));
+    let ctx = context();
+    let mut ui = SandboxUi::default();
+    frame(&ctx, &mut ui, view, size);
+    frame(&ctx, &mut ui, view, size);
+    ctx.read_response(id)?;
+    let mut ui = SandboxUi::default();
+    Some(click(view, &mut ui, size, |ctx| widget(ctx, id)))
+}
+
 #[test]
-fn keeping_the_position_says_edit_starts_from_it() {
-    let (mut ui, view) = busiest();
-    ui.remember(&view);
-    ui.issue(SandboxCommand::KeepPosition);
+fn edit_from_here_edits_the_moment_play_has_reached() {
+    let (_, view) = busiest();
     assert_eq!(
-        ui.toast.as_ref().map(|x| x.text.as_str()),
-        Some("Position kept. Edit now starts from here.")
+        click_chip(&view, Icon::Edit),
+        Some(vec![SandboxCommand::EditFromHere])
     );
+
+    // It lets go of what was in hand, as going to Edit does.
+    let (mut ui, _) = busiest();
+    ui.palette.unit = Some(37);
+    ui.issue(SandboxCommand::EditFromHere);
+    assert_eq!(ui.palette.unit, None);
+    assert_eq!(ui.pending, [SandboxCommand::EditFromHere]);
+}
+
+#[test]
+fn play_restarts_from_its_chip_and_its_key() {
+    let (_, view) = busiest();
+    assert_eq!(
+        click_chip(&view, Icon::Restart),
+        Some(vec![SandboxCommand::RestartPlay])
+    );
+    let (taken, out) = keyed(&view, &[(egui::Key::F5, Modifiers::NONE)]);
+    assert_eq!(taken, [true]);
+    assert_eq!(out.commands, [SandboxCommand::RestartPlay]);
+
+    let mut editing = view;
+    editing.mode = Mode::Edit;
+    assert_eq!(click_chip(&editing, Icon::Restart), None);
+    let (taken, _) = keyed(&editing, &[(egui::Key::F5, Modifiers::NONE)]);
+    assert_eq!(taken, [false]);
+}
+
+#[test]
+fn a_map_that_cant_go_back_neither_restarts_nor_edits_from_here() {
+    let (_, mut view) = busiest();
+    view.state_unavailable = Some(StateUnavailable::EudTriggers);
+    assert_eq!(click_chip(&view, Icon::Restart), Some(vec![]), "disabled");
+    assert_eq!(click_chip(&view, Icon::Edit), None);
+    let (taken, _) = keyed(&view, &[(egui::Key::F5, Modifiers::NONE)]);
+    assert_eq!(taken, [false]);
+}
+
+#[test]
+fn a_take_being_recorded_has_neither_restart_nor_edit_from_here() {
+    let (_, mut view) = busiest();
+    view.scenario_draft = Some(ScenarioDraftView {
+        recording: true,
+        ..draft()
+    });
+    assert_eq!(click_chip(&view, Icon::Restart), None);
+    assert_eq!(click_chip(&view, Icon::Edit), None);
+    let (taken, out) = keyed(&view, &[(egui::Key::F5, Modifiers::NONE)]);
+    assert_eq!(taken, [false]);
+    assert_eq!(out.commands, []);
 }
 
 fn session_goal(pass: bool, kind: GoalKind, label: &str, value: u32, target: u32) -> GoalView {
@@ -1298,38 +1358,35 @@ fn a_game_that_is_no_scenario_yet_shows_its_parts_once_an_author_tool_is_picked(
 }
 
 #[test]
-fn try_needs_a_position_to_come_back_to_and_leads_to_a_pass_goal() {
-    let (_, mut view) = editing_with_draft(None);
-    assert!(try_unavailable(&view).is_some(), "no scenario can be made");
-    assert!(!try_needs_goal(&view));
-    view.scenario_draft = Some(ScenarioDraftView::default());
-    assert_eq!(try_unavailable(&view), None);
-    assert!(try_needs_goal(&view), "no goal yet");
+fn try_is_there_only_once_the_scenario_has_something_to_pass() {
+    let size = vec2(1920.0, 1080.0);
+    let segment = Id::new(("sb_sandbox_mode", 2usize));
+    let shown = |view: &SandboxView| {
+        let ctx = context();
+        let mut ui = SandboxUi::default();
+        frame(&ctx, &mut ui, view, size);
+        frame(&ctx, &mut ui, view, size);
+        ctx.read_response(segment).is_some()
+    };
     let mut losses_only = draft();
     losses_only.goals.retain(|x| !x.pass);
-    view.scenario_draft = Some(losses_only);
-    assert!(try_needs_goal(&view), "no attempt can pass");
-    view.scenario_draft = Some(draft());
-    assert_eq!(try_unavailable(&view), None);
-    assert!(!try_needs_goal(&view));
-    view.state_unavailable = Some(StateUnavailable::EudTriggers);
-    assert!(try_unavailable(&view).is_some(), "no way back to Edit");
-    assert!(!try_needs_goal(&view));
-}
+    for draft in [None, Some(ScenarioDraftView::default()), Some(losses_only)] {
+        let (_, mut view) = editing_with_draft(draft);
+        assert!(!shown(&view));
+        view.mode = Mode::Play;
+        assert!(!shown(&view));
+    }
 
-#[test]
-fn try_with_nothing_to_pass_opens_the_goals_tool() {
-    let mut losses_only = draft();
-    losses_only.goals.retain(|x| !x.pass);
-    let (mut ui, view) = editing_with_draft(Some(losses_only));
-    let commands = click(&view, &mut ui, vec2(1920.0, 1080.0), |ctx| {
-        widget(ctx, Id::new(("sb_sandbox_mode", 2)))
-    });
-    assert!(
-        !commands.contains(&SandboxCommand::SetMode(Mode::Scenario)),
-        "{commands:?}"
-    );
-    assert_eq!(ui.tool(), Tool::Goals);
+    let (mut ui, mut view) = editing_with_draft(Some(draft()));
+    assert!(shown(&view));
+    let commands = click(&view, &mut ui, size, |ctx| widget(ctx, segment));
+    assert_eq!(commands, [SandboxCommand::SetMode(Mode::Scenario)]);
+
+    // There is no way back to Edit from an attempt here.
+    view.state_unavailable = Some(StateUnavailable::EudTriggers);
+    let mut ui = SandboxUi::default();
+    let commands = click(&view, &mut ui, size, |ctx| widget(ctx, segment));
+    assert_eq!(commands, []);
 }
 
 /// A scenario being tried, from the builder (`from_builder`) or in a game started to play it.

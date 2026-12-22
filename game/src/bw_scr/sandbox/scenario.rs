@@ -188,7 +188,7 @@ const UNMOVED_PIXELS: i32 = 4;
 /// changes what a capture reads of it: an order given to it in Edit, as the person or acting as
 /// its owner (in the held world it changes the order read, not the place); its hit points set; a
 /// unit it names (its transport, its building, its target, its rally) erased; anything a run of
-/// Play that Keep this position made the edited one changed of it (moved farther, hurt, an order
+/// Play that Edit from here made the edited one changed of it (moved farther, hurt, an order
 /// done, research or training on, energy regained); or being given to another player. A unit
 /// killed or erased is gone from the capture, and one placed is new to it. A change that leaves
 /// nothing different for a capture to read (an order the unit was already following, health set

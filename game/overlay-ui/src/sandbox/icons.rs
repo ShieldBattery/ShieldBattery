@@ -33,8 +33,6 @@ pub(crate) enum Icon {
     Edit,
     /// `play_arrow`.
     Play,
-    /// `push_pin`.
-    Keep,
     /// `bookmark`.
     Scenario,
     /// `replay`.
@@ -113,9 +111,6 @@ impl Icon {
                 "M200 760H257L648 369L591 312L200 703ZM120 840V670L648 143Q660 132 674.5 126Q689 120 705 120Q721 120 736 126Q751 132 762 144L817 200Q829 211 834.5 226Q840 241 840 256Q840 272 834.5 286.5Q829 301 817 313L290 840ZM760 256 704 200ZM619 341 591 312 648 369Z"
             }
             Icon::Play => "M320 760V200L760 480ZM400 480ZM400 614 610 480 400 346Z",
-            Icon::Keep => {
-                "M640 480 720 560V640H520V880L480 920L440 880V640H240V560L320 480V200H280V120H680V200H640ZM354 560H606L560 514V200H400V514ZM480 560Z"
-            }
             Icon::Restart => {
                 "M480 880q-75 0-140.5-28.5t-114-77q-48.5-48.5-77-114T120 520h80q0 117 81.5 198.5T480 800q117 0 198.5-81.5T760 520q0-117-81.5-198.5T480 240h-6l62 62-56 58-160-160 160-160 56 58-62 62h6q75 0 140.5 28.5t114 77q48.5 48.5 77 114T840 520q0 75-28.5 140.5t-77 114q-48.5 48.5-114 77T480 880Z"
             }
@@ -270,7 +265,7 @@ pub(crate) fn paint_icon(painter: &Painter, center: Pos2, size: f32, icon: Icon,
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 23] = [
+    const ALL: [Icon; 22] = [
         Icon::Step,
         Icon::Units,
         Icon::Erase,
@@ -279,7 +274,6 @@ mod tests {
         Icon::Leave,
         Icon::Edit,
         Icon::Play,
-        Icon::Keep,
         Icon::Scenario,
         Icon::Restart,
         Icon::Goals,

@@ -140,8 +140,10 @@ pub enum SandboxAction {
     /// Holds the world still again, back at the edited position, from Play or a scenario played
     /// from the builder.
     BackToEdit,
-    /// Makes the position Play has reached the edited one.
-    KeepPosition,
+    /// Runs Play from the edited position again.
+    RestartPlay,
+    /// Makes the position Play has reached the edited one, and goes back to Edit on it.
+    EditFromHere,
     /// Records the scenario's reference run from the edited position (see [`session`]).
     Record,
     /// Acts as `player` while editing or recording a take, or as the person themselves for `None`
@@ -509,7 +511,7 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
             | SandboxAction::SetResources { .. }
             | SandboxAction::SetCheatFlag { .. }
             | SandboxAction::RunCommands { .. } => mode::mode() == Mode::Edit,
-            SandboxAction::KeepPosition => true,
+            SandboxAction::EditFromHere => true,
             _ => false,
         };
         if changes_position {
@@ -669,7 +671,8 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 Mode::Edit => (),
                 _ => session::ask(bw, SessionAsk::Leave),
             },
-            SandboxAction::KeepPosition => mode::keep_position(bw),
+            SandboxAction::RestartPlay => mode::restart_play(bw),
+            SandboxAction::EditFromHere => mode::edit_from_here(bw),
             SandboxAction::Record => session::record(bw),
             SandboxAction::ActAs(player) => {
                 if control::follows_selection() {
