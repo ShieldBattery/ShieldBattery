@@ -99,7 +99,6 @@ const PermissionsFragment = graphql(/* GraphQL */ `
       manageMatchmaking
       manageMatchmakingTimes
       manageMatchmakingSeasons
-      massDeleteMaps
       moderateChatChannels
       manageNews
       manageBugReports
@@ -458,12 +457,6 @@ function PermissionsEditor({
           <CheckBox
             {...bindCheckable('manageMatchmakingSeasons')}
             label={PERMISSION_LABELS.manageMatchmakingSeasons}
-            inputProps={inputProps}
-            disabled={fetching}
-          />
-          <CheckBox
-            {...bindCheckable('massDeleteMaps')}
-            label={PERMISSION_LABELS.massDeleteMaps}
             inputProps={inputProps}
             disabled={fetching}
           />

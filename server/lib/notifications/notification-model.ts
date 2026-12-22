@@ -1,11 +1,14 @@
 import { SetRequired } from 'type-fest'
 import { SbChannelId } from '../../../common/chat'
 import { SbLobbyId } from '../../../common/lobbies/sb-lobby-id'
+import { SbMapId } from '../../../common/maps'
 import { MatchmakingBanReason } from '../../../common/matchmaking'
 import {
   LeagueBanNotification,
   LeagueStartNotification,
   LeagueUnbanNotification,
+  MapFeaturedNotificationPick,
+  MapOwnerNotificationEvent,
   NotificationType,
 } from '../../../common/notifications'
 import { TitleId } from '../../../common/titles'
@@ -43,6 +46,10 @@ export type NotificationData =
   | LobbyInviteNotificationData
   | TitleUnlockedNotificationData
   | TitlesIntroducedNotificationData
+  | MapFileDelistedNotificationData
+  | MapPublishApprovedNotificationData
+  | MapOwnerNotificationData
+  | MapFeaturedNotificationData
 
 export interface FriendRequestNotificationData extends BaseNotificationData {
   type: NotificationType.FriendRequest
@@ -185,6 +192,41 @@ export interface TitlesIntroducedNotificationData extends BaseNotificationData {
 
 type TitlesIntroducedSearchNotificationData = MakeSearchable<TitlesIntroducedNotificationData>
 
+export interface MapFileDelistedNotificationData extends BaseNotificationData {
+  type: NotificationType.MapFileDelisted
+  mapId: SbMapId
+  familyId: string
+  mapName: string
+  note?: string
+}
+
+type MapFileDelistedSearchNotificationData = MakeSearchable<MapFileDelistedNotificationData>
+
+export interface MapPublishApprovedNotificationData extends BaseNotificationData {
+  type: NotificationType.MapPublishApproved
+  mapId: SbMapId
+  familyId: string
+  mapName: string
+}
+
+type MapPublishApprovedSearchNotificationData = MakeSearchable<MapPublishApprovedNotificationData>
+
+export interface MapOwnerNotificationData extends BaseNotificationData {
+  type: NotificationType.MapOwner
+  familyId: string
+  mapName: string
+  event: MapOwnerNotificationEvent
+}
+
+type MapOwnerSearchNotificationData = MakeSearchable<MapOwnerNotificationData>
+
+export interface MapFeaturedNotificationData extends BaseNotificationData {
+  type: NotificationType.MapFeatured
+  pick: MapFeaturedNotificationPick
+}
+
+type MapFeaturedSearchNotificationData = MakeSearchable<MapFeaturedNotificationData>
+
 /**
  * Notification data type that can be used to retrieve notifications by.
  */
@@ -207,6 +249,10 @@ export type SearchNotificationData =
   | LobbyInviteSearchNotificationData
   | TitleUnlockedSearchNotificationData
   | TitlesIntroducedSearchNotificationData
+  | MapFileDelistedSearchNotificationData
+  | MapPublishApprovedSearchNotificationData
+  | MapOwnerSearchNotificationData
+  | MapFeaturedSearchNotificationData
   | Record<string, never>
 
 export interface Notification {
