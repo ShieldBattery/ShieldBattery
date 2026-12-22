@@ -45,9 +45,17 @@ describe('app/map-library/map-summary/toLocalMapInfo', () => {
     })
   })
 
-  test('melee variants built on removing units and death counts stay melee', () => {
+  test('melee variants built on removing or killing units and death counts stay melee', () => {
     const info = toLocalMapInfo(
-      summary({ triggerActionKinds: ['RemoveUnitAtLocation', 'SetDeaths', 'Victory', 'Wait'] }),
+      summary({
+        triggerActionKinds: [
+          'RemoveUnitAtLocation',
+          'KillUnitAtLocation',
+          'SetDeaths',
+          'Victory',
+          'Wait',
+        ],
+      }),
     )
     expect(info.kind).toBe(LocalMapKind.Melee)
   })
@@ -55,6 +63,26 @@ describe('app/map-library/map-summary/toLocalMapInfo', () => {
   test('any other trigger action makes a map UMS', () => {
     const info = toLocalMapInfo(summary({ triggerActionKinds: ['CreateUnit', 'Victory'] }))
     expect(info.kind).toBe(LocalMapKind.Ums)
+  })
+
+  test('a map with observer slots is UMS', () => {
+    const players = (observerRace: number) => [
+      { controller: HUMAN, race: ANY_RACE, force: 0 },
+      { controller: HUMAN, race: ANY_RACE, force: 0 },
+      { controller: HUMAN, race: observerRace, force: 1 },
+      { controller: HUMAN, race: observerRace, force: 1 },
+    ]
+    const triggerActionKinds = ['RunAiScript', 'Victory']
+    const kindOf = (overrides: Partial<MapSummary>) => toLocalMapInfo(summary(overrides)).kind
+
+    expect(kindOf({ players: players(1), triggerActionKinds })).toBe(LocalMapKind.Ums)
+    // Two teams, on a map with the trigger for observers it has no slots for
+    expect(kindOf({ players: players(ANY_RACE), triggerActionKinds })).toBe(LocalMapKind.Melee)
+    // Without the trigger, nobody would see more than their own start location
+    expect(kindOf({ players: players(1) })).toBe(LocalMapKind.Melee)
+    // Fixed races alone don't make anyone an observer
+    const oneForce = players(1).map(player => ({ ...player, force: 0 }))
+    expect(kindOf({ players: oneForce, triggerActionKinds })).toBe(LocalMapKind.Melee)
   })
 
   test('EUDs make a map UMS', () => {

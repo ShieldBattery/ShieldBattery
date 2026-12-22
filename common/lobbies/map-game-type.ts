@@ -5,9 +5,9 @@ import { MapInfoKind } from '../maps'
 /**
  * Returns the game type to play a map of `mapKind` with, given the one set up for the map before
  * it. The two kinds don't mix: other game types ignore the triggers and units a UMS map is made of,
- * and with Use Map Settings a melee map gives nobody any units to start with. So a UMS map always
- * takes Use Map Settings, and a melee map takes `regularGameType` in place of it. Any other game
- * type is kept.
+ * and with Use Map Settings a melee map's triggers and forces take the place of the melee rules. So
+ * a UMS map always takes Use Map Settings, and a melee map takes `regularGameType` in place of it.
+ * Any other game type is kept.
  */
 export function gameTypeForMap(
   gameType: GameType,

@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use broodmap::chk::placed_units::PlacedUnit;
 use broodmap::chk::strings::LegacyCodePage;
 use broodmap::chk::tileset::Tileset;
-use broodmap::chk::triggers::{RawTriggerAction, SetDeathsAction};
+use broodmap::chk::triggers::{PlayerGroup, RawTrigger, RawTriggerAction, SetDeathsAction};
 use broodmap::{
     CHK_PATH, Chk, ChkExtractionError, Mpq, ResourceLimits, StringEncoding,
     extract_chk_from_map_with,
@@ -28,7 +28,7 @@ use crate::maps::{LobbyInitData, MapForce, MapForcePlayer, MapForcePlayerRace};
 /// written by one parser version, kept in `maps.parser_version`. Bump this whenever any stored
 /// output would change (a broodmap upgrade that changes parse results, or a change to the
 /// derivations here), and the reparse job rewrites every map's values.
-pub const MAP_PARSER_VERSION: i32 = 7;
+pub const MAP_PARSER_VERSION: i32 = 8;
 
 /// The version of [`terrain_fingerprint`]'s encoding, stored beside each fingerprint so
 /// fingerprints are only compared with ones of the same version.
@@ -258,8 +258,10 @@ pub fn parse_map(
     let mut anomalies = file_anomalies(&mpq, &chk, bytes);
     let protection_detected = anomalies.iter().any(|a| is_protection_anomaly(a));
 
+    let mut observer_slots = false;
     let (trigger_count, ums_action_kinds, trigger_profile) = match chk.raw_triggers() {
         Ok(triggers) => {
+            observer_slots = has_observer_slots(triggers, &slots.forces);
             let (kinds, profile) =
                 summarize_actions(triggers.iter().flat_map(|t| &t.actions).map(|a| &a.action));
             (triggers.len(), kinds, Some(profile))
@@ -269,8 +271,10 @@ pub fn parse_map(
             (0, Vec::new(), None)
         }
     };
-    let ums_content =
-        is_eud || !ums_action_kinds.is_empty() || unit_counts.player_units > MAX_MELEE_PLAYER_UNITS;
+    let ums_content = is_eud
+        || !ums_action_kinds.is_empty()
+        || observer_slots
+        || unit_counts.player_units > MAX_MELEE_PLAYER_UNITS;
 
     let (bases, terrain_fingerprint) = match tables {
         Some(tables) => analyze_terrain(&chk, tables, &mut anomalies),
@@ -452,12 +456,62 @@ impl UnitCounts {
     }
 }
 
-/// Whether a trigger action fits a melee map. Besides the default melee triggers (resources,
-/// victory and defeat), tournament melee maps commonly add observer-safe triggers: messages,
-/// sounds, AI scripts for computer slots, alliances and objectives. Removing or killing units and
-/// setting death counts are also allowed, so melee variants built on them (Hunters remakes, fastest
-/// maps) and stock melee maps that kill units at a location (Blizzard's The Lost Temple) count as
-/// melee; EUD death counts are caught separately.
+/// Whether some of the map's slots are for observers, which makes it an observer map: from before
+/// lobbies had observers, and only working with Use Map Settings, where its triggers show the
+/// observers what everyone sees. Those triggers turn on shared vision for the observers' force.
+///
+/// The trigger alone says little, since most tournament maps carry it for a force that has no slots
+/// in the regular version of the map. When every slot gets it, there are no slots just for
+/// observers either: such maps (KeSPA's Hunters) let any player become an observer at the start,
+/// and otherwise play as melee maps.
+fn has_observer_slots(triggers: &[RawTrigger], forces: &[MapForce]) -> bool {
+    let vision_triggers: Vec<_> = triggers
+        .iter()
+        .filter(|t| t.actions.iter().any(|a| turns_on_shared_vision(&a.action)))
+        .collect();
+    let slots = || {
+        forces.iter().flat_map(|force| {
+            force.players.iter().map(|player| {
+                let force_group = PlayerGroup::Force1 as usize + force.team_id as usize - 1;
+                [
+                    player.player_id as usize,
+                    force_group,
+                    PlayerGroup::AllPlayers as usize,
+                ]
+            })
+        })
+    };
+    let given_vision = slots()
+        .filter(|groups| {
+            vision_triggers
+                .iter()
+                .any(|t| groups.iter().any(|&group| t.enabled_for[group]))
+        })
+        .count();
+    given_vision > 0 && given_vision < slots().count()
+}
+
+/// Whether an action runs one of the "Turn ON Shared Vision for Player N" AI scripts, whose ids are
+/// `+Vi0` to `+Vi7`.
+fn turns_on_shared_vision(action: &RawTriggerAction) -> bool {
+    matches!(
+        action,
+        RawTriggerAction::RunAiScript { script_id }
+            if matches!(script_id.to_le_bytes(), [b'+', b'V', b'i', b'0'..=b'7'])
+    )
+}
+
+/// Whether a trigger action fits a melee map. The game only runs a map's triggers with Use Map
+/// Settings, so a map's triggers never matter in a melee game, but nearly all melee maps have some.
+/// Besides the default ones (resources, victory and defeat), they show the map's credits (messages,
+/// sounds, objectives, minimap pings), and set up observers in case the map is played with Use Map
+/// Settings (AI scripts that share vision, alliances, removing an observer's units). Switches and
+/// waits only serve other triggers.
+///
+/// Killing units and setting death counts are also allowed, so melee variants built on them (Hunters
+/// remakes, fastest maps) and stock melee maps that kill units at a location (Blizzard's The Lost
+/// Temple) count as melee; EUD death counts are caught separately. So are maps with slots for
+/// observers (see [`has_observer_slots`]).
 fn is_melee_compatible_action(action: &RawTriggerAction) -> bool {
     matches!(
         action,
@@ -468,6 +522,9 @@ fn is_melee_compatible_action(action: &RawTriggerAction) -> bool {
             | RawTriggerAction::Wait { .. }
             | RawTriggerAction::PlaySound { .. }
             | RawTriggerAction::DisplayTextMessage { .. }
+            | RawTriggerAction::MinimapPing { .. }
+            | RawTriggerAction::ModifySwitch { .. }
+            | RawTriggerAction::SetNextScenario(_)
             | RawTriggerAction::SetMissionObjectives { .. }
             | RawTriggerAction::RunAiScript { .. }
             | RawTriggerAction::SetAlliance { .. }
@@ -903,9 +960,58 @@ mod tests {
     }
 
     #[test]
-    fn melee_allowlist_covers_default_triggers_and_variants() {
-        use broodmap::chk::triggers::PlayerGroup;
+    fn a_force_given_shared_vision_is_for_observers() {
+        use broodmap::chk::triggers::{ActionFlags, RawTriggerActionData};
 
+        let force = |team_id: i32, player_ids: std::ops::Range<i32>| MapForce {
+            name: String::new(),
+            team_id,
+            players: player_ids
+                .map(|player_id| MapForcePlayer {
+                    player_id,
+                    race: MapForcePlayerRace::Any,
+                    type_id: 6,
+                    is_computer: false,
+                })
+                .collect(),
+        };
+        let trigger = |script: &[u8; 4], groups: &[usize]| RawTrigger {
+            conditions: Vec::new(),
+            actions: vec![RawTriggerActionData {
+                action: RawTriggerAction::RunAiScript {
+                    script_id: u32::from_le_bytes(*script),
+                },
+                flags: ActionFlags::empty(),
+            }],
+            enabled_for: std::array::from_fn(|group| groups.contains(&group)),
+        };
+        let force2 = PlayerGroup::Force2 as usize;
+        let observers = [force(1, 0..2), force(2, 2..8)];
+
+        assert!(has_observer_slots(
+            &[trigger(b"+Vi0", &[force2])],
+            &observers
+        ));
+        assert!(has_observer_slots(&[trigger(b"+Vi7", &[5])], &observers));
+        // The regular version of a map keeps the trigger, for a force without slots
+        assert!(!has_observer_slots(
+            &[trigger(b"+Vi0", &[force2])],
+            &[force(1, 0..2)]
+        ));
+        // Any player can become an observer
+        assert!(!has_observer_slots(
+            &[trigger(b"+Vi0", &[PlayerGroup::AllPlayers as usize])],
+            &observers
+        ));
+        // Some other AI script
+        assert!(!has_observer_slots(
+            &[trigger(b"TMCu", &[force2])],
+            &observers
+        ));
+    }
+
+    #[test]
+    fn melee_allowlist_covers_default_triggers_and_variants() {
         assert!(is_melee_compatible_action(&RawTriggerAction::Victory));
         assert!(is_melee_compatible_action(&RawTriggerAction::Defeat));
         assert!(!is_melee_compatible_action(&RawTriggerAction::PauseGame));

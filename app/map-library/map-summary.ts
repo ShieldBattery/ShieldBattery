@@ -15,11 +15,16 @@ import { MAX_MAP_FILE_SIZE_BYTES } from '../../common/maps'
 const MAX_MELEE_PLAYER_UNITS = 8
 /** The `OWNR` controller value of a human slot; the other active values (1-7) are computers. */
 const HUMAN_CONTROLLER = 6
+/** The `SIDE` race value of a slot whose player picks their race. */
+const ANY_RACE = 5
 const FORCE_COUNT = 4
 
 /**
- * Trigger actions that fit a melee map: the default melee triggers plus what tournament melee maps
- * commonly add. Any other action makes a map UMS. EUD death counts are caught by the EUD check.
+ * Trigger actions that fit a melee map. Any other action makes a map UMS. The game only runs a map's
+ * triggers with Use Map Settings, but nearly all melee maps have some: the default ones, others that
+ * show the map's credits, and others that set up observers in case the map is played with Use Map
+ * Settings (AI scripts that share vision, alliances, removing an observer's units). EUD death counts
+ * are caught by the EUD check.
  */
 const MELEE_COMPATIBLE_ACTIONS: ReadonlySet<string> = new Set([
   'NoAction',
@@ -29,6 +34,9 @@ const MELEE_COMPATIBLE_ACTIONS: ReadonlySet<string> = new Set([
   'Wait',
   'PlaySound',
   'DisplayTextMessage',
+  'MinimapPing',
+  'ModifySwitch',
+  'SetNextScenario',
   'SetMissionObjectives',
   'RunAiScript',
   'SetAlliance',
@@ -36,6 +44,7 @@ const MELEE_COMPATIBLE_ACTIONS: ReadonlySet<string> = new Set([
   'Comment',
   'RemoveUnit',
   'RemoveUnitAtLocation',
+  'KillUnitAtLocation',
   'SetDeaths',
 ])
 
@@ -73,14 +82,34 @@ export function filterColorCodes(text: string): string {
 }
 
 /**
+ * Whether some of the map's slots are for observers, as on maps from before lobbies had observers.
+ * Those only work with Use Map Settings, where their triggers share everyone's vision with the
+ * observers' force. The server checks which force that is. A summary doesn't say, so this looks for
+ * a force whose slots all have a fixed race, which observer slots do and players' slots don't.
+ */
+function hasObserverSlots(summary: MapSummary): boolean {
+  if (!summary.triggerActionKinds.includes('RunAiScript')) {
+    return false
+  }
+  const fixedRaceByForce = new Map<number, boolean>()
+  for (const { controller, force, race } of summary.players) {
+    if (controller >= 1 && controller <= 7) {
+      fixedRaceByForce.set(force, (fixedRaceByForce.get(force) ?? true) && race !== ANY_RACE)
+    }
+  }
+  return fixedRaceByForce.size > 1 && Array.from(fixedRaceByForce.values()).includes(true)
+}
+
+/**
  * Whether a map has content beyond what melee games use (`ums_content` on the server): EUD triggers,
- * trigger actions melee maps don't use, or more preplaced player units than a melee start has. Such
- * maps are rendered with their units as placed.
+ * trigger actions melee maps don't use, slots for observers, or more preplaced player units than a
+ * melee start has. Such maps are rendered with their units as placed.
  */
 export function hasUmsContent(summary: MapSummary): boolean {
   return (
     summary.usesEud ||
     summary.triggerActionKinds.some(kind => !MELEE_COMPATIBLE_ACTIONS.has(kind)) ||
+    hasObserverSlots(summary) ||
     summary.playerUnits > MAX_MELEE_PLAYER_UNITS
   )
 }

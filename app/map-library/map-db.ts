@@ -17,7 +17,7 @@ import { normalizeSearch, sortName } from './map-summary'
  * The index is a pure cache of the map folders, so a schema change (or a change to how files are
  * read, see `map-summary.ts`) drops it and indexes every file again rather than migrating.
  */
-const SCHEMA_VERSION = 1
+const SCHEMA_VERSION = 2
 
 interface DbMapFileRow {
   id: number
