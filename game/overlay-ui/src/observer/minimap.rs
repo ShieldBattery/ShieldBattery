@@ -354,15 +354,11 @@ fn actions_title() -> String {
     )
 }
 
-/// The part of the minimap's `square` its frame leaves clear: the pixels wholly in it, at
-/// `pixels_per_point`.
-///
-/// SC:R draws its screen box's lines just outside the view, so with the view at an edge of the map
-/// that side's line runs along the square's edge, under the frame. A pixel only partly in the square
-/// has some of that line in it, which would show as a light seam beside the frame.
+/// The pixels wholly inside the minimap's `square`, which its frame leaves clear. With the view at an
+/// edge of the map, SC:R draws a line of its screen box along the square's edge, and a pixel only
+/// partly in the square would show some of it beside the frame.
 pub fn clear_square(square: Rect, pixels_per_point: f32) -> Rect {
-    /// How far off a pixel's side an edge can be and still be on it, in pixels: what working a
-    /// position out in points and back leaves.
+    /// Allows for float error in an edge that is on a whole pixel.
     const SLACK: f32 = 0.01;
 
     let in_pixels = (square * pixels_per_point).expand(SLACK);
@@ -371,7 +367,7 @@ pub fn clear_square(square: Rect, pixels_per_point: f32) -> Rect {
 
 /// Paints the frame's chrome: the band around the square, the strips above it (the perspective
 /// `row` where there is one, and the header), and the edge around them all, leaving the square
-/// itself clear for the game's own map (see [`clear_square`]).
+/// itself clear for the game's own map.
 fn paint_frame(ui: &Ui, outer: Rect, square: Rect, row: Option<Rect>, header: Rect) {
     let painter = ui.painter();
     let square = clear_square(square, painter.pixels_per_point());
@@ -1012,8 +1008,7 @@ mod tests {
         assert_eq!(with.bottom(), without.bottom());
     }
 
-    /// Where SC:R puts a square map's minimap at 1080p, in pixels: its left and right edges fall
-    /// halfway into pixels 13 and 301.
+    /// Where SC:R puts a square map's minimap at 1080p, in pixels.
     const SQUARE_AT_1080P: Rect = Rect {
         min: pos2(13.5, 783.0),
         max: pos2(301.5, 1071.0),
@@ -1058,7 +1053,6 @@ mod tests {
             })
         };
         assert!(covers(13.0) && covers(301.0));
-        // The map's own pixels stay clear.
         assert!(!covers(14.0) && !covers(300.0));
     }
 

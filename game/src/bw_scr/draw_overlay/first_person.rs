@@ -150,8 +150,7 @@ impl OverlayState {
             Order::Background,
             Id::new("player_view_outlines"),
         ));
-        // On the pixels the minimap's frame leaves clear, so an outline along the map's edge isn't
-        // under the frame.
+        // Keeps an outline along the map's edge out from under the minimap's frame.
         let minimap = self.minimap_place.and_then(|mut place| {
             place.rect = clear_square(place.rect, painter.pixels_per_point());
             MinimapMap::shown_at(place, map_size.0, map_size.1)

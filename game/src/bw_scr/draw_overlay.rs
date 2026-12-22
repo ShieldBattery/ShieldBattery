@@ -131,7 +131,6 @@ pub struct OverlayState {
     /// Size told to egui. Currently render target size which seems to
     /// be always for 1080x1920 window (Width depends on SD/HD though)
     screen_size: (u32, u32),
-    /// See [`OverlayScreen::points_per_dialog_unit`].
     points_per_dialog_unit: f32,
     /// Winapi coords, egui coords
     last_mouse_pos: ((i16, i16), Pos2),
@@ -592,11 +591,8 @@ pub struct OverlayScreen {
 }
 
 impl OverlayScreen {
-    /// How many points a unit of BW's dialog coordinates covers, across and down. The screen is 480
-    /// of them tall at any size.
-    ///
-    /// Worked out from the size in pixels, as the size in points the overlay is laid out on is
-    /// rounded to whole ones: by that one, a place the game draws at would be up to a pixel off.
+    /// BW's dialog coordinates are always 480 to the screen's height. This goes by the height in
+    /// pixels because `OverlayState::screen_size` is rounded to whole points.
     fn points_per_dialog_unit(&self) -> f32 {
         self.size.1 as f32 / 480.0 / self.pixels_per_point
     }
@@ -2685,7 +2681,7 @@ mod tests {
                 size: (1920, 1080),
                 pixels_per_point: pixels_per_point(1920.0, 1080.0, percent),
             };
-            // The top of the minimap, which SC:R draws on row 783.
+            // The minimap's top edge.
             let top = 348.0 * screen.points_per_dialog_unit() * screen.pixels_per_point;
             assert!((top - 783.0).abs() < 0.001, "{top} at {percent}%");
         }
