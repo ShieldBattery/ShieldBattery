@@ -207,6 +207,11 @@ export interface DialogProps {
    */
   fullBleed?: boolean
   /**
+   * Whether the content fills the whole dialog, with no title bar drawn. If `true`, the content must
+   * show the title and a close button itself, and `title` is only announced to screen readers.
+   */
+  bare?: boolean
+  /**
    * Optional short line shown directly above the title as an amber uppercase eyebrow (e.g. the
    * matchmaking mode for a match dialog). Rendered in the title bar rather than the body, so it
    * stays visible and unclipped regardless of body scrolling.
@@ -227,6 +232,7 @@ export function Dialog({
   children,
   className,
   fullBleed = false,
+  bare = false,
   overline,
   showCloseButton = false,
   style,
@@ -265,7 +271,10 @@ export function Dialog({
   ) : null
 
   return (
-    <Container role='dialog' data-testid={testName}>
+    <Container
+      role='dialog'
+      aria-label={bare && typeof title === 'string' ? title : undefined}
+      data-testid={testName}>
       {/*
         While the document is hidden (window minimized/fully occluded), animation frames never
         fire, so an entrance animation would never progress and the dialog would stay invisible.
@@ -283,23 +292,29 @@ export function Dialog({
         exit='exit'
         transition={dialogTransition}
         $isTopDialog={dialogContext.isTopDialog}>
-        <TitleBar $fullBleed={fullBleed} $showDivider={!isAtTop && !tabs}>
-          <Title>
-            {overline ? <Overline>{overline}</Overline> : null}
-            {title}
-          </Title>
-          {titleAction}
-          {closeButton}
-        </TitleBar>
+        {!bare ? (
+          <TitleBar $fullBleed={fullBleed} $showDivider={!isAtTop && !tabs}>
+            <Title>
+              {overline ? <Overline>{overline}</Overline> : null}
+              {title}
+            </Title>
+            {titleAction}
+            {closeButton}
+          </TitleBar>
+        ) : null}
         {tabs ? (
           <TabsContainer $showDivider={!isAtTop || alwaysHasTopDivider}>{tabs}</TabsContainer>
         ) : null}
 
-        <Body $fullBleed={fullBleed}>
-          {topNode}
-          {children}
-          {bottomNode}
-        </Body>
+        {bare ? (
+          children
+        ) : (
+          <Body $fullBleed={fullBleed}>
+            {topNode}
+            {children}
+            {bottomNode}
+          </Body>
+        )}
         {buttons && buttons.length ? (
           <Actions $showDivider={!isAtBottom} data-testid='dialog-actions'>
             {buttons}

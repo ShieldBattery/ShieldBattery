@@ -1,371 +1,305 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled, { css } from 'styled-components'
-import { ProgressValues } from '../../common/progress'
 import {
   DEFAULT_TITLE_ID,
-  getTitleProgress,
-  isTitleId,
+  getTitleDefinition,
   TitleDefinition,
   TitleId,
-  TitleProgress,
-  TitleRequirement,
   TITLES,
-  TitleTrack,
 } from '../../common/titles'
 import { GetSelfTitlesResponse } from '../../common/titles-network'
 import { useSelfUser } from '../auth/auth-utils'
 import { CommonDialogProps } from '../dialogs/common-dialog-props'
 import { useFormatLocale } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
-import { TextButton } from '../material/button'
+import { buttonReset } from '../material/button-reset'
 import { Dialog } from '../material/dialog'
-import { Tooltip } from '../material/tooltip'
 import { LoadingDotsArea } from '../progress/dots'
 import { useAppDispatch } from '../redux-hooks'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
-import { bodyLarge, bodyMedium, labelLarge, labelMedium, titleSmall } from '../styles/typography'
-import { equipTitle, getSelfTitles } from './action-creators'
 import {
-  getDivisionName,
-  getTitleName,
-  getTitleRequirement,
-  isTitleDivision,
-} from './title-strings'
-import { getRequiredDivision, getTitleToneColor, TitleIcon, UserTitle } from './user-title'
+  bodyLarge,
+  bodyMedium,
+  labelMedium,
+  singleLine,
+  titleLarge,
+  titleSmall,
+} from '../styles/typography'
+import { equipTitle, getSelfTitles } from './action-creators'
+import { getTitleGroupLabel, groupHeldTitles } from './title-groups'
+import { TITLES_NARROW_QUERY } from './title-picker-layout'
+import { TitleProgressBar } from './title-progress-bar'
+import { getOpenProgressions } from './title-progressions'
+import { TitleShowcase } from './title-showcase'
+import { getCountedProgress, getTitleRequirement, useTitleProgressText } from './title-strings'
+import { UserTitle } from './user-title'
 
-const HOUR_MS = 60 * 60 * 1000
-
-/**
- * Returns progress toward a requirement in the units its description uses: time played is stored
- * in milliseconds but described in whole hours.
- */
-function getDisplayedProgress(
-  requirement: TitleRequirement,
-  values: Readonly<ProgressValues>,
-): TitleProgress | undefined {
-  const progress = getTitleProgress(requirement, values)
-  if (progress && requirement.kind === 'atLeast' && requirement.metric === 'msPlayed') {
-    return {
-      current: Math.floor(progress.current / HOUR_MS),
-      target: progress.target / HOUR_MS,
-    }
-  }
-  return progress
-}
+/** Titles handed out by hand aren't something a player can work toward, so they aren't counted. */
+const EARNABLE_COUNT = TITLES.filter(t => t.requirement.kind !== 'granted').length
 
 /**
- * How titles are laid out in the picker: groups separated by spacing, each made of rows. A tiered
- * track is one row, lowest tier first, so the first locked title in a row is the next one to earn.
+ * How many titles to show as goals. The rest are only counted, so that unlocking them is a surprise.
  */
-interface PickerRow {
-  titles: ReadonlyArray<TitleDefinition>
-  /** Whether the row wraps freely instead of lining up with the tiered rows' columns. */
-  wrap?: boolean
-  /** A color for the bar marking the row's left edge, identifying the race of a race row. */
-  barColor?: string
-}
+const SHOWN_GOALS = 4
 
-const TIERED_COLUMNS = 6
-
-function titlesIn(...tracks: TitleTrack[]): TitleDefinition[] {
-  return TITLES.filter(t => tracks.includes(t.track))
-}
-
-function makeLayout(): PickerRow[][] {
-  return [
-    [{ titles: titlesIn(TitleTrack.Starter), wrap: true }],
-    [
-      { titles: titlesIn(TitleTrack.Protoss), barColor: 'var(--theme-color-protoss)' },
-      { titles: titlesIn(TitleTrack.Zerg), barColor: 'var(--theme-color-zerg)' },
-      { titles: titlesIn(TitleTrack.Terran), barColor: 'var(--theme-color-terran)' },
-      { titles: titlesIn(TitleTrack.Random), barColor: 'var(--theme-color-random)' },
-    ],
-    [{ titles: titlesIn(TitleTrack.EveryRace) }],
-    [{ titles: titlesIn(TitleTrack.Rank) }],
-    [{ titles: titlesIn(TitleTrack.League) }],
-    [{ titles: titlesIn(TitleTrack.Mode), wrap: true }],
-    [{ titles: titlesIn(TitleTrack.GamesPlayed) }, { titles: titlesIn(TitleTrack.TimePlayed) }],
-    [{ titles: titlesIn(TitleTrack.Veteran), wrap: true }],
-    [{ titles: titlesIn(TitleTrack.Feats), wrap: true }],
-    [{ titles: titlesIn(TitleTrack.Community, TitleTrack.Staff), wrap: true }],
-  ]
-}
-
+// NOTE: The dialog is centered in the whole window, so the vertical margins have to leave room for the
+// system bar at the top.
 const StyledDialog = styled(Dialog)`
-  max-width: 840px;
-`
+  width: min(920px, 100% - 64px);
+  max-width: none;
+  height: min(680px, 100% - 96px);
+  max-height: none;
+  overflow: hidden;
 
-const Preview = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 12px 16px;
-  margin-bottom: 8px;
+  background-color: var(--theme-surface);
 
-  border-radius: 8px;
-  background-color: var(--theme-container-lowest);
-`
-
-const PreviewText = styled.div`
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  flex-grow: 1;
-`
-
-const PreviewName = styled.div`
-  ${titleSmall};
-`
-
-const PreviewTitle = styled(UserTitle)`
-  ${bodyMedium};
-  color: var(--theme-on-surface-variant);
-`
-
-const UnlockedCount = styled.div`
-  ${labelMedium};
-  flex-shrink: 0;
-  color: var(--theme-on-surface-variant);
-`
-
-const Group = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 16px;
-`
-
-const Row = styled.div<{ $wrap: boolean; $barColor?: string }>`
-  display: grid;
-  grid-template-columns: ${props =>
-    props.$wrap
-      ? 'repeat(auto-fill, minmax(120px, 1fr))'
-      : `repeat(${TIERED_COLUMNS}, minmax(0, 1fr))`};
-  gap: 6px;
-  padding-left: 8px;
-
-  border-left: 3px solid ${props => props.$barColor ?? 'transparent'};
-`
-
-const ChipTooltip = styled(Tooltip)`
-  display: flex;
-  min-width: 0;
-`
-
-const Chip = styled.button<{ $selected: boolean; $locked: boolean }>`
-  ${labelLarge};
-  width: 100%;
-  min-height: 36px;
-  padding: 6px 6px;
-
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-
-  border: 1px solid ${props => (props.$selected ? 'var(--theme-primary)' : 'transparent')};
-  border-radius: 6px;
-  background-color: ${props =>
-    props.$selected ? 'var(--theme-primary-container)' : 'var(--theme-container-high)'};
-  color: var(--theme-on-surface);
-  text-align: center;
-  cursor: ${props => (props.$locked ? 'default' : 'pointer')};
-
-  &:focus-visible {
-    outline: 2px solid var(--theme-primary);
-    outline-offset: 1px;
+  @media ${TITLES_NARROW_QUERY} {
+    width: calc(100% - 32px);
+    height: auto;
+    max-height: calc(100% - 80px);
+    overflow-y: auto;
   }
-
-  ${props =>
-    props.$locked
-      ? css`
-          background-color: var(--theme-container-low);
-        `
-      : css`
-          &:hover {
-            background-color: var(--theme-container-highest);
-          }
-        `}
 `
 
-const ChipLabel = styled.span<{ $locked: boolean; $color?: string }>`
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
+const Columns = styled.div`
+  min-height: 0;
+  flex-grow: 1;
+  padding-inline: 20px;
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 24px;
+
+  @media ${TITLES_NARROW_QUERY} {
+    padding-inline: 8px;
+    display: block;
+  }
+`
+
+const Column = styled.section`
   min-width: 0;
-  color: ${props => (!props.$locked && props.$color) || 'inherit'};
-  opacity: ${props => (props.$locked ? 'var(--theme-disabled-opacity)' : '1')};
-`
+  min-height: 0;
 
-/** Long names wrap within their own box, so icons stay beside the text instead of above it. */
-const ChipName = styled.span`
-  min-width: 0;
-  overflow-wrap: break-word;
-`
-
-const TooltipBody = styled.div`
-  ${bodyMedium};
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  max-width: 240px;
 `
 
-const TooltipName = styled.div`
-  ${titleSmall};
+const ColumnHeader = styled.div`
+  flex-shrink: 0;
+  padding: 18px 12px 8px;
+
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
 `
 
-// Tooltips are drawn on the inverse surface, so these use its colors.
-const TooltipStatus = styled.div`
-  color: rgb(from var(--theme-inverse-on-surface) r g b / 0.72);
+const ColumnTitle = styled.h2`
+  ${titleLarge};
+  margin: 0;
+`
+
+const ColumnCount = styled.div`
+  ${bodyMedium};
+  color: var(--color-grey-blue80);
   font-variant-numeric: tabular-nums;
 `
 
-const UnlockedStatus = styled.div`
-  color: var(--theme-positive-invert);
+const ColumnBody = styled.div`
+  min-height: 0;
+  padding-bottom: 16px;
+  overflow-y: auto;
+
+  @media ${TITLES_NARROW_QUERY} {
+    overflow-y: visible;
+  }
 `
 
-const ProgressTrack = styled.div`
-  height: 4px;
-  overflow: hidden;
-  border-radius: 2px;
-  background-color: rgb(from var(--theme-inverse-on-surface) r g b / 0.16);
+const Group = styled.div`
+  & + & {
+    margin-top: 16px;
+  }
 `
 
-const ProgressFill = styled.div`
-  height: 100%;
-  background-color: var(--theme-primary);
+const GroupLabel = styled.div`
+  ${labelMedium};
+  padding: 0 12px 4px;
+  color: var(--color-grey-blue80);
+`
+
+const selectableRow = css<{ $selected: boolean }>`
+  ${buttonReset};
+  width: 100%;
+
+  border-radius: 6px;
+  color: var(--theme-on-surface);
+  text-align: left;
+
+  background-color: ${props =>
+    props.$selected ? 'var(--theme-container-highest)' : 'transparent'};
+
+  &:hover {
+    background-color: ${props =>
+      props.$selected
+        ? 'var(--theme-container-highest)'
+        : 'rgb(from var(--theme-on-surface) r g b / 0.06)'};
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--theme-primary);
+    outline-offset: -2px;
+  }
+`
+
+const HeldTitleRow = styled.button<{ $selected: boolean }>`
+  ${selectableRow};
+  min-height: 40px;
+  padding: 6px 12px;
+
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  @media ${TITLES_NARROW_QUERY} {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+`
+
+const RowTitle = styled(UserTitle)`
+  ${titleSmall};
+  min-width: 0;
+  flex-shrink: 0;
+  font-size: 18px;
+  line-height: 24px;
+`
+
+const EquippedIcon = styled(MaterialIcon).attrs({ icon: 'check_circle', size: 20 })`
+  flex-shrink: 0;
+  color: var(--theme-primary);
+`
+
+const RowRequirement = styled.div`
+  ${bodyMedium};
+  ${singleLine};
+  min-width: 0;
+  flex-grow: 1;
+  padding-left: 16px;
+
+  color: var(--color-grey-blue80);
+  text-align: right;
+
+  @media ${TITLES_NARROW_QUERY} {
+    flex-basis: 100%;
+    padding-left: 0;
+    text-align: left;
+    white-space: normal;
+  }
+`
+
+const GoalRow = styled.button<{ $selected: boolean }>`
+  ${selectableRow};
+  display: block;
+  margin-bottom: 4px;
+  padding: 8px 12px 12px;
+`
+
+const GoalHeader = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+`
+
+const GoalProgress = styled.div`
+  ${bodyMedium};
+  flex-shrink: 0;
+  color: var(--theme-on-surface-variant);
+  font-variant-numeric: tabular-nums;
+`
+
+const GoalRequirement = styled.div`
+  ${bodyMedium};
+  color: var(--color-grey-blue80);
+`
+
+const GoalBar = styled(TitleProgressBar)`
+  margin-top: 8px;
+  color: var(--theme-primary);
+`
+
+const Undiscovered = styled.div`
+  ${bodyMedium};
+  padding: 8px 12px;
+  color: var(--color-grey-blue80);
 `
 
 const Message = styled.div`
   ${bodyLarge};
-  padding: 24px 0;
+  padding: 32px;
   color: var(--theme-on-surface-variant);
 `
 
-function TitleTooltipContent({
+function HeldTitle({
   definition,
-  unlocked,
-  progressValues,
   created,
+  isEquipped,
+  isSelected,
+  onSelect,
 }: {
   definition: TitleDefinition
-  unlocked: boolean
-  progressValues: Readonly<ProgressValues>
   created?: number
+  isEquipped: boolean
+  isSelected: boolean
+  onSelect: (id: TitleId) => void
 }) {
   const { t } = useTranslation()
   const locale = useFormatLocale()
 
-  if (definition.secret && !unlocked) {
-    return (
-      <TooltipBody>
-        <TooltipName>{t('titles.picker.secret', 'Secret')}</TooltipName>
-        <div>{t('titles.picker.secretHint', 'Keep playing to discover this one.')}</div>
-      </TooltipBody>
-    )
-  }
-
-  let status: React.ReactNode
-  if (unlocked) {
-    status = <UnlockedStatus>{t('titles.picker.unlocked', 'Unlocked')}</UnlockedStatus>
-  } else if (getRequiredDivision(definition.requirement) !== undefined) {
-    const peakDivision = progressValues.peakDivision
-    status =
-      peakDivision !== undefined && isTitleDivision(peakDivision) ? (
-        <TooltipStatus>
-          {t('titles.picker.bestDivision', {
-            defaultValue: 'Your best so far: {{division}}',
-            division: getDivisionName(peakDivision, t),
-          })}
-        </TooltipStatus>
-      ) : undefined
-  } else {
-    const progress = getDisplayedProgress(definition.requirement, progressValues)
-    // A count toward a single occurrence says nothing the requirement doesn't.
-    status =
-      progress && progress.target !== 1 ? (
-        <>
-          <TooltipStatus>
-            {t('titles.picker.progress', {
-              defaultValue: '{{current}} / {{target}}',
-              current: progress.current.toLocaleString(locale),
-              target: progress.target.toLocaleString(locale),
-            })}
-          </TooltipStatus>
-          <ProgressTrack>
-            <ProgressFill
-              style={{ width: `${Math.min(100, (100 * progress.current) / progress.target)}%` }}
-            />
-          </ProgressTrack>
-        </>
-      ) : undefined
-  }
-
   return (
-    <TooltipBody>
-      <TooltipName>{getTitleName(definition.id, t, created)}</TooltipName>
-      <div>{getTitleRequirement(definition, t, locale)}</div>
-      {status}
-    </TooltipBody>
+    <HeldTitleRow
+      type='button'
+      aria-pressed={isSelected}
+      $selected={isSelected}
+      onClick={() => onSelect(definition.id)}>
+      <RowTitle titleId={definition.id} created={created} />
+      {isEquipped ? <EquippedIcon /> : null}
+      <RowRequirement>{getTitleRequirement(definition, t, locale)}</RowRequirement>
+    </HeldTitleRow>
   )
 }
 
-function TitleChip({
+function Goal({
   definition,
-  unlocked,
-  selected,
   progressValues,
   created,
+  isSelected,
   onSelect,
 }: {
   definition: TitleDefinition
-  unlocked: boolean
-  selected: boolean
-  progressValues: Readonly<ProgressValues>
+  progressValues: GetSelfTitlesResponse['progress']
   created?: number
+  isSelected: boolean
   onSelect: (id: TitleId) => void
 }) {
   const { t } = useTranslation()
-  const hidden = definition.secret && !unlocked
+  const locale = useFormatLocale()
+  const progress = getCountedProgress(definition.requirement, progressValues)
+  const progressText = useTitleProgressText(progress)
 
   return (
-    <ChipTooltip
-      text={
-        <TitleTooltipContent
-          definition={definition}
-          unlocked={unlocked}
-          progressValues={progressValues}
-          created={created}
-        />
-      }
-      position='top'
-      tabIndex={-1}>
-      <Chip
-        type='button'
-        role='radio'
-        aria-checked={selected}
-        aria-disabled={!unlocked}
-        $selected={selected}
-        $locked={!unlocked}
-        onClick={() => {
-          if (unlocked) {
-            onSelect(definition.id)
-          }
-        }}>
-        <ChipLabel $locked={!unlocked} $color={getTitleToneColor(definition.tone)}>
-          {selected ? <MaterialIcon icon='check' size={16} /> : null}
-          {hidden ? null : <TitleIcon definition={definition} />}
-          <ChipName>
-            {hidden
-              ? t('titles.picker.secretName', '???')
-              : getTitleName(definition.id, t, created)}
-          </ChipName>
-        </ChipLabel>
-      </Chip>
-    </ChipTooltip>
+    <GoalRow
+      type='button'
+      aria-pressed={isSelected}
+      $selected={isSelected}
+      onClick={() => onSelect(definition.id)}>
+      <GoalHeader>
+        <RowTitle titleId={definition.id} created={created} />
+        {progressText ? <GoalProgress>{progressText}</GoalProgress> : null}
+      </GoalHeader>
+      <GoalRequirement>{getTitleRequirement(definition, t, locale)}</GoalRequirement>
+      {progress ? <GoalBar progress={progress} /> : null}
+    </GoalRow>
   )
 }
 
@@ -373,15 +307,16 @@ export interface TitlePickerDialogProps extends CommonDialogProps {
   initialSelection?: TitleId
 }
 
-export function TitlePickerDialog({ onCancel, close, initialSelection }: TitlePickerDialogProps) {
+export function TitlePickerDialog({ onCancel, initialSelection }: TitlePickerDialogProps) {
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
   const snackbarController = useSnackbarController()
   const selfUser = useSelfUser()
   const [titles, setTitles] = useState<GetSelfTitlesResponse>()
   const [loadError, setLoadError] = useState<Error>()
-  const [selected, setSelected] = useState<TitleId>()
+  const [selected, setSelected] = useState<TitleId | undefined>(initialSelection)
   const [isSaving, setIsSaving] = useState(false)
+  const heldListRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const abortController = new AbortController()
@@ -398,24 +333,34 @@ export function TitlePickerDialog({ onCancel, close, initialSelection }: TitlePi
     return () => abortController.abort()
   }, [dispatch])
 
-  const unlockedIds = new Set<string>(titles?.unlocked.map(u => u.id) ?? [])
-  unlockedIds.add(DEFAULT_TITLE_ID)
-  // This can be a title this build doesn't know, which no chip matches, so saving without picking
-  // another must leave it equipped.
-  const equipped = titles?.equipped ?? DEFAULT_TITLE_ID
-  const currentSelection: string =
-    selected ??
-    (initialSelection && unlockedIds.has(initialSelection) ? initialSelection : equipped)
+  const created = selfUser?.created
+  // This can be a title this build doesn't know, in which case none of the listed ones is equipped.
+  const equipped = selfUser?.title ?? DEFAULT_TITLE_ID
+  const shown = getTitleDefinition(selected ?? equipped) ?? getTitleDefinition(DEFAULT_TITLE_ID)!
 
-  const onSave = () => {
-    if (currentSelection === equipped || !isTitleId(currentSelection)) {
-      close()
-      return
+  const isLoaded = !!titles
+  // The default title is last in the list, and showing it would hide the titles worth switching to.
+  const scrollToShown = useEffectEvent(() => {
+    if (shown.id !== DEFAULT_TITLE_ID) {
+      heldListRef.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({
+        block: 'nearest',
+      })
     }
+  })
+  useEffect(() => {
+    if (isLoaded) {
+      scrollToShown()
+    }
+  }, [isLoaded])
+
+  const unlockTimes = new Map(titles?.unlocked.map(u => [u.id, u.unlockedAt]))
+  const heldIds = new Set([DEFAULT_TITLE_ID, equipped, ...unlockTimes.keys()])
+
+  const onEquip = () => {
     setIsSaving(true)
     dispatch(
-      equipTitle(currentSelection, {
-        onSuccess: () => close(),
+      equipTitle(shown.id, {
+        onSuccess: () => setIsSaving(false),
         onError: () => {
           setIsSaving(false)
           snackbarController.showSnackbar(
@@ -434,79 +379,97 @@ export function TitlePickerDialog({ onCancel, close, initialSelection }: TitlePi
   } else if (!titles) {
     content = <LoadingDotsArea />
   } else {
-    const layout = makeLayout()
-      .map(group =>
-        group
-          .map(row => ({
-            ...row,
-            // Titles handed out by hand aren't something a player can work toward, so they only
-            // appear once held.
-            titles: row.titles.filter(
-              d => d.requirement.kind !== 'granted' || unlockedIds.has(d.id),
-            ),
-          }))
-          .filter(row => row.titles.length > 0),
-      )
-      .filter(group => group.length > 0)
-    const shownTitles = layout.flat().flatMap(row => row.titles)
-    const unlockedCount = shownTitles.filter(d => unlockedIds.has(d.id)).length
+    const groups = groupHeldTitles(heldIds)
+    const heldTitles = groups.flatMap(g => g.titles)
+    const heldEarnable = heldTitles.filter(d => d.requirement.kind !== 'granted').length
+    const goals = getOpenProgressions(heldIds, titles.progress).slice(0, SHOWN_GOALS)
+    const undiscoveredCount = EARNABLE_COUNT - heldEarnable - goals.length
 
     content = (
-      <>
-        <Preview>
-          <PreviewText>
-            <PreviewName>{selfUser?.name}</PreviewName>
-            <PreviewTitle titleId={currentSelection} created={selfUser?.created} />
-          </PreviewText>
-          <UnlockedCount>
-            {t('titles.picker.unlockedCount', {
-              defaultValue: '{{unlocked}} / {{total}} unlocked',
-              unlocked: unlockedCount,
-              total: shownTitles.length,
-            })}
-          </UnlockedCount>
-        </Preview>
-        <div role='radiogroup' aria-label={t('titles.picker.title', 'Choose title')}>
-          {layout.map((group, i) => (
-            <Group key={i}>
-              {group.map(row => (
-                <Row key={row.titles[0].id} $wrap={!!row.wrap} $barColor={row.barColor}>
-                  {row.titles.map(definition => (
-                    <TitleChip
-                      key={definition.id}
-                      definition={definition}
-                      unlocked={unlockedIds.has(definition.id)}
-                      selected={definition.id === currentSelection}
-                      progressValues={titles.progress}
-                      created={selfUser?.created}
-                      onSelect={setSelected}
-                    />
-                  ))}
-                </Row>
+      <Columns>
+        <Column>
+          <ColumnHeader>
+            <ColumnTitle>{t('titles.picker.yourTitles', 'Your titles')}</ColumnTitle>
+            <ColumnCount>{heldTitles.length}</ColumnCount>
+          </ColumnHeader>
+          <ColumnBody ref={heldListRef}>
+            {groups.map(group => (
+              <Group key={group.id}>
+                {heldTitles.length > 1 ? (
+                  <GroupLabel>{getTitleGroupLabel(group.id, t)}</GroupLabel>
+                ) : null}
+                {group.titles.map(definition => (
+                  <HeldTitle
+                    key={definition.id}
+                    definition={definition}
+                    created={created}
+                    isEquipped={definition.id === equipped}
+                    isSelected={definition.id === shown.id}
+                    onSelect={setSelected}
+                  />
+                ))}
+              </Group>
+            ))}
+          </ColumnBody>
+        </Column>
+        {goals.length || undiscoveredCount > 0 ? (
+          <Column>
+            <ColumnHeader>
+              <ColumnTitle>{t('titles.picker.nextUp', 'Next up')}</ColumnTitle>
+            </ColumnHeader>
+            <ColumnBody>
+              {goals.map(({ next }) => (
+                <Goal
+                  key={next.id}
+                  definition={next}
+                  progressValues={titles.progress}
+                  created={created}
+                  isSelected={next.id === shown.id}
+                  onSelect={setSelected}
+                />
               ))}
-            </Group>
-          ))}
-        </div>
-      </>
+              {undiscoveredCount > 0 ? (
+                <Undiscovered>
+                  {t('titles.picker.undiscovered', {
+                    defaultValue: '{{count}} more titles to discover as you play',
+                    defaultValue_one: '{{count}} more title to discover as you play',
+                    count: undiscoveredCount,
+                  })}
+                </Undiscovered>
+              ) : null}
+            </ColumnBody>
+          </Column>
+        ) : null}
+      </Columns>
     )
   }
 
-  const buttons = [
-    <TextButton label={t('common.actions.cancel', 'Cancel')} key='cancel' onClick={onCancel} />,
-    <TextButton
-      label={t('common.actions.save', 'Save')}
-      key='save'
-      onClick={onSave}
-      disabled={!titles || isSaving}
-    />,
-  ]
+  const isHeld = heldIds.has(shown.id)
+  let state: 'equipped' | 'held' | 'locked' = 'locked'
+  if (shown.id === equipped) {
+    state = 'equipped'
+  } else if (isHeld) {
+    state = 'held'
+  }
 
   return (
     <StyledDialog
-      title={t('titles.picker.title', 'Choose title')}
-      buttons={buttons}
+      title={t('titles.picker.title', 'Choose a title')}
       onCancel={onCancel}
-      showCloseButton={true}>
+      bare={true}
+      testName='title-picker'>
+      <TitleShowcase
+        definition={shown}
+        unlockedAt={unlockTimes.get(shown.id)}
+        progress={
+          titles && !isHeld ? getCountedProgress(shown.requirement, titles.progress) : undefined
+        }
+        created={created}
+        state={state}
+        isSaving={isSaving}
+        onEquip={onEquip}
+        onClose={onCancel}
+      />
       {content}
     </StyledDialog>
   )

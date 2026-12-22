@@ -1,7 +1,16 @@
 import { TFunction } from 'i18next'
-import { ProgressMetric } from '../../common/progress'
-import { isTitleId, TitleDefinition, TitleDivision, TitleId } from '../../common/titles'
-import { listFormat, numberFormat } from '../i18n/locale-formats'
+import { useTranslation } from 'react-i18next'
+import { ProgressMetric, ProgressValues } from '../../common/progress'
+import {
+  getTitleProgress,
+  isTitleId,
+  TitleDefinition,
+  TitleDivision,
+  TitleId,
+  TitleProgress,
+  TitleRequirement,
+} from '../../common/titles'
+import { listFormat, numberFormat, useFormat } from '../i18n/locale-formats'
 
 const HOUR_MS = 60 * 60 * 1000
 
@@ -165,26 +174,6 @@ export function getTitleName(id: string, t: TFunction, created?: number): string
 /** Whether `value` is a `TitleDivision`, which `peakDivision` progress values should always be. */
 export function isTitleDivision(value: number): value is TitleDivision {
   return Number.isInteger(value) && value >= TitleDivision.Bronze && value <= TitleDivision.Champion
-}
-
-export function getDivisionName(division: TitleDivision, t: TFunction): string {
-  switch (division) {
-    case TitleDivision.Bronze:
-      return t('titles.divisions.bronze', 'Bronze')
-    case TitleDivision.Silver:
-      return t('titles.divisions.silver', 'Silver')
-    case TitleDivision.Gold:
-      return t('titles.divisions.gold', 'Gold')
-    case TitleDivision.Platinum:
-      return t('titles.divisions.platinum', 'Platinum')
-    case TitleDivision.Diamond:
-      return t('titles.divisions.diamond', 'Diamond')
-    case TitleDivision.Champion:
-      return t('titles.divisions.champion', 'Champion')
-    default:
-      division satisfies never
-      return ''
-  }
 }
 
 function getDivisionRequirement(division: TitleDivision, t: TFunction): string {
@@ -412,4 +401,44 @@ export function getTitleRequirement(
       requirement satisfies never
       return ''
   }
+}
+
+/**
+ * Returns progress toward a requirement in the units its description uses, or `undefined` if
+ * counting it says nothing the description doesn't: a division isn't a count, and neither is
+ * something that only has to happen once.
+ */
+export function getCountedProgress(
+  requirement: TitleRequirement,
+  values: Readonly<ProgressValues>,
+): TitleProgress | undefined {
+  const progress = getTitleProgress(requirement, values)
+  if (!progress || progress.target === 1) {
+    return undefined
+  }
+  if (requirement.kind === 'atLeast') {
+    if (requirement.metric === 'peakDivision') {
+      return undefined
+    }
+    if (requirement.metric === 'msPlayed') {
+      return {
+        current: Math.floor(progress.current / HOUR_MS),
+        target: progress.target / HOUR_MS,
+      }
+    }
+  }
+  return progress
+}
+
+/** Returns counted progress as text, e.g. "88 / 100". */
+export function useTitleProgressText(progress: TitleProgress | undefined): string | undefined {
+  const { t } = useTranslation()
+  const formatter = useFormat(countFormat)
+  return progress
+    ? t('titles.picker.progress', {
+        defaultValue: '{{current}} / {{target}}',
+        current: formatter.format(progress.current),
+        target: formatter.format(progress.target),
+      })
+    : undefined
 }

@@ -49,10 +49,10 @@ export function TitleUnlockedNotificationUi({
   // highest tier.
   const newestTitle = knownIds.at(-1)
 
-  const viewAllButton = (
+  const viewTitlesButton = (
     <TextButton
       key='view'
-      label={t('titles.notifications.viewAll', 'View all titles')}
+      label={t('titles.notifications.viewTitles', 'View titles')}
       onClick={() => dispatch(openTitlePicker(newestTitle))}
     />
   )
@@ -65,7 +65,7 @@ export function TitleUnlockedNotificationUi({
         read={read}
         icon={<ColoredIcon />}
         text={t('titles.notifications.unlockedUnknown', 'You unlocked a new title')}
-        actions={[viewAllButton]}
+        actions={[viewTitlesButton]}
       />
     )
   }
@@ -112,7 +112,7 @@ export function TitleUnlockedNotificationUi({
                 }}
               />,
             ]
-          : [viewAllButton]
+          : [viewTitlesButton]
       }
     />
   )
@@ -150,7 +150,7 @@ export function TitlesIntroducedNotificationUi({
       actions={[
         <TextButton
           key='view'
-          label={t('titles.notifications.viewAll', 'View all titles')}
+          label={t('titles.notifications.viewTitles', 'View titles')}
           onClick={() => dispatch(openTitlePicker())}
         />,
       ]}

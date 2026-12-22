@@ -3703,13 +3703,11 @@
     "support": "Support"
   },
   "titles": {
-    "divisions": {
-      "bronze": "Bronze",
-      "champion": "Champion",
-      "diamond": "Diamond",
-      "gold": "Gold",
-      "platinum": "Platinum",
-      "silver": "Silver"
+    "groups": {
+      "competition": "Ladder and leagues",
+      "milestones": "Milestones",
+      "modes": "Game modes",
+      "special": "Special"
     },
     "menu": {
       "changeTitle": "Change title"
@@ -3790,19 +3788,21 @@
       "unlocked_one": "New title unlocked:",
       "unlocked_other": "New titles unlocked:",
       "unlockedUnknown": "You unlocked a new title",
-      "viewAll": "View all titles"
+      "viewTitles": "View titles"
     },
     "picker": {
-      "bestDivision": "Your best so far: {{division}}",
+      "equip": "Equip title",
+      "equipped": "Equipped",
       "loadError": "There was a problem loading your titles.",
+      "nextUp": "Next up",
+      "notEarned": "Not earned yet",
       "progress": "{{current}} / {{target}}",
       "saveError": "There was a problem changing your title",
-      "secret": "Secret",
-      "secretHint": "Keep playing to discover this one.",
-      "secretName": "???",
-      "title": "Choose title",
-      "unlocked": "Unlocked",
-      "unlockedCount": "{{unlocked}} / {{total}} unlocked"
+      "title": "Choose a title",
+      "undiscovered_one": "{{count}} more title to discover as you play",
+      "undiscovered_other": "{{count}} more titles to discover as you play",
+      "unlockedOn": "Unlocked {{date}}",
+      "yourTitles": "Your titles"
     },
     "requirements": {
       "administrator": "A ShieldBattery administrator",

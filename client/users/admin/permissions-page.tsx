@@ -179,6 +179,11 @@ const EarnedTitlesList = styled.ul`
   max-width: 600px;
   margin: 0;
   padding: 0;
+
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+
   list-style: none;
 `
 

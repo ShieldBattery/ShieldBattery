@@ -3831,13 +3831,11 @@
     "support": "Поддержать"
   },
   "titles": {
-    "divisions": {
-      "bronze": "Бронза",
-      "champion": "Чемпион",
-      "diamond": "Алмаз",
-      "gold": "Золото",
-      "platinum": "Платина",
-      "silver": "Серебро"
+    "groups": {
+      "competition": "Рейтинг и лиги",
+      "milestones": "Достижения",
+      "modes": "Режимы игры",
+      "special": "Особые"
     },
     "menu": {
       "changeTitle": "Сменить титул"
@@ -3922,19 +3920,23 @@
       "unlocked_many": "Новые титулы:",
       "unlocked_other": "Новые титулы:",
       "unlockedUnknown": "Вы открыли новый титул",
-      "viewAll": "Все титулы"
+      "viewTitles": "Посмотреть титулы"
     },
     "picker": {
-      "bestDivision": "Ваш лучший результат: {{division}}",
+      "equip": "Выбрать титул",
+      "equipped": "Выбран",
       "loadError": "Не удалось загрузить титулы.",
+      "nextUp": "Ближайшие цели",
+      "notEarned": "Ещё не получен",
       "progress": "{{current}} / {{target}}",
       "saveError": "Не удалось сменить титул",
-      "secret": "Секретный титул",
-      "secretHint": "Продолжайте играть, чтобы узнать.",
-      "secretName": "???",
       "title": "Выбор титула",
-      "unlocked": "Открыт",
-      "unlockedCount": "Открыто: {{unlocked}} из {{total}}"
+      "undiscovered_one": "Ещё {{count}} титул ждёт вас в игре",
+      "undiscovered_few": "Ещё {{count}} титула ждут вас в игре",
+      "undiscovered_many": "Ещё {{count}} титулов ждут вас в игре",
+      "undiscovered_other": "Ещё {{count}} титула ждут вас в игре",
+      "unlockedOn": "Открыт: {{date}}",
+      "yourTitles": "Ваши титулы"
     },
     "requirements": {
       "administrator": "Администратор ShieldBattery",

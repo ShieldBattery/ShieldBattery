@@ -3767,13 +3767,11 @@
     "support": "Apoyar"
   },
   "titles": {
-    "divisions": {
-      "bronze": "Bronce",
-      "champion": "Campeón",
-      "diamond": "Diamante",
-      "gold": "Oro",
-      "platinum": "Platino",
-      "silver": "Plata"
+    "groups": {
+      "competition": "Clasificatoria y ligas",
+      "milestones": "Hitos",
+      "modes": "Modos de juego",
+      "special": "Especiales"
     },
     "menu": {
       "changeTitle": "Cambiar título"
@@ -3856,19 +3854,22 @@
       "unlocked_many": "Nuevos títulos desbloqueados:",
       "unlocked_other": "Nuevos títulos desbloqueados:",
       "unlockedUnknown": "Desbloqueaste un título nuevo",
-      "viewAll": "Ver todos los títulos"
+      "viewTitles": "Ver títulos"
     },
     "picker": {
-      "bestDivision": "Tu mejor marca: {{division}}",
+      "equip": "Equipar título",
+      "equipped": "Equipado",
       "loadError": "No se pudieron cargar tus títulos.",
+      "nextUp": "Próximos objetivos",
+      "notEarned": "Aún sin conseguir",
       "progress": "{{current}} / {{target}}",
       "saveError": "No se pudo cambiar tu título",
-      "secret": "Secreto",
-      "secretHint": "Sigue jugando para descubrirlo.",
-      "secretName": "???",
       "title": "Elegir título",
-      "unlocked": "Desbloqueado",
-      "unlockedCount": "{{unlocked}} / {{total}} desbloqueados"
+      "undiscovered_one": "Queda {{count}} título más por descubrir jugando",
+      "undiscovered_many": "Quedan {{count}} de títulos más por descubrir jugando",
+      "undiscovered_other": "Quedan {{count}} títulos más por descubrir jugando",
+      "unlockedOn": "Desbloqueado: {{date}}",
+      "yourTitles": "Tus títulos"
     },
     "requirements": {
       "administrator": "Administrador de ShieldBattery",

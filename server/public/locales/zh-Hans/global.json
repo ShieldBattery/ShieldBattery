@@ -3639,13 +3639,11 @@
     "support": "赞助"
   },
   "titles": {
-    "divisions": {
-      "bronze": "青铜",
-      "champion": "冠军",
-      "diamond": "钻石",
-      "gold": "黄金",
-      "platinum": "白金",
-      "silver": "白银"
+    "groups": {
+      "competition": "天梯与联赛",
+      "milestones": "里程碑",
+      "modes": "游戏模式",
+      "special": "特殊"
     },
     "menu": {
       "changeTitle": "更改称号"
@@ -3724,19 +3722,20 @@
       "introduced_other": "称号上线了！您之前的对局已解锁 {{number}} 个称号。",
       "unlocked_other": "解锁新称号：",
       "unlockedUnknown": "您解锁了一个新称号",
-      "viewAll": "查看全部称号"
+      "viewTitles": "查看称号"
     },
     "picker": {
-      "bestDivision": "目前最佳：{{division}}",
+      "equip": "佩戴称号",
+      "equipped": "已佩戴",
       "loadError": "无法加载您的称号。",
+      "nextUp": "下一个目标",
+      "notEarned": "尚未获得",
       "progress": "{{current}} / {{target}}",
       "saveError": "无法更改称号",
-      "secret": "隐藏称号",
-      "secretHint": "继续游戏，揭开这个称号。",
-      "secretName": "???",
       "title": "选择称号",
-      "unlocked": "已解锁",
-      "unlockedCount": "已解锁 {{unlocked}} / {{total}}"
+      "undiscovered_other": "还有 {{count}} 个称号等你在游戏中发现",
+      "unlockedOn": "解锁日期：{{date}}",
+      "yourTitles": "你的称号"
     },
     "requirements": {
       "administrator": "ShieldBattery 管理员",

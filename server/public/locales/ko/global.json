@@ -3639,13 +3639,11 @@
     "support": "후원하기"
   },
   "titles": {
-    "divisions": {
-      "bronze": "브론즈",
-      "champion": "챔피언",
-      "diamond": "다이아몬드",
-      "gold": "골드",
-      "platinum": "플래티넘",
-      "silver": "실버"
+    "groups": {
+      "competition": "래더 및 리그",
+      "milestones": "이정표",
+      "modes": "게임 모드",
+      "special": "특별"
     },
     "menu": {
       "changeTitle": "칭호 변경"
@@ -3724,19 +3722,20 @@
       "introduced_other": "칭호가 추가되었습니다! 지금까지의 게임으로 이미 {{number}}개를 획득했습니다.",
       "unlocked_other": "새 칭호 획득:",
       "unlockedUnknown": "새 칭호를 획득했습니다",
-      "viewAll": "모든 칭호 보기"
+      "viewTitles": "칭호 보기"
     },
     "picker": {
-      "bestDivision": "최고 기록: {{division}}",
+      "equip": "칭호 장착",
+      "equipped": "장착 중",
       "loadError": "칭호를 불러오지 못했습니다.",
+      "nextUp": "다음 목표",
+      "notEarned": "아직 획득하지 못함",
       "progress": "{{current}} / {{target}}",
       "saveError": "칭호를 변경하지 못했습니다",
-      "secret": "비밀 칭호",
-      "secretHint": "계속 플레이하면 알 수 있습니다.",
-      "secretName": "???",
       "title": "칭호 선택",
-      "unlocked": "획득함",
-      "unlockedCount": "{{unlocked}} / {{total}} 획득"
+      "undiscovered_other": "플레이하면서 발견할 칭호가 {{count}}개 더 있습니다",
+      "unlockedOn": "획득일: {{date}}",
+      "yourTitles": "내 칭호"
     },
     "requirements": {
       "administrator": "ShieldBattery 운영자",

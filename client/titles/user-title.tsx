@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import styled, { css } from 'styled-components'
 import { MatchmakingDivision } from '../../common/matchmaking'
+import { RaceChar } from '../../common/races'
 import {
   DEFAULT_TITLE_ID,
   getTitleDefinition,
@@ -8,6 +9,7 @@ import {
   TitleDivision,
   TitleRequirement,
   TitleTone,
+  TitleTrack,
 } from '../../common/titles'
 import { useFormatLocale } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
@@ -25,11 +27,11 @@ const TONE_COLORS: Readonly<Record<TitleTone, string | undefined>> = {
   [TitleTone.Staff]: 'var(--theme-amber)',
 }
 
-export function getTitleToneColor(tone: TitleTone): string | undefined {
+function getTitleToneColor(tone: TitleTone): string | undefined {
   return TONE_COLORS[tone]
 }
 
-const TITLE_DIVISION_ICONS: Readonly<Record<TitleDivision, MatchmakingDivision>> = {
+export const TITLE_DIVISION_ICONS: Readonly<Record<TitleDivision, MatchmakingDivision>> = {
   [TitleDivision.Bronze]: MatchmakingDivision.Bronze1,
   [TitleDivision.Silver]: MatchmakingDivision.Silver1,
   [TitleDivision.Gold]: MatchmakingDivision.Gold1,
@@ -45,6 +47,18 @@ export function getRequiredDivision(requirement: TitleRequirement): TitleDivisio
     isTitleDivision(requirement.value)
     ? requirement.value
     : undefined
+}
+
+const TRACK_RACES: Partial<Record<TitleTrack, RaceChar>> = {
+  [TitleTrack.Protoss]: 'p',
+  [TitleTrack.Terran]: 't',
+  [TitleTrack.Zerg]: 'z',
+  [TitleTrack.Random]: 'r',
+}
+
+/** Returns the race a title is earned with, if it's for one in particular. */
+export function getTitleRace({ track }: TitleDefinition): RaceChar | undefined {
+  return TRACK_RACES[track]
 }
 
 const Root = styled.span<{ $color?: string }>`
@@ -84,7 +98,7 @@ const RankBadge = styled(DivisionIcon)`
  * is close to the Protoss and Random race colors), and the division's badge for rank titles (whose
  * division colors are close to the race colors).
  */
-export function TitleIcon({ definition }: { definition: TitleDefinition }) {
+function TitleIcon({ definition }: { definition: TitleDefinition }) {
   if (definition.tone === TitleTone.Staff) {
     return <StaffIcon />
   }
