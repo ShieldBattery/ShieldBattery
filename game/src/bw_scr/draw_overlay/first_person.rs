@@ -168,9 +168,8 @@ impl OverlayState {
                 }
             }
             if let Some(minimap) = &minimap {
-                let (start, end) = outline.on_map;
-                painter.with_clip_rect(minimap.area).rect_stroke(
-                    Rect::from_two_pos(minimap.screen_point(start), minimap.screen_point(end)),
+                painter.rect_stroke(
+                    minimap.view_rect(outline.on_map),
                     0.0,
                     Stroke::new(1.0, outline.color),
                     egui::StrokeKind::Inside,

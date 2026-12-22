@@ -495,6 +495,16 @@ impl MinimapMap {
         )
     }
 
+    /// Where on the screen the minimap shows a view with the corners `start` and `end` on the map,
+    /// in map pixels.
+    ///
+    /// The game lets a view scroll past the map's bottom edge, to bring the bottom of the map out
+    /// from under the console. As with SC:R's own box of the viewer's view, the bottom side then
+    /// stays at the map's edge and only the top side moves further down.
+    fn view_rect(&self, (start, end): ((f32, f32), (f32, f32))) -> Rect {
+        Rect::from_two_pos(self.screen_point(start), self.screen_point(end)).intersect(self.area)
+    }
+
     /// The place on the map the minimap shows at `point` of the screen, kept to the map.
     fn map_point(&self, point: Pos2) -> bw::Point {
         let across = |at: f32, from: f32, to: f32, span: u32| {
@@ -2685,6 +2695,24 @@ mod tests {
             let top = 348.0 * screen.points_per_dialog_unit() * screen.pixels_per_point;
             assert!((top - 783.0).abs() < 0.001, "{top} at {percent}%");
         }
+    }
+
+    #[test]
+    fn a_view_past_the_bottom_of_the_map_is_shown_ending_at_the_maps_edge() {
+        let place = MinimapPlace {
+            rect: egui::Rect::from_min_size(pos2(10.0, 500.0), egui::vec2(256.0, 256.0)),
+            is_the_map: true,
+        };
+        let minimap = MinimapMap::shown_at(place, 4096, 4096).unwrap();
+        assert_eq!(
+            minimap.view_rect(((1024.0, 3680.0), (1872.0, 4160.0))),
+            egui::Rect::from_min_max(pos2(74.0, 730.0), pos2(127.0, 756.0))
+        );
+        // A view inside the map keeps its full height.
+        assert_eq!(
+            minimap.view_rect(((1024.0, 1600.0), (1872.0, 2080.0))),
+            egui::Rect::from_min_max(pos2(74.0, 600.0), pos2(127.0, 630.0))
+        );
     }
 
     #[test]
