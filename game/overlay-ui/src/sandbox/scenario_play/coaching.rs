@@ -218,10 +218,10 @@ fn key_prompt(ctx: &Context, key: &str, ink: egui::Color32, shown: f32) {
         ],
         Stroke::new(2.0, ink),
     );
-    painter.galley(
+    text::paint(
+        &painter,
         rect.center() - galley.size() * 0.5 - vec2(0.0, 1.0),
         galley,
-        spec.color,
     );
 }
 
@@ -339,7 +339,8 @@ fn paint_callout(
     ));
     let spec = caption_spec();
     let galley = spec.layout(ctx, spec.job_wrapped(caption, CAPTION_WIDTH));
-    painter.galley_with_override_text_color(
+    text::paint_tinted(
+        painter,
         rect.min + CALLOUT_PAD,
         galley,
         theme::alpha(spec.color, shown),

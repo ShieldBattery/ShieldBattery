@@ -195,7 +195,7 @@ fn paint_ghost(ui: &Ui, view: &SandboxView, palette: &Palette, unit_id: u16, at:
         Stroke::new(theme::HAIRLINE, theme::alpha(BLUE80, 0.6)),
         StrokeKind::Inside,
     ));
-    painter.galley(pill.min + vec2(8.0, 3.0), galley, spec.color);
+    text::paint(painter, pill.min + vec2(8.0, 3.0), galley);
 }
 
 /// Draws the box an erase is being dragged out as, with how many units it holds over it.
@@ -233,11 +233,7 @@ fn paint_erase_box(ui: &Ui, view: &SandboxView, rect: Rect) {
         Stroke::new(theme::HAIRLINE, theme::alpha(theme::TEXT_NEGATIVE, 0.6)),
         StrokeKind::Inside,
     ));
-    painter.galley(
-        tag.center() - galley.size() * 0.5,
-        galley,
-        theme::TEXT_NEGATIVE,
-    );
+    text::paint(painter, tag.center() - galley.size() * 0.5, galley);
 }
 
 /// What the pointer's label says over the map while `tool` is in use in Edit, where the tool
@@ -296,5 +292,5 @@ pub(super) fn cursor_label(ctx: &Context, label: &str, panels: &[Rect]) {
         Stroke::new(theme::HAIRLINE, theme::alpha(BLUE80, 0.45)),
         StrokeKind::Inside,
     ));
-    painter.galley(rect.min + vec2(8.0, 4.0), galley, spec.color);
+    text::paint(&painter, rect.min + vec2(8.0, 4.0), galley);
 }

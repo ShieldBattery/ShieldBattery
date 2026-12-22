@@ -834,7 +834,7 @@ fn draw_practise_button(
                 rect.left() + PRACTISE_PAD * 2.0 + PRACTISE_ICON,
                 rect.center().y - galley.size().y * 0.5,
             );
-            ui.painter().galley(at, galley, color);
+            text::paint(ui.painter(), at, galley);
         }
     });
     if available && response.clicked() {

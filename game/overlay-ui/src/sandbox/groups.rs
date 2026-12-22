@@ -362,10 +362,10 @@ fn group_row(ui: &mut Ui, at: GroupAt, group: &DraftGroupView) -> egui::Response
     let counts_spec = text::body(12.5, BodyWeight::Regular).with_color(theme::TEXT_DIM);
     let counts = counts_spec.galley(ui, &counts(group));
     let top = rect.top() + 6.0;
-    ui.painter().galley(
+    text::paint(
+        ui.painter(),
         pos2(right - counts.size().x, top),
         counts.clone(),
-        counts_spec.color,
     );
     let name_spec = text::body(14.0, BodyWeight::Medium).with_color(color);
     let name = name_spec.layout(
@@ -373,11 +373,11 @@ fn group_row(ui: &mut Ui, at: GroupAt, group: &DraftGroupView) -> egui::Response
         name_spec.job_truncated(&group.name, right - counts.size().x - 8.0 - left),
     );
     let cut = name.elided || summary_galley.elided;
-    ui.painter().galley(pos2(left, top), name, name_spec.color);
-    ui.painter().galley(
+    text::paint(ui.painter(), pos2(left, top), name);
+    text::paint(
+        ui.painter(),
         pos2(left, rect.bottom() - 6.0 - summary_galley.size().y),
         summary_galley,
-        summary_spec.color,
     );
     if cut {
         hint(ui, &response, &group.name, Some(&summary), &[]);
@@ -1067,10 +1067,10 @@ pub(super) fn strip(
                 ui.allocate_exact_size(vec2(name_width, HEIGHT), Sense::hover());
             let name_spec = text::body(13.0, BodyWeight::Semibold);
             let name = name_spec.layout(ui.ctx(), name_spec.job_truncated(&group.name, name_width));
-            ui.painter().galley(
+            text::paint(
+                ui.painter(),
                 pos2(name_rect.left(), name_rect.center().y - name.size().y * 0.5),
                 name,
-                name_spec.color,
             );
             let title = tr!(
                 "sandbox.groupStripTitle",
@@ -1338,7 +1338,7 @@ fn paint_point(ctx: &Context, painter: &Painter, at: Pos2, label: &str) {
         Stroke::new(theme::HAIRLINE, theme::alpha(BLUE80, 0.6)),
         StrokeKind::Inside,
     ));
-    painter.galley(pill.min + vec2(6.0, 2.0), galley, spec.color);
+    text::paint(painter, pill.min + vec2(6.0, 2.0), galley);
 }
 
 /// The pointer's label over the map while a group is open in Select: how its orders are given.

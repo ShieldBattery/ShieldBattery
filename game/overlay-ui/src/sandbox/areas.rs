@@ -136,7 +136,7 @@ fn paint_area_on(
     let galley = spec.layout(ctx, spec.job(name));
     let tab = Rect::from_min_size(rect.min, galley.size() + vec2(10.0, 4.0));
     painter.rect_filled(tab, 0.0, theme::alpha(BLUE10, 0.85));
-    painter.galley(tab.min + vec2(5.0, 2.0), galley, spec.color);
+    text::paint(painter, tab.min + vec2(5.0, 2.0), galley);
 }
 
 /// The Areas tool's inspector: every area with its name to type over and a way to remove it.

@@ -263,10 +263,10 @@ fn header(ui: &mut Ui, session: &SessionView, compared: bool, content: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(content, 18.0), Sense::hover());
     let spec = text::panel_title();
     let galley = spec.galley(ui, &title);
-    ui.painter().galley(
+    text::paint(
+        ui.painter(),
         pos2(rect.left(), rect.center().y - galley.size().y * 0.5),
         galley,
-        spec.color,
     );
     if compared {
         let label = text::column_label();
@@ -279,13 +279,13 @@ fn header(ui: &mut Ui, session: &SessionView, compared: bool, content: f32) {
         {
             let right = rect.right() - (1 - index) as f32 * COLUMN;
             let galley = label.galley(ui, name);
-            ui.painter().galley(
+            text::paint(
+                ui.painter(),
                 pos2(
                     right - galley.size().x,
                     rect.center().y - galley.size().y * 0.5,
                 ),
                 galley,
-                label.color,
             );
         }
     }
@@ -323,23 +323,23 @@ fn headline_rows(
     };
     let room = content - 4.0 - COLUMN * columns.len() as f32;
     let label = label_spec.layout(ui.ctx(), label_spec.job_truncated(&headline.name(), room));
-    ui.painter().galley(
+    text::paint(
+        ui.painter(),
         pos2(rect.left(), rect.center().y - label.size().y * 0.5),
         label,
-        label_spec.color,
     );
     let count = columns.len();
     for (index, value) in columns.iter().enumerate() {
         let right = rect.right() - (count - 1 - index) as f32 * COLUMN;
         let spec = text::numeral_strong(17.0);
         let galley = spec.galley(ui, &headline.format(*value));
-        ui.painter().galley(
+        text::paint(
+            ui.painter(),
             pos2(
                 right - galley.size().x,
                 rect.center().y - galley.size().y * 0.5,
             ),
             galley,
-            spec.color,
         );
     }
     if compared && count == 2 {
@@ -395,18 +395,18 @@ fn goal_row(ui: &mut Ui, goal: &GoalView, content: f32) {
     let room = content - 20.0 - counter.size().x - 8.0;
     let label = label_spec.layout(ui.ctx(), label_spec.job_truncated(&goal_label(goal), room));
     let painter = ui.painter();
-    painter.galley(
+    text::paint(
+        painter,
         pos2(rect.left() + 20.0, rect.center().y - label.size().y * 0.5),
         label,
-        label_spec.color,
     );
-    painter.galley(
+    text::paint(
+        painter,
         pos2(
             rect.right() - counter.size().x,
             rect.center().y - counter.size().y * 0.5,
         ),
         counter,
-        theme::TEXT_PRIMARY,
     );
 }
 
@@ -417,10 +417,10 @@ fn compared_row(ui: &mut Ui, you: &GoalView, reference: &GoalView, content: f32)
     let label_spec = text::body(13.5, BodyWeight::Medium);
     let room = content - 20.0 - COLUMN * 2.0 - 4.0;
     let label = label_spec.layout(ui.ctx(), label_spec.job_truncated(&goal_label(you), room));
-    ui.painter().galley(
+    text::paint(
+        ui.painter(),
         pos2(rect.left() + 20.0, rect.center().y - label.size().y * 0.5),
         label,
-        label_spec.color,
     );
     for (index, goal) in [you, reference].into_iter().enumerate() {
         let right = rect.right() - (1 - index) as f32 * COLUMN;
@@ -430,13 +430,13 @@ fn compared_row(ui: &mut Ui, you: &GoalView, reference: &GoalView, content: f32)
         };
         let spec = text::numeral_strong(17.0).with_color(goal_color(goal.state));
         let galley = spec.galley(ui, &value);
-        ui.painter().galley(
+        text::paint(
+            ui.painter(),
             pos2(
                 right - galley.size().x,
                 rect.center().y - galley.size().y * 0.5,
             ),
             galley,
-            spec.color,
         );
     }
 }
@@ -468,18 +468,18 @@ pub(super) fn result_row(ui: &mut Ui, goal: &GoalView, content: f32) {
     let room = content - 20.0 - counter.size().x - 12.0;
     let label = label_spec.layout(ui.ctx(), label_spec.job_truncated(&goal_label(goal), room));
     let painter = ui.painter();
-    painter.galley(
+    text::paint(
+        painter,
         pos2(rect.left() + 20.0, rect.center().y - label.size().y * 0.5),
         label,
-        label_spec.color,
     );
-    painter.galley(
+    text::paint(
+        painter,
         pos2(
             rect.right() - counter.size().x,
             rect.center().y - counter.size().y * 0.5,
         ),
         counter,
-        theme::TEXT_PRIMARY,
     );
 }
 
@@ -506,10 +506,10 @@ pub(super) fn rules(ui: &mut Ui, goals: &[GoalView], content: f32) {
             painter.circle_filled(pos2(rect.left() + 4.0, rect.center().y), 3.0, color);
             let spec = text::body(15.0, BodyWeight::Medium);
             let galley = spec.layout(ui.ctx(), spec.job_truncated(&rule_of(goal), content - 16.0));
-            painter.galley(
+            text::paint(
+                painter,
                 pos2(rect.left() + 16.0, rect.center().y - galley.size().y * 0.5),
                 galley,
-                spec.color,
             );
         }
     }

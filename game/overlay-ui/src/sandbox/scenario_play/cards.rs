@@ -486,10 +486,10 @@ fn history_bars(ui: &mut Ui, history: &[AttemptView], last: u32, content: f32) {
         let number = first + i as u32;
         if number > 0 {
             let galley = label_spec.galley(ui, &number.to_string());
-            ui.painter().galley(
+            text::paint(
+                ui.painter(),
                 pos2(full.center().x - galley.size().x * 0.5, full.bottom() + 2.0),
                 galley,
-                label_spec.color,
             );
         }
     }

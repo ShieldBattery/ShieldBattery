@@ -642,10 +642,10 @@ fn summary_row(ui: &mut Ui, id: Id, icon: Icon, label: &str, value: &str) -> Res
     );
     let label_spec = text::body(14.0, BodyWeight::Medium).with_color(color);
     let label = label_spec.galley(ui, label);
-    ui.painter().galley(
+    text::paint(
+        ui.painter(),
         pos2(rect.left() + 34.0, rect.center().y - label.size().y * 0.5),
         label,
-        label_spec.color,
     );
     let value_spec = text::body(13.0, BodyWeight::Regular).with_color(theme::TEXT_DIM);
     let value = value_spec.galley(ui, value);
@@ -658,13 +658,13 @@ fn summary_row(ui: &mut Ui, id: Id, icon: Icon, label: &str, value: &str) -> Res
         ],
         Stroke::new(1.4, color),
     ));
-    ui.painter().galley(
+    text::paint(
+        ui.painter(),
         pos2(
             rect.right() - 26.0 - value.size().x,
             rect.center().y - value.size().y * 0.5,
         ),
         value,
-        value_spec.color,
     );
     response
 }
@@ -1281,10 +1281,10 @@ fn stepper_row_sized(
         if galley.elided {
             hint(ui, &response, label, None, &[]);
         }
-        ui.painter().galley(
+        text::paint(
+            ui.painter(),
             pos2(x, rect.center().y - galley.size().y * 0.5),
             galley,
-            spec.color,
         );
         ui.push_id(id, |ui| {
             widgets::stepper(ui, value, vec2(LEVELS_STEPPER, height))
@@ -1332,10 +1332,10 @@ fn goal_row(
             ui.painter()
                 .rect_filled(swatch, theme::radius(2), view.player_color(owner));
         }
-        ui.painter().galley(
+        text::paint(
+            ui.painter(),
             pos2(x, rect.center().y - galley.size().y * 0.5),
             galley,
-            spec.color,
         );
         if cut || goal.owner.is_some() {
             let owner = goal.owner.map(|x| view.player_name(x));

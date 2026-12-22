@@ -438,10 +438,10 @@ pub(super) fn choice_chip(
     });
     let job = spec.job_truncated(label, rect.right() - 6.0 - x);
     let galley = spec.layout(ui.ctx(), job);
-    ui.painter().galley(
+    text::paint(
+        ui.painter(),
         pos2(x, rect.center().y - galley.size().y * 0.5),
         galley,
-        spec.color,
     );
     response
 }
@@ -531,10 +531,10 @@ fn scenario(
                 true => x,
                 false => x - galley.size().x,
             };
-            ui.painter().galley(
+            text::paint(
+                ui.painter(),
                 pos2(left, rect.center().y - galley.size().y * 0.5),
                 galley,
-                spec.color,
             );
         }
     });
@@ -874,8 +874,7 @@ pub(super) fn unit_grid(
                 };
                 let spec = text::body(12.0, BodyWeight::Medium).with_color(theme::TEXT_SECONDARY);
                 let galley = spec.galley(ui, &short);
-                ui.painter()
-                    .galley(tile.center() - galley.size() * 0.5, galley, spec.color);
+                text::paint(ui.painter(), tile.center() - galley.size() * 0.5, galley);
             }
         }
         if let Some(unit) = unit {

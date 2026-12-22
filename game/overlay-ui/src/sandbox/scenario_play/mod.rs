@@ -542,7 +542,7 @@ fn scenario_name(ui: &mut Ui, view: &SandboxView, compact: bool) {
     let galley = spec.layout(ui.ctx(), spec.job_truncated(&name, width));
     let truncated = galley.size().x >= width - 1.0;
     let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::hover());
-    ui.painter().galley(rect.min, galley, spec.color);
+    text::paint(ui.painter(), rect.min, galley);
     if truncated {
         hint(ui, &response, &name, None, &[]);
     }
@@ -588,7 +588,8 @@ fn mode_pill(ui: &mut Ui, mode: ScenarioMode, compact: bool) {
         icon,
         text_color,
     );
-    painter.galley_with_override_text_color(
+    text::paint_tinted(
+        painter,
         pos2(
             left + icon_size + gap,
             rect.center().y - galley.size().y * 0.5,
@@ -1000,7 +1001,8 @@ fn run_switch(ui: &mut Ui, shown: Option<RunShown>, compact: bool) -> bool {
             false => theme::TEXT_SECONDARY,
         };
         let galley = spec.galley(ui, label);
-        ui.painter().galley_with_override_text_color(
+        text::paint_tinted(
+            ui.painter(),
             half.center() - galley.size() * 0.5,
             galley,
             color,
@@ -1031,11 +1033,11 @@ fn stacked(ui: &mut Ui, label: &str, value: &str, min_width: f32) {
     let width = label.size().x.max(value.size().x).max(min_width);
     let (rect, _) = ui.allocate_exact_size(vec2(width, BAR_HEIGHT), Sense::hover());
     let painter = ui.painter();
-    painter.galley(pos2(rect.left(), rect.top()), label, label_spec.color);
-    painter.galley(
+    text::paint(painter, pos2(rect.left(), rect.top()), label);
+    text::paint(
+        painter,
         pos2(rect.left(), rect.bottom() - value.size().y + 3.0),
         value,
-        value_spec.color,
     );
 }
 
@@ -1111,15 +1113,15 @@ fn hints_row(ui: &mut Ui, current: bool, title: &str, note: &str) -> bool {
     }
     let title_spec = text::body(14.0, BodyWeight::Semibold);
     let title = title_spec.galley(ui, title);
-    ui.painter().galley(
+    text::paint(
+        ui.painter(),
         pos2(rect.left() + 28.0, rect.top() + 4.0),
         title,
-        title_spec.color,
     );
-    ui.painter().galley(
+    text::paint(
+        ui.painter(),
         pos2(rect.left() + 28.0, rect.top() + 24.0),
         note,
-        note_spec.color,
     );
     response.clicked()
 }

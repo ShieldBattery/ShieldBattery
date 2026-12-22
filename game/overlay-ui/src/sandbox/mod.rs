@@ -1412,10 +1412,10 @@ impl SandboxUi {
                     ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
                 widgets::state_overlay(ui, &response, rect, theme::radius(theme::RADIUS_CHIP));
                 let galley = spec.galley(ui, &label);
-                ui.painter().galley(
+                text::paint(
+                    ui.painter(),
                     pos2(rect.left() + 10.0, rect.center().y - galley.size().y * 0.5),
                     galley,
-                    spec.color,
                 );
                 response.clicked()
             },
@@ -1896,7 +1896,8 @@ fn mode_switch(ui: &mut Ui, view: &SandboxView, compact: bool) -> Option<Mode> {
             color,
         );
         if let Some(galley) = galley {
-            painter.galley_with_override_text_color(
+            text::paint_tinted(
+                painter,
                 pos2(x + icon_size + gap, half.center().y - galley.size().y * 0.5),
                 galley,
                 color,
@@ -1957,12 +1958,8 @@ fn scenario_title(ui: &mut Ui, view: &SandboxView, compact: bool) {
     let top = rect.center().y - total * 0.5;
     let painter = ui.painter();
     let name_height = name.size().y;
-    painter.galley(pos2(rect.left(), top), name, name_spec.color);
-    painter.galley(
-        pos2(rect.left(), top + name_height - 2.0),
-        map,
-        map_spec.color,
-    );
+    text::paint(painter, pos2(rect.left(), top), name);
+    text::paint(painter, pos2(rect.left(), top + name_height - 2.0), map);
     if view.scenario.name.is_none() {
         hint(
             ui,
@@ -2087,7 +2084,8 @@ fn rail_button(
                 paint_icon(painter, rect.center() - vec2(0.0, 9.0), 22.0, icon, color);
                 let spec = text::body(11.5, BodyWeight::Medium).with_letter_spacing(0.4);
                 let galley = spec.galley(ui, label);
-                ui.painter().galley_with_override_text_color(
+                text::paint_tinted(
+                    ui.painter(),
                     pos2(
                         rect.center().x - galley.size().x * 0.5,
                         rect.bottom() - 7.0 - galley.size().y,
@@ -2208,7 +2206,8 @@ fn chip(ui: &mut Ui, spec: ChipSpec<'_>) -> Response {
                     spec.icon,
                     color,
                 );
-                ui.painter().galley_with_override_text_color(
+                text::paint_tinted(
+                    ui.painter(),
                     pos2(x + ICON_SIZE + gap, y - label.size().y * 0.5),
                     label,
                     color,
@@ -2268,8 +2267,7 @@ fn speed_stepper(ui: &mut Ui, view: &SandboxView) -> Option<usize> {
         let (rung, _) = ui.allocate_exact_size(vec2(RUNG_WIDTH, theme::HIT_PANEL), Sense::hover());
         let spec = text::numeral(17.0);
         let galley = spec.galley(ui, SPEED_LABELS[speed]);
-        ui.painter()
-            .galley(rung.center() - galley.size() * 0.5, galley, spec.color);
+        text::paint(ui.painter(), rung.center() - galley.size() * 0.5, galley);
         let faster = speed_end(
             ui,
             SpeedArrow::Faster,

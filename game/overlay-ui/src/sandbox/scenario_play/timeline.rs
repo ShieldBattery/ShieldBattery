@@ -101,24 +101,24 @@ fn strip(ui: &mut Ui, view: &SandboxView, session: &SessionView, width: f32) -> 
         .galley(ui, &clock(seconds(frames)));
     let label_width = 44.0;
     let (now_rect, _) = ui.allocate_exact_size(vec2(label_width, HEIGHT), Sense::hover());
-    ui.painter().galley(
+    text::paint(
+        ui.painter(),
         pos2(
             now_rect.right() - now.size().x,
             now_rect.center().y - now.size().y * 0.5,
         ),
         now,
-        time_spec.color,
     );
     let track_width = width - label_width * 2.0 - 20.0;
     let asked = track(ui, view, session, frames, track_width);
     let (total_rect, _) = ui.allocate_exact_size(vec2(label_width, HEIGHT), Sense::hover());
-    ui.painter().galley(
+    text::paint(
+        ui.painter(),
         pos2(
             total_rect.left(),
             total_rect.center().y - total.size().y * 0.5,
         ),
         total,
-        theme::TEXT_DIM,
     );
     asked
 }

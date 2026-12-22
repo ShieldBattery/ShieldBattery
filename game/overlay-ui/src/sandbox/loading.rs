@@ -61,9 +61,9 @@ pub fn loading_screen(ui: &mut Ui, backdrop: Option<SizedTexture>, map_name: &st
         |ui| widgets::tag(ui, &tr!("sandbox.tag", "Sandbox"), TagStyle::Amber),
     );
     // A centered job lays out around its origin, so the name is placed by the screen's middle.
-    ui.painter().galley(
+    text::paint(
+        ui.painter(),
         pos2(screen.center().x, tag_rect.bottom() + gap),
         name,
-        theme::TEXT_PRIMARY,
     );
 }

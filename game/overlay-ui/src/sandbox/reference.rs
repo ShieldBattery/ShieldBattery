@@ -755,10 +755,10 @@ fn moment_row(ui: &mut Ui, index: usize, moment: &DraftMomentView) -> egui::Resp
     widgets::state_overlay(ui, &response, rect, corner_radius);
     let time_spec = text::numeral(13.0).with_color(INK);
     let time = time_spec.galley(ui, &clock_of_frames(moment.frame));
-    ui.painter().galley(
+    text::paint(
+        ui.painter(),
         pos2(rect.left() + 10.0, rect.center().y - time.size().y * 0.5),
         time,
-        time_spec.color,
     );
     let caption = moment
         .caption
@@ -773,10 +773,10 @@ fn moment_row(ui: &mut Ui, index: usize, moment: &DraftMomentView) -> egui::Resp
         ui.ctx(),
         spec.job_truncated(&caption, rect.right() - 10.0 - x),
     );
-    ui.painter().galley(
+    text::paint(
+        ui.painter(),
         pos2(x, rect.center().y - galley.size().y * 0.5),
         galley,
-        spec.color,
     );
     response
 }
