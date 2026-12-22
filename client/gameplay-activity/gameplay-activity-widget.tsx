@@ -1,5 +1,4 @@
 import { atom, useAtom, useAtomValue } from 'jotai'
-import { AnimatePresence } from 'motion/react'
 import * as m from 'motion/react-m'
 import React, { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -9,6 +8,7 @@ import { useRoute } from 'wouter'
 import { slotCount, takenSlotCount } from '../../common/lobbies'
 import { urlForLobby } from '../../common/lobbies/lobby-url'
 import { useObservedDimensions } from '../dom/dimension-hooks'
+import { useIsDocumentVisible } from '../dom/document-visibility'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { isInLobby } from '../lobbies/lobby-reducer'
 import { JsonLocalStorageValue } from '../local-storage'
@@ -31,7 +31,7 @@ import { useAcceptMatch } from '../matchmaking/use-accept-match'
 import { FilledButton, IconButton, OutlinedButton, TextButton } from '../material/button'
 import { Portal } from '../material/portal'
 import { elevationPlus2 } from '../material/shadows'
-import { zIndexDialogScrim } from '../material/zindex'
+import { zIndexGameplayActivity } from '../material/zindex'
 import { MessagePreviewLine } from '../messaging/message-preview-line'
 import { CommonMessageType, CommonTextMessage } from '../messaging/message-records'
 import { push } from '../navigation/routing'
@@ -74,7 +74,7 @@ const PositioningArea = styled.div`
 
   contain: layout;
   pointer-events: none;
-  z-index: ${zIndexDialogScrim - 1};
+  z-index: ${zIndexGameplayActivity};
 `
 
 export function GameplayActivityWidget() {
@@ -163,7 +163,11 @@ export function GameplayActivityWidget() {
             '--widget-bottom': position.y.edge === 'end' ? `${position.y.offset}px` : undefined,
           } as React.CSSProperties
         }>
-        <AnimatePresence>{widget}</AnimatePresence>
+        {/*
+          Widgets leave without an exit animation. One can't finish while the document is hidden,
+          so a widget that left and came back in that time would be stuck partway through it.
+        */}
+        {widget}
       </PositioningArea>
     </Portal>
   )
@@ -281,6 +285,7 @@ function Widget({
 }: WidgetProps) {
   const [sizeRef, contentRect] = useObservedDimensions<HTMLDivElement>()
   const composedRef = useMultiplexRef(ref, sizeRef)
+  const isDocVisible = useIsDocumentVisible()
 
   const width = contentRect?.width ?? 0
   const height = contentRect?.height ?? 0
@@ -296,26 +301,20 @@ function Widget({
         } as React.CSSProperties
       }
       layout='size'
-      initial='initial'
+      // Animation frames stop while the document is hidden, so an entrance started then would leave
+      // the widget clipped away until the document is visible again.
+      initial={isDocVisible ? 'initial' : false}
       animate='animate'
-      exit='exit'
       variants={{
-        initial: { clipPath: 'circle(0% at center center)', opacity: 1, pointerEvents: 'none' },
+        initial: { clipPath: 'circle(0% at center center)', pointerEvents: 'none' },
         animate: {
           clipPath: 'circle(100% at center center)',
-          opacity: 1,
           pointerEvents: 'auto',
           transition: {
             type: 'spring',
             duration: 0.6,
             bounce: 0,
           },
-        },
-        exit: {
-          clipPath: 'circle(100% at center center)',
-          opacity: 0,
-          pointerEvents: 'none',
-          transition: { type: 'spring', duration: 0.3, bounce: 0 },
         },
       }}>
       <WidgetTitleArea
