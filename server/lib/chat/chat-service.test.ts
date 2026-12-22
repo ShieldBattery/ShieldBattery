@@ -3686,14 +3686,14 @@ describe('chat/chat-service', () => {
         expectItWorks(messageString, [], [])
       })
 
-      test('queues a chat message toward title progress', async () => {
+      test('queues the day of a chat message toward title progress', async () => {
         const messageString = 'Hello World!'
         mockTextMessage(user1, testChannel, messageString, [], [])
 
         await chatService.sendChatMessage(testChannel.id, user1.id, messageString)
 
         expect(titleProgressService.queueProgress).toHaveBeenCalledExactlyOnceWith(user1.id, {
-          chatMessages: 1,
+          lastChatDay: expect.any(Number),
         })
       })
 

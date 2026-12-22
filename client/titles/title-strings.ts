@@ -1,6 +1,6 @@
 import { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
-import { ProgressMetric, ProgressValues } from '../../common/progress'
+import { ProgressMetric, ProgressValues, UPSET_RATING_GAP } from '../../common/progress'
 import {
   getTitleProgress,
   isTitleId,
@@ -86,18 +86,18 @@ export function getTitleName(id: string, t: TFunction, created?: number): string
       return t('titles.names.tripleThreat', 'Triple Threat')
     case 'triumvirate':
       return t('titles.names.triumvirate', 'Triumvirate')
-    case 'bronzeAge':
-      return t('titles.names.bronzeAge', 'Bronze Age')
-    case 'silverBullet':
-      return t('titles.names.silverBullet', 'Silver Bullet')
-    case 'goldStandard':
-      return t('titles.names.goldStandard', 'Gold Standard')
-    case 'wentPlatinum':
-      return t('titles.names.wentPlatinum', 'Went Platinum')
+    case 'initiate':
+      return t('titles.names.initiate', 'Initiate')
+    case 'contender':
+      return t('titles.names.contender', 'Contender')
+    case 'skirmisher':
+      return t('titles.names.skirmisher', 'Skirmisher')
+    case 'tactician':
+      return t('titles.names.tactician', 'Tactician')
+    case 'virtuoso':
+      return t('titles.names.virtuoso', 'Virtuoso')
     case 'gosu':
       return t('titles.names.gosu', 'Gosu')
-    case 'bonjwa':
-      return t('titles.names.bonjwa', 'Bonjwa')
     case 'onTheBoard':
       return t('titles.names.onTheBoard', 'On the Board')
     case 'upAndComer':
@@ -108,10 +108,18 @@ export function getTitleName(id: string, t: TFunction, created?: number): string
       return t('titles.names.leagueMenace', 'League Menace')
     case 'finalBoss':
       return t('titles.names.finalBoss', 'Final Boss')
+    case 'giantKiller':
+      return t('titles.names.giantKiller', 'Giant Killer')
+    case 'cartographer':
+      return t('titles.names.cartographer', 'Cartographer')
+    case 'grandTour':
+      return t('titles.names.grandTour', 'Grand Tour')
     case 'loneWolf':
       return t('titles.names.loneWolf', 'Lone Wolf')
-    case 'dynamicDuo':
-      return t('titles.names.dynamicDuo', 'Dynamic Duo')
+    case 'gladiator':
+      return t('titles.names.gladiator', 'Gladiator')
+    case 'wingman':
+      return t('titles.names.wingman', 'Wingman')
     case 'bigGameHunter':
       return t('titles.names.bigGameHunter', 'Big Game Hunter')
     case 'freeForAllStar':
@@ -122,12 +130,14 @@ export function getTitleName(id: string, t: TFunction, created?: number): string
       return t('titles.names.freshMeat', 'Fresh Meat')
     case 'oneMoreGame':
       return t('titles.names.oneMoreGame', 'One More Game')
-    case 'ladderRat':
-      return t('titles.names.ladderRat', 'Ladder Rat')
+    case 'battleTested':
+      return t('titles.names.battleTested', 'Battle-Tested')
     case 'ggNoRe':
       return t('titles.names.ggNoRe', 'gg no re')
-    case 'broodWarDemigod':
-      return t('titles.names.broodWarDemigod', 'Brood War Demigod')
+    case 'oldHabits':
+      return t('titles.names.oldHabits', 'Old Habits')
+    case 'broodWarLifer':
+      return t('titles.names.broodWarLifer', 'Brood War Lifer')
     case 'clockedIn':
       return t('titles.names.clockedIn', 'Clocked In')
     case 'overtime':
@@ -151,14 +161,20 @@ export function getTitleName(id: string, t: TFunction, created?: number): string
       return t('titles.names.minedOut', 'Mined Out')
     case 'siblingRivalry':
       return t('titles.names.siblingRivalry', 'Sibling Rivalry')
+    case 'grudgeMatch':
+      return t('titles.names.grudgeMatch', 'Grudge Match')
+    case 'hatTrick':
+      return t('titles.names.hatTrick', 'Hat Trick')
+    case 'stillGotIt':
+      return t('titles.names.stillGotIt', 'Still Got It')
     case 'keyboardWarrior':
       return t('titles.names.keyboardWarrior', 'Keyboard Warrior')
     case 'leagueChampion':
       return t('titles.names.leagueChampion', 'League Champion')
     case 'exterminator':
       return t('titles.names.exterminator', 'Exterminator')
-    case 'playByPlay':
-      return t('titles.names.playByPlay', 'Play-by-Play')
+    case 'caster':
+      return t('titles.names.caster', 'Caster')
     case 'administrator':
       return t('titles.names.administrator', 'Administrator')
     case 'moderator':
@@ -202,8 +218,8 @@ function getGrantedRequirement(id: TitleId, t: TFunction): string {
       return t('titles.requirements.leagueChampion', 'Won a ShieldBattery league')
     case 'exterminator':
       return t('titles.requirements.exterminator', 'Reported a bug that got fixed')
-    case 'playByPlay':
-      return t('titles.requirements.playByPlay', 'Casts ShieldBattery games and events')
+    case 'caster':
+      return t('titles.requirements.caster', 'Casts ShieldBattery games and events')
     case 'administrator':
       return t('titles.requirements.administrator', 'A ShieldBattery administrator')
     case 'moderator':
@@ -341,13 +357,52 @@ function getMetricRequirement(
         count,
         number,
       })
-    case 'chatMessages':
-      return t('titles.requirements.chatMessages', {
-        defaultValue: 'Send {{number}} chat messages',
-        defaultValue_one: 'Send {{number}} chat message',
+    case 'rankedUpsetWins':
+      return t('titles.requirements.rankedUpsetWins', {
+        defaultValue: 'Beat {{number}} ranked 1v1 opponents rated {{gap}}+ above you',
+        defaultValue_one: 'Beat {{number}} ranked 1v1 opponent rated {{gap}}+ above you',
+        count,
+        number,
+        gap: UPSET_RATING_GAP,
+      })
+    case 'rankedRematchWins':
+      return t('titles.requirements.rankedRematchWins', {
+        defaultValue: 'Avenge {{number}} ranked 1v1 losses in the very next game',
+        defaultValue_one: 'Avenge {{number}} ranked 1v1 loss in the very next game',
         count,
         number,
       })
+    case 'rankedMapsWon':
+      return t('titles.requirements.rankedMapsWon', {
+        defaultValue: 'Win ranked games on {{number}} different maps',
+        defaultValue_one: 'Win a ranked game on {{number}} map',
+        count,
+        number,
+      })
+    case 'rankedModesInSeason':
+      return t('titles.requirements.rankedModesInSeason', {
+        defaultValue: 'Win in {{number}} different ranked modes in one season',
+        defaultValue_one: 'Win in {{number}} ranked mode in one season',
+        count,
+        number,
+      })
+    case 'rankedRandomHatTrick':
+      return t(
+        'titles.requirements.rankedRandomHatTrick',
+        'Win 3 ranked games in a row as Random, once per race',
+      )
+    case 'rankedComeback':
+      return t('titles.requirements.rankedComeback', 'Win a ranked game after a year or more away')
+    case 'chatDays':
+      return t('titles.requirements.chatDays', {
+        defaultValue: 'Chat on {{number}} different days',
+        defaultValue_one: 'Chat on {{number}} day',
+        count,
+        number,
+      })
+    case 'lastChatDay':
+      // Only kept to count `chatDays`: no title can sensibly require a particular day.
+      return ''
     default:
       metric satisfies never
       return ''

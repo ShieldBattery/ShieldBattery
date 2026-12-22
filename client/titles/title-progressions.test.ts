@@ -27,7 +27,7 @@ describe('client/titles/title-progressions', () => {
       'seasonTicketHolder',
       'oldGuard',
     ])
-    expect(find(progressions, 'loneWolf')!.tiers.map(t => t.id)).toEqual(['loneWolf'])
+    expect(find(progressions, 'loneWolf')!.tiers.map(t => t.id)).toEqual(['loneWolf', 'gladiator'])
   })
 
   test('the next title is the first one that is neither held nor already earned', () => {
@@ -68,11 +68,11 @@ describe('client/titles/title-progressions', () => {
     const next = getOpenProgressions(held(), {}).map(p => p.next.id)
 
     expect(next.slice(0, 5)).toEqual([
-      'bronzeAge',
+      'initiate',
       'onTheBoard',
       'established',
       'seasonTicketHolder',
-      'dabbler',
+      'grandTour',
     ])
     expect(next.at(-1)).toBe('clockedIn')
   })

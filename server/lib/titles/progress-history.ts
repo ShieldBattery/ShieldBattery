@@ -7,12 +7,16 @@ import {
   ProgressValues,
 } from '../../../common/progress'
 import { SbUserId } from '../../../common/users/sb-user-id'
+import type { UserChatDays } from '../chat/chat-models'
 import { DbClient } from '../db'
 import { getPlayerGameTimeMs } from '../games/player-game-time'
 import { getLeagueWinsInUserRange } from '../leagues/league-models'
 import {
   countSeasonsPlayedByUsers,
+  findUsersWithComebackInUserRange,
+  getModesWonInSeasonInUserRange,
   getRatedWinsInUserRange,
+  getRatedWinTotalsInUserRange,
   getRatingChangeHistoryPage,
   RatingChangeHistoryRow,
 } from '../matchmaking/models'
@@ -41,8 +45,14 @@ export type HistorySource =
   | 'seasonsPlayed'
   /** Wins that counted in a league. */
   | 'leagueWins'
-  /** Text messages sent in chat channels. */
-  | 'chatMessages'
+  /** Rated wins that count for who they were against, their map, or the games around them. */
+  | 'ratedWinTotals'
+  /** The matchmaking modes won in during each season. */
+  | 'modesWon'
+  /** Rated wins after returning from a long break. */
+  | 'comebacks'
+  /** The days text messages were sent in chat channels on. */
+  | 'chatDays'
 
 /** How a metric is derived from history: in which history version, and from which source. */
 export type MetricHistoryMap = Readonly<
@@ -59,8 +69,8 @@ export type MetricHistoryMap = Readonly<
  * History only gives a metric its starting value because it isn't a complete record of what
  * recording counted: chat messages are deleted along with their channel, and how long a player was
  * in a game is only known exactly for games whose results were applied while it was being stored.
- * Deriving a metric sets a `sum` metric to what history holds (replacing whatever recording has
- * counted) and leaves a `max` metric at the larger of the stored and derived values.
+ * Deriving a metric sets a `sum` or `increases` metric to what history holds (replacing whatever
+ * recording has counted) and leaves a `max` metric at the larger of the stored and derived values.
  *
  * - To start deriving a metric (a new one, or one that wasn't derived before), give it a version
  *   one higher than the highest in use, and name the source whose reader (`HISTORY_READERS`)
@@ -81,13 +91,21 @@ export const METRIC_HISTORY = {
   rankedWins1v1: { version: 1, source: 'ratedWins' },
   rankedWins2v2: { version: 1, source: 'ratedWins' },
   rankedWinsBgh: { version: 1, source: 'ratedWins' },
-  rankedQuickWins: { version: 1, source: 'ratingChanges' },
+  // Most older games don't have what it takes to tell that an opponent abandoned them right away.
+  rankedQuickWins: undefined,
   rankedLongWins: { version: 1, source: 'ratingChanges' },
   rankedMirrorWins: { version: 1, source: 'ratingChanges' },
+  rankedUpsetWins: { version: 1, source: 'ratedWinTotals' },
+  rankedRematchWins: { version: 1, source: 'ratedWinTotals' },
+  rankedMapsWon: { version: 1, source: 'ratedWinTotals' },
+  rankedModesInSeason: { version: 1, source: 'modesWon' },
+  rankedRandomHatTrick: { version: 1, source: 'ratedWinTotals' },
+  rankedComeback: { version: 1, source: 'comebacks' },
   rankedSeasons: { version: 1, source: 'seasonsPlayed' },
   peakDivision: { version: 1, source: 'ratingChanges' },
   leagueWins: { version: 1, source: 'leagueWins' },
-  chatMessages: { version: 1, source: 'chatMessages' },
+  lastChatDay: { version: 1, source: 'chatDays' },
+  chatDays: { version: 1, source: 'chatDays' },
 } as const satisfies MetricHistoryMap
 
 /**
@@ -263,8 +281,8 @@ export async function addRatingChangeHistory(
 
 /**
  * Returns a user's progress with the values of `metrics` derived from history merged into what's
- * stored: each of those that is a `sum` metric is set to its derived value, each that is a `max`
- * metric keeps the larger of the two, and every other metric is kept as stored. A metric whose
+ * stored: each of those that is a `sum` or `increases` metric is set to its derived value, each
+ * that is a `max` metric keeps the larger of the two, and every other metric is kept as stored. A metric whose
  * value is 0 is left out.
  */
 export function mergeDerivedProgress(
@@ -278,6 +296,7 @@ export function mergeDerivedProgress(
     let value: number
     switch (kind) {
       case 'sum':
+      case 'increases':
         value = getProgressValue(derived, metric)
         break
       case 'max':
@@ -325,7 +344,7 @@ interface HistoryBatch {
   lastUserId: SbUserId
   /** Every user in the batch, in ascending order. */
   userIds: ReadonlyArray<SbUserId>
-  chatMessages: ReadonlyMap<SbUserId, number>
+  chatDays: ReadonlyMap<SbUserId, Readonly<UserChatDays>>
   getSeasonForDate: SeasonLookup
 }
 
@@ -387,9 +406,36 @@ const HISTORY_READERS: Readonly<
       into.add(userId, { leagueWins: wins })
     }
   },
-  chatMessages: async (client, { userIds, chatMessages }, into) => {
+  ratedWinTotals: async (client, { afterUserId, lastUserId }, into) => {
+    for (const totals of await getRatedWinTotalsInUserRange(client, afterUserId, lastUserId)) {
+      into.add(totals.userId, {
+        rankedUpsetWins: totals.upsetWins,
+        rankedRematchWins: totals.rematchWins,
+        rankedMapsWon: totals.mapsWon,
+        rankedRandomHatTrick: totals.hasRandomHatTrick ? 1 : 0,
+      })
+    }
+  },
+  modesWon: async (client, { afterUserId, lastUserId }, into) => {
+    for (const [userId, modes] of await getModesWonInSeasonInUserRange(
+      client,
+      afterUserId,
+      lastUserId,
+    )) {
+      into.add(userId, { rankedModesInSeason: modes })
+    }
+  },
+  comebacks: async (client, { afterUserId, lastUserId }, into) => {
+    for (const userId of await findUsersWithComebackInUserRange(client, afterUserId, lastUserId)) {
+      into.add(userId, { rankedComeback: 1 })
+    }
+  },
+  chatDays: async (_client, { userIds, chatDays }, into) => {
     for (const userId of userIds) {
-      into.add(userId, { chatMessages: chatMessages.get(userId) ?? 0 })
+      const chat = chatDays.get(userId)
+      if (chat) {
+        into.set(userId, { lastChatDay: chat.lastDay, chatDays: chat.days })
+      }
     }
   },
 }
@@ -413,9 +459,9 @@ const HISTORY_READERS: Readonly<
  *
  * Either way, each game is counted exactly once.
  *
- * @param chatMessages how many text messages each user has sent, which is counted once for every
- *   user rather than per batch (there's no index to find a user's messages by). Only used if
- *   `metrics` includes `chatMessages`.
+ * @param chatDays the days each user has sent text messages on, which is read once for every user
+ *   rather than per batch (there's no index to find a user's messages by). Only used if `metrics`
+ *   includes a metric derived from it.
  */
 export async function deriveProgressBatchFromHistory(
   client: DbClient,
@@ -423,13 +469,13 @@ export async function deriveProgressBatchFromHistory(
     metrics,
     afterUserId,
     userIds,
-    chatMessages,
+    chatDays,
     getSeasonForDate,
   }: {
     metrics: ReadonlyArray<ProgressMetric>
     afterUserId: SbUserId | undefined
     userIds: ReadonlyArray<SbUserId>
-    chatMessages: ReadonlyMap<SbUserId, number>
+    chatDays: ReadonlyMap<SbUserId, Readonly<UserChatDays>>
     getSeasonForDate: SeasonLookup
   },
 ): Promise<void> {
@@ -440,7 +486,7 @@ export async function deriveProgressBatchFromHistory(
     afterUserId,
     lastUserId: userIds[userIds.length - 1],
     userIds,
-    chatMessages,
+    chatDays,
     getSeasonForDate,
   }
 

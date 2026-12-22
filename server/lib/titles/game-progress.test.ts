@@ -8,7 +8,7 @@ import {
   MatchmakingType,
   NUM_PLACEMENT_MATCHES,
 } from '../../../common/matchmaking'
-import { LONG_WIN_MIN_MS, QUICK_WIN_MAX_MS } from '../../../common/progress'
+import { LONG_WIN_MIN_MS } from '../../../common/progress'
 import { TitleDivision } from '../../../common/titles'
 import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
 import {
@@ -16,6 +16,7 @@ import {
   getCreditedPlayTimes,
   getGameProgress,
   getGameResultsProgress,
+  getOpponentRatingGap,
   getRankedWinsMetric,
   getRatedDivision,
   getRatedGameProgress,
@@ -132,6 +133,33 @@ describe('server/lib/titles/game-progress#getRatedDivision', () => {
   })
 })
 
+describe('server/lib/titles/game-progress#getOpponentRatingGap', () => {
+  const own = { userId: makeSbUserId(1), rating: 1500, lifetimeGames: NUM_PLACEMENT_MATCHES }
+  const opponent = { userId: makeSbUserId(2), rating: 1700, lifetimeGames: NUM_PLACEMENT_MATCHES }
+
+  test("is how much higher the opponent's rating is", () => {
+    const ratings = [own, opponent]
+    expect(getOpponentRatingGap(own.userId, MatchmakingType.Match1v1, ratings)).toBe(200)
+    expect(getOpponentRatingGap(opponent.userId, MatchmakingType.Match1v1, ratings)).toBe(-200)
+  })
+
+  test('is undefined while either player is still in placements', () => {
+    const inPlacements = { lifetimeGames: NUM_PLACEMENT_MATCHES - 1 }
+    for (const ratings of [
+      [{ ...own, ...inPlacements }, opponent],
+      [own, { ...opponent, ...inPlacements }],
+    ]) {
+      expect(getOpponentRatingGap(own.userId, MatchmakingType.Match1v1, ratings)).toBeUndefined()
+    }
+  })
+
+  test('is undefined in a team mode', () => {
+    expect(
+      getOpponentRatingGap(own.userId, MatchmakingType.Match2v2, [own, opponent]),
+    ).toBeUndefined()
+  })
+})
+
 describe('server/lib/titles/game-progress#getRatedGameProgress', () => {
   const win = {
     outcome: 'win' as const,
@@ -191,24 +219,11 @@ describe('server/lib/titles/game-progress#getRatedGameProgress', () => {
     ).toEqual({ rankedWins1v1: 1, peakDivision: TitleDivision.Silver })
   })
 
-  describe('quick and long wins', () => {
+  describe('long wins', () => {
     const type = MatchmakingType.Match1v1
 
-    test('a win strictly below the quick limit is a quick win', () => {
-      expect(
-        getRatedGameProgress({ ...win, matchmakingType: type, playedMs: QUICK_WIN_MAX_MS - 1 }),
-      ).toHaveProperty('rankedQuickWins', 1)
-    })
-
-    test('a win at the quick limit is not a quick win', () => {
-      expect(
-        getRatedGameProgress({ ...win, matchmakingType: type, playedMs: QUICK_WIN_MAX_MS }),
-      ).not.toHaveProperty('rankedQuickWins')
-    })
-
-    test('a win with an unknown length of 0 is not a quick win', () => {
+    test('a win with an unknown length of 0 is not a long win', () => {
       const progress = getRatedGameProgress({ ...win, matchmakingType: type, playedMs: 0 })
-      expect(progress).not.toHaveProperty('rankedQuickWins')
       expect(progress).not.toHaveProperty('rankedLongWins')
     })
 
@@ -224,10 +239,10 @@ describe('server/lib/titles/game-progress#getRatedGameProgress', () => {
       ).not.toHaveProperty('rankedLongWins')
     })
 
-    test('a game of ordinary length is neither', () => {
-      const progress = getRatedGameProgress({ ...win, matchmakingType: type })
-      expect(progress).not.toHaveProperty('rankedQuickWins')
-      expect(progress).not.toHaveProperty('rankedLongWins')
+    test('a win of ordinary length is not a long win', () => {
+      expect(getRatedGameProgress({ ...win, matchmakingType: type })).not.toHaveProperty(
+        'rankedLongWins',
+      )
     })
   })
 
@@ -293,10 +308,10 @@ describe('server/lib/titles/game-progress#getRatedWinFeats', () => {
     expect(
       getRatedWinFeats({
         matchmakingType: MatchmakingType.Match1v1Fastest,
-        playedMs: QUICK_WIN_MAX_MS - 1,
+        playedMs: LONG_WIN_MIN_MS + 1,
         assignedMatchup: makeMatchupString('t-t'),
       }),
-    ).toEqual({ rankedQuickWins: 1, rankedMirrorWins: 1 })
+    ).toEqual({ rankedLongWins: 1, rankedMirrorWins: 1 })
   })
 
   test('gives nothing for an ordinary win against another race', () => {
@@ -418,10 +433,13 @@ describe('server/lib/titles/game-progress#getGameResultsProgress', () => {
   const rated = {
     matchmakingType: MatchmakingType.Match1v1,
     outcome: 'win' as const,
+    selectedRace: 'p' as const,
     points: 7600,
     lifetimeGames: NUM_PLACEMENT_MATCHES,
     changeDate: START,
     firstGameOfSeason: false,
+    firstWinOfSeason: false,
+    opponentRatingGap: undefined,
   }
 
   const noPlayedMs = new Map<SbUserId, number>()
@@ -536,7 +554,7 @@ describe('server/lib/titles/game-progress#getGameResultsProgress', () => {
     expect(progress.get(user1)).toEqual({ msPlayed: LENGTH_MS, gamesPlayed: 1, raceWinsT: 1 })
   })
 
-  test("judges quick and long wins by each player's credited time, not the game's length", () => {
+  test("judges long wins by each player's credited time, not the game's length", () => {
     const progress = getGameResultsProgress(
       {
         ...baseResults,
@@ -545,12 +563,12 @@ describe('server/lib/titles/game-progress#getGameResultsProgress', () => {
           { userId: user2, result: 'win', rated, leagueWins: 0 },
         ],
       },
-      playedMsFor([user1, QUICK_WIN_MAX_MS - 1], [user2, LONG_WIN_MIN_MS + 1]),
+      playedMsFor([user1, LONG_WIN_MIN_MS], [user2, LONG_WIN_MIN_MS + 1]),
       noSeasons,
     )
 
-    expect(progress.get(user1)).toHaveProperty('msPlayed', QUICK_WIN_MAX_MS - 1)
-    expect(progress.get(user1)).toHaveProperty('rankedQuickWins', 1)
+    expect(progress.get(user1)).toHaveProperty('msPlayed', LONG_WIN_MIN_MS)
+    expect(progress.get(user1)).not.toHaveProperty('rankedLongWins')
     expect(progress.get(user2)).toHaveProperty('msPlayed', LONG_WIN_MIN_MS + 1)
     expect(progress.get(user2)).toHaveProperty('rankedLongWins', 1)
   })
@@ -566,7 +584,6 @@ describe('server/lib/titles/game-progress#getGameResultsProgress', () => {
     )
 
     expect(progress.get(user1)).not.toHaveProperty('msPlayed')
-    expect(progress.get(user1)).not.toHaveProperty('rankedQuickWins')
     expect(progress.get(user1)).not.toHaveProperty('rankedLongWins')
   })
 })
@@ -588,16 +605,28 @@ describe('server/lib/titles/game-progress#ProgressObservations', () => {
     expect(observations.toMap().get(userB)).toEqual({ gamesPlayed: 4 })
   })
 
+  test('set replaces values, including ones that count increases', () => {
+    const observations = new ProgressObservations()
+    observations.add(userA, { gamesPlayed: 2, lastChatDay: 10 })
+    observations.set(userA, { lastChatDay: 12, chatDays: 7 })
+
+    expect(observations.toMap().get(userA)).toEqual({
+      gamesPlayed: 2,
+      lastChatDay: 12,
+      chatDays: 7,
+    })
+  })
+
   test('take returns everything collected and empties it', () => {
     const observations = new ProgressObservations()
-    observations.add(userA, { chatMessages: 1 })
+    observations.add(userA, { leagueWins: 1 })
 
     const taken = observations.take()
-    expect(taken.get(userA)).toEqual({ chatMessages: 1 })
+    expect(taken.get(userA)).toEqual({ leagueWins: 1 })
     expect(observations.size).toBe(0)
     expect(observations.take().size).toBe(0)
 
-    observations.add(userA, { chatMessages: 1 })
-    expect(observations.toMap().get(userA)).toEqual({ chatMessages: 1 })
+    observations.add(userA, { leagueWins: 1 })
+    expect(observations.toMap().get(userA)).toEqual({ leagueWins: 1 })
   })
 })

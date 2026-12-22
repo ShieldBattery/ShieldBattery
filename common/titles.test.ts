@@ -132,19 +132,19 @@ describe('common/titles#getEarnedTitleIds', () => {
   })
 
   test('reaching a division awards it and every lower one', () => {
-    expect(earned({ peakDivision: TitleDivision.Bronze })).toEqual(['bronzeAge'])
+    expect(earned({ peakDivision: TitleDivision.Bronze })).toEqual(['initiate'])
     expect(earned({ peakDivision: TitleDivision.Gold })).toEqual([
-      'bronzeAge',
-      'silverBullet',
-      'goldStandard',
+      'initiate',
+      'contender',
+      'skirmisher',
     ])
     expect(earned({ peakDivision: TitleDivision.Champion })).toEqual([
-      'bronzeAge',
-      'silverBullet',
-      'goldStandard',
-      'wentPlatinum',
+      'initiate',
+      'contender',
+      'skirmisher',
+      'tactician',
+      'virtuoso',
       'gosu',
-      'bonjwa',
     ])
   })
 
@@ -219,11 +219,7 @@ describe('common/titles#getNewlyEarnedTitleIds', () => {
 
   test('does not return titles that depend only on unchanged metrics', () => {
     expect(
-      getNewlyEarnedTitleIds(
-        ['chatMessages'],
-        { raceWinsP: 24 },
-        { raceWinsP: 25, chatMessages: 1 },
-      ),
+      getNewlyEarnedTitleIds(['ffaWins'], { raceWinsP: 24 }, { raceWinsP: 25, ffaWins: 1 }),
     ).toEqual([])
   })
 

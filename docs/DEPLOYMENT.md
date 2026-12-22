@@ -178,7 +178,8 @@ interrupted first run left off, and leaving them makes the next one skip the use
 The server then works out every user's progress from the database's history again shortly after it
 starts, which counts what happened while the older build was running. Without it, the games played
 and messages sent in between never count toward titles. Chat messages in channels that have been
-deleted since are no longer in the history, so they stop counting.
+deleted since are no longer in the history, so they stop counting. Quick ranked wins aren't worked
+out from the history at all, so the ones from in between stay uncounted.
 
 Rolling back to an older build that does have titles needs no manual step: every build with titles
 stores that it has taken over before it accepts connections.

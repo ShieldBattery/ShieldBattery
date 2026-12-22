@@ -8,6 +8,7 @@ import {
   StoredGameResults,
   StoredRawGameResults,
 } from '../../../common/games/results'
+import { COMEBACK_BREAK_MS, COMEBACK_WINDOW_MS } from '../../../common/progress'
 import { AssignedRaceChar, RaceChar } from '../../../common/races'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import db, { DbClient } from '../db'
@@ -438,11 +439,49 @@ export async function getPlayedGameHistoryPage(
   }))
 }
 
+/**
+ * Returns which of some users came back from a break of at least `COMEBACK_BREAK_MS` (without any
+ * game) no more than `COMEBACK_WINDOW_MS` before a game they played that started at `startTime`.
+ */
+export async function findUsersReturnedFromBreak(
+  client: DbClient,
+  userIds: ReadonlyArray<SbUserId>,
+  startTime: Date,
+): Promise<SbUserId[]> {
+  const windowStart = new Date(Number(startTime) - COMEBACK_WINDOW_MS)
+  // Any break that ended within the window contains the window's start, since it's so much longer
+  // than the window. So it can only be between the last game before that and the first one after.
+  const result = await client.query<{ user_id: SbUserId; last_before: Date; first_after: Date }>(
+    sql`
+      SELECT u.user_id, b.start_time AS last_before, a.start_time AS first_after
+      FROM UNNEST(${userIds}::integer[]) AS u (user_id)
+      CROSS JOIN LATERAL (
+        SELECT start_time
+        FROM games_users
+        WHERE user_id = u.user_id AND start_time < ${windowStart}
+        ORDER BY start_time DESC
+        LIMIT 1
+      ) b
+      CROSS JOIN LATERAL (
+        SELECT start_time
+        FROM games_users
+        WHERE user_id = u.user_id AND start_time >= ${windowStart}
+        ORDER BY start_time ASC
+        LIMIT 1
+      ) a
+    `,
+  )
+  return result.rows
+    .filter(r => Number(r.first_after) - Number(r.last_before) >= COMEBACK_BREAK_MS)
+    .map(r => r.user_id)
+}
+
 /** Retrieves how each player's participation in a game ended, for every player in it. */
 export async function getDepartureEvidenceForGame(
   gameId: string,
+  withClient?: DbClient,
 ): Promise<GameUserDepartureEvidence[]> {
-  const { client, done } = await db()
+  const { client, done } = await db(withClient)
 
   try {
     const result = await client.query<{

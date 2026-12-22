@@ -12,7 +12,7 @@ const GROUPS: ReadonlyArray<[id: TitleGroupId, tracks: ReadonlyArray<TitleTrack>
   ['t', [TitleTrack.Terran]],
   ['z', [TitleTrack.Zerg]],
   ['r', [TitleTrack.Random]],
-  ['competition', [TitleTrack.Rank, TitleTrack.League]],
+  ['competition', [TitleTrack.Rank, TitleTrack.Ranked, TitleTrack.League]],
   ['modes', [TitleTrack.Mode]],
   [
     'milestones',

@@ -14,6 +14,7 @@ import {
   UserChannelEntry,
 } from '../../../common/chat'
 import { Patch } from '../../../common/patch'
+import { toProgressDay } from '../../../common/progress'
 import { RolledOutcome } from '../../../common/rolled-outcomes'
 import { SbUser } from '../../../common/users/sb-user'
 import { SbUserId } from '../../../common/users/sb-user-id'
@@ -1661,16 +1662,29 @@ export async function searchChannels(
   }
 }
 
+/** The days a user has sent text messages in chat channels on. */
+export interface UserChatDays {
+  /** How many different days there are. */
+  days: number
+  /** The last of them, as a number of days (see `toProgressDay`). */
+  lastDay: number
+}
+
 /**
- * Returns how many text messages each user has sent in chat channels, for every user who has sent
- * any. This reads every message there is.
+ * Returns the days each user has sent text messages in chat channels on, for every user who has
+ * sent any. This reads every message there is.
  */
-export async function countTextMessagesByUser(client: DbClient): Promise<Map<SbUserId, number>> {
-  const result = await client.query<{ user_id: SbUserId; messages: string }>(sql`
-    SELECT user_id, COUNT(*) AS messages
+export async function getChatDaysByUser(client: DbClient): Promise<Map<SbUserId, UserChatDays>> {
+  const result = await client.query<{ user_id: SbUserId; days: string; last_sent: Date }>(sql`
+    SELECT user_id, COUNT(DISTINCT sent::date) AS days, MAX(sent) AS last_sent
     FROM channel_messages
     WHERE data ->> 'type' = ${ServerChatMessageType.TextMessage}
     GROUP BY user_id
   `)
-  return new Map(result.rows.map(r => [r.user_id, Number(r.messages)]))
+  return new Map(
+    result.rows.map(r => [
+      r.user_id,
+      { days: Number(r.days), lastDay: toProgressDay(r.last_sent) },
+    ]),
+  )
 }

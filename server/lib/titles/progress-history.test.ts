@@ -14,7 +14,6 @@ import {
   PROGRESS_METRICS,
   ProgressMetric,
   ProgressValues,
-  QUICK_WIN_MAX_MS,
 } from '../../../common/progress'
 import { asMockedFunction } from '../../../common/testing/mocks'
 import { TitleDivision } from '../../../common/titles'
@@ -23,7 +22,10 @@ import { getLeagueWinsInUserRange } from '../leagues/league-models'
 import { MatchmakingSeasonsService } from '../matchmaking/matchmaking-seasons'
 import {
   countSeasonsPlayedByUsers,
+  findUsersWithComebackInUserRange,
+  getModesWonInSeasonInUserRange,
   getRatedWinsInUserRange,
+  getRatedWinTotalsInUserRange,
   getRatingChangeHistoryPage,
   RatingChangeHistoryRow,
 } from '../matchmaking/models'
@@ -65,7 +67,10 @@ vi.mock('./progress-models', () => ({
 }))
 vi.mock('../matchmaking/models', () => ({
   countSeasonsPlayedByUsers: vi.fn(),
+  findUsersWithComebackInUserRange: vi.fn(),
+  getModesWonInSeasonInUserRange: vi.fn(),
   getRatedWinsInUserRange: vi.fn(),
+  getRatedWinTotalsInUserRange: vi.fn(),
   getRatingChangeHistoryPage: vi.fn(),
 }))
 vi.mock('../models/games-users', () => ({
@@ -182,17 +187,17 @@ describe('server/lib/titles/progress-history#getMetricsToDerive', () => {
     gamesPlayed: { version: 1, source: 'lifetimeRecords' },
     msPlayed: { version: 1, source: 'playedGames' },
     umsGames: { version: 1, source: 'playedGames' },
-    chatMessages: { version: 2, source: 'chatMessages' },
+    chatDays: { version: 2, source: 'chatDays' },
   })
 
   test('gives every metric with a version to a database that has derived nothing', () => {
     expect(getMetricsToDerive(0, versions).sort()).toEqual(
-      ['chatMessages', 'gamesPlayed', 'msPlayed', 'umsGames'].sort(),
+      ['chatDays', 'gamesPlayed', 'msPlayed', 'umsGames'].sort(),
     )
   })
 
   test('gives only the metrics with a newer version than the stored one', () => {
-    expect(getMetricsToDerive(1, versions)).toEqual(['chatMessages'])
+    expect(getMetricsToDerive(1, versions)).toEqual(['chatDays'])
   })
 
   test('gives nothing to a database at the newest version', () => {
@@ -231,10 +236,8 @@ describe('server/lib/titles/progress-history#getHistorySources', () => {
   })
 
   test('gives nothing for a metric history does not produce', () => {
-    expect(getHistorySources(['chatMessages'], history)).toEqual(new Set())
-    expect(getHistorySources(['chatMessages', 'umsGames'], history)).toEqual(
-      new Set(['playedGames']),
-    )
+    expect(getHistorySources(['chatDays'], history)).toEqual(new Set())
+    expect(getHistorySources(['chatDays', 'umsGames'], history)).toEqual(new Set(['playedGames']))
   })
 
   test('gives nothing for no metrics', () => {
@@ -256,8 +259,8 @@ describe('server/lib/titles/progress-history#mergeDerivedProgress', () => {
 
   test('removes a sum metric that derives to 0', () => {
     expect(
-      mergeDerivedProgress({ gamesPlayed: 10, chatMessages: 3 }, { chatMessages: 3 }, ALL_METRICS),
-    ).toEqual({ chatMessages: 3 })
+      mergeDerivedProgress({ gamesPlayed: 10, chatDays: 3 }, { chatDays: 3 }, ALL_METRICS),
+    ).toEqual({ chatDays: 3 })
   })
 
   test('never lowers a max metric', () => {
@@ -292,14 +295,14 @@ describe('server/lib/titles/progress-history#mergeDerivedProgress', () => {
     expect(mergeDerivedProgress(stored, derived, [])).toEqual(stored)
   })
 
-  test("keeps a count of messages that includes ones history doesn't hold", () => {
-    // 500 messages were counted as they were sent, but history only holds 120 of them.
-    const stored: ProgressValues = { chatMessages: 500 }
-    const derived: ProgressValues = { chatMessages: 120 }
+  test("keeps a count of days that includes ones history doesn't hold", () => {
+    // 500 days were counted as they happened, but history only holds messages from 120 of them.
+    const stored: ProgressValues = { chatDays: 500 }
+    const derived: ProgressValues = { chatDays: 120 }
 
-    expect(mergeDerivedProgress(stored, derived, ['gamesPlayed'])).toEqual({ chatMessages: 500 })
+    expect(mergeDerivedProgress(stored, derived, ['gamesPlayed'])).toEqual({ chatDays: 500 })
     // Deriving the metric again replaces what was counted with what history holds.
-    expect(mergeDerivedProgress(stored, derived, ['chatMessages'])).toEqual({ chatMessages: 120 })
+    expect(mergeDerivedProgress(stored, derived, ['chatDays'])).toEqual({ chatDays: 120 })
   })
 })
 
@@ -353,10 +356,13 @@ async function recordLive(
           ? {
               matchmakingType: MatchmakingType.Match1v1,
               outcome: p.result,
+              selectedRace: 'p',
               points: p.rated.points,
               lifetimeGames: p.rated.lifetimeGames,
               changeDate: game.appliedAt,
               firstGameOfSeason: false,
+              firstWinOfSeason: false,
+              opponentRatingGap: undefined,
             }
           : undefined,
     })),
@@ -425,7 +431,6 @@ const PER_ROW_METRICS: ReadonlyArray<ProgressMetric> = [
   'msPlayed',
   'umsGames',
   'ffaWins',
-  'rankedQuickWins',
   'rankedLongWins',
   'rankedMirrorWins',
   'peakDivision',
@@ -485,7 +490,7 @@ describe('server/lib/titles/progress-history: history matches what recording res
       ],
     },
     {
-      // A quick win, where the winner's time is bounded by the game's length.
+      // A win where the winner's time is bounded by the game's length.
       id: 'quick',
       gameType: GameType.OneVsOne,
       start: at(midA, 2 * DAY_MS),
@@ -639,7 +644,6 @@ describe('server/lib/titles/progress-history: history matches what recording res
     const all = history.toMap()
     expect(all.get(user1)?.rankedMirrorWins).toBeUndefined()
     expect(all.get(user2)?.rankedMirrorWins).toBe(1)
-    expect(all.get(user3)?.rankedQuickWins).toBe(1)
     expect(all.get(user4)?.rankedLongWins).toBe(1)
     expect(all.get(user1)?.umsGames).toBe(1)
     expect(all.get(user5)?.umsGames).toBe(1)
@@ -715,7 +719,7 @@ describe('server/lib/titles/progress-history: time credited when results were ap
     expect(getPlayedGameHistoryProgress({ ...row, playedMs: 0 })).toEqual({})
   })
 
-  test('a rating change judges quick and long wins by the stored time over the evidence', () => {
+  test('a rating change judges long wins by the stored time over the evidence', () => {
     const [row] = ratingChangeRows({
       ...game,
       lengthMs: 2 * LONG_WIN_MIN_MS,
@@ -736,11 +740,10 @@ describe('server/lib/titles/progress-history: time credited when results were ap
     )
 
     const fromStored = getRatingChangeHistoryProgress(
-      { ...row, playedMs: QUICK_WIN_MAX_MS - 1 },
+      { ...row, playedMs: LONG_WIN_MIN_MS },
       SEASON_A,
       undefined,
     )
-    expect(fromStored).toHaveProperty('rankedQuickWins', 1)
     expect(fromStored).not.toHaveProperty('rankedLongWins')
   })
 })
@@ -788,7 +791,7 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
     asMockedFunction(lockUserProgress).mockResolvedValue(
       new Map([
         [user1, {}],
-        [user2, { gamesPlayed: 1, chatMessages: 5 }],
+        [user2, { gamesPlayed: 1, chatDays: 5 }],
       ]),
     )
     asMockedFunction(getLifetimeRaceRecordsInUserRange).mockResolvedValue([
@@ -825,6 +828,9 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
     asMockedFunction(getLeagueWinsInUserRange).mockResolvedValue(new Map([[user1, 6]]))
     asMockedFunction(getPlayedGameHistoryPage).mockResolvedValue([])
     asMockedFunction(getRatingChangeHistoryPage).mockResolvedValue([])
+    asMockedFunction(getRatedWinTotalsInUserRange).mockResolvedValue([])
+    asMockedFunction(getModesWonInSeasonInUserRange).mockResolvedValue(new Map())
+    asMockedFunction(findUsersWithComebackInUserRange).mockResolvedValue([])
   })
 
   test('reads each batch source for the range of users the batch covers', async () => {
@@ -833,7 +839,7 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
       metrics: ALL_DERIVED,
       afterUserId: undefined,
       userIds: [user1, user2],
-      chatMessages: new Map(),
+      chatDays: new Map(),
       getSeasonForDate,
     })
 
@@ -863,6 +869,11 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
       ratingRow(user1, 3),
       { ...ratingRow(user1, 4), gameLengthMs: 70 * MINUTE_MS, changeDate: new Date(2e12) },
     ])
+    asMockedFunction(getRatedWinTotalsInUserRange).mockResolvedValue([
+      { userId: user1, upsetWins: 1, rematchWins: 2, mapsWon: 3, hasRandomHatTrick: true },
+    ])
+    asMockedFunction(getModesWonInSeasonInUserRange).mockResolvedValue(new Map([[user1, 4]]))
+    asMockedFunction(findUsersWithComebackInUserRange).mockResolvedValue([user1])
   }
 
   /** Derives `metrics` for user1 and user2 and returns what was stored for user1. */
@@ -874,7 +885,7 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
       metrics,
       afterUserId: undefined,
       userIds: [user1, user2],
-      chatMessages: new Map([[user1, 9]]),
+      chatDays: new Map([[user1, { days: 9, lastDay: 20_000 }]]),
       getSeasonForDate: lookUpSeason,
     })
     const written = asMockedFunction(replaceUserProgress).mock.calls.at(-1)![1]
@@ -893,7 +904,14 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
       rankedWinsBgh: 5,
       rankedSeasons: 2,
       leagueWins: 6,
-      chatMessages: 9,
+      rankedUpsetWins: 1,
+      rankedRematchWins: 2,
+      rankedMapsWon: 3,
+      rankedRandomHatTrick: 1,
+      rankedModesInSeason: 4,
+      rankedComeback: 1,
+      chatDays: 9,
+      lastChatDay: 20_000,
       ffaWins: 1,
       umsGames: 1,
     })
@@ -919,7 +937,7 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
     asMockedFunction(lockUserProgress).mockResolvedValue(
       new Map([
         [user1, {}],
-        [user2, { gamesPlayed: 1, raceWinsP: 1, chatMessages: 5 }],
+        [user2, { gamesPlayed: 1, raceWinsP: 1, chatDays: 5, lastChatDay: 20_000 }],
       ]),
     )
 
@@ -927,7 +945,7 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
       metrics: ALL_DERIVED,
       afterUserId: undefined,
       userIds: [user1, user2],
-      chatMessages: new Map([[user2, 5]]),
+      chatDays: new Map([[user2, { days: 5, lastDay: 20_000 }]]),
       getSeasonForDate,
     })
 
@@ -944,7 +962,7 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
       metrics: ALL_DERIVED,
       afterUserId: undefined,
       userIds: [user1, user2],
-      chatMessages: new Map(),
+      chatDays: new Map(),
       getSeasonForDate,
     })
 
@@ -958,8 +976,8 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
   test('changes only the metrics it is given', async () => {
     asMockedFunction(lockUserProgress).mockResolvedValue(
       new Map([
-        [user1, { gamesPlayed: 40, ffaWins: 7, chatMessages: 500, peakDivision: 2 }],
-        [user2, { gamesPlayed: 1, chatMessages: 5 }],
+        [user1, { gamesPlayed: 40, ffaWins: 7, chatDays: 500, peakDivision: 2 }],
+        [user2, { gamesPlayed: 1, chatDays: 5 }],
       ]),
     )
     asMockedFunction(getPlayedGameHistoryPage).mockResolvedValue([
@@ -973,14 +991,14 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
       metrics: ['umsGames'],
       afterUserId: undefined,
       userIds: [user1, user2],
-      chatMessages: new Map([[user1, 120]]),
+      chatDays: new Map([[user1, { days: 120, lastDay: 20_000 }]]),
       getSeasonForDate,
     })
 
     expect(replaceUserProgress).toHaveBeenCalledExactlyOnceWith(expect.anything(), [
       {
         userId: user1,
-        metrics: { gamesPlayed: 40, ffaWins: 7, chatMessages: 500, peakDivision: 2, umsGames: 2 },
+        metrics: { gamesPlayed: 40, ffaWins: 7, chatDays: 500, peakDivision: 2, umsGames: 2 },
       },
     ])
   })
@@ -990,7 +1008,7 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
       metrics: [],
       afterUserId: undefined,
       userIds: [user1, user2],
-      chatMessages: new Map([[user1, 9]]),
+      chatDays: new Map([[user1, { days: 9, lastDay: 20_000 }]]),
       getSeasonForDate,
     })
 
@@ -1001,6 +1019,9 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
     expect(getLeagueWinsInUserRange).not.toHaveBeenCalled()
     expect(getPlayedGameHistoryPage).not.toHaveBeenCalled()
     expect(getRatingChangeHistoryPage).not.toHaveBeenCalled()
+    expect(getRatedWinTotalsInUserRange).not.toHaveBeenCalled()
+    expect(getModesWonInSeasonInUserRange).not.toHaveBeenCalled()
+    expect(findUsersWithComebackInUserRange).not.toHaveBeenCalled()
     expect(replaceUserProgress).not.toHaveBeenCalled()
   })
 
@@ -1012,6 +1033,9 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
     getRatingChangeHistoryPage,
     countSeasonsPlayedByUsers,
     getLeagueWinsInUserRange,
+    getRatedWinTotalsInUserRange,
+    getModesWonInSeasonInUserRange,
+    findUsersWithComebackInUserRange,
   }
   type ReadName = keyof typeof READS
 
@@ -1023,8 +1047,11 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
     ratingChanges: ['getRatingChangeHistoryPage'],
     seasonsPlayed: ['countSeasonsPlayedByUsers'],
     leagueWins: ['getLeagueWinsInUserRange'],
-    // Counted once for every user before any batch, and passed in.
-    chatMessages: [],
+    ratedWinTotals: ['getRatedWinTotalsInUserRange'],
+    modesWon: ['getModesWonInSeasonInUserRange'],
+    comebacks: ['findUsersWithComebackInUserRange'],
+    // Read once for every user before any batch, and passed in.
+    chatDays: [],
   }
 
   /** The metrics `METRIC_HISTORY` says `source` produces. */

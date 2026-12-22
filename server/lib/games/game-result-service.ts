@@ -101,7 +101,7 @@ import {
 import { checkSessionsAlive, loadConfigFromEnv } from '../netcode-v2/netcode-v2-service'
 import { Redis } from '../redis/redis'
 import { Clock, TimeoutId } from '../time/clock'
-import { PlayerResultForProgress } from '../titles/game-progress'
+import { getOpponentRatingGap, PlayerResultForProgress } from '../titles/game-progress'
 import { TitleProgressService, TitleUnlocks } from '../titles/title-progress-service'
 import { ClientIdentifierString } from '../users/client-ids'
 import {
@@ -1459,7 +1459,10 @@ export default class GameResultService {
             points: matchmakingChange.points,
             lifetimeGames: matchmakingChange.lifetimeGames,
             changeDate: matchmakingChange.changeDate,
+            selectedRace,
             firstGameOfSeason: mmr.numGamesPlayed === 0,
+            firstWinOfSeason: matchmakingChange.outcome === 'win' && mmr.wins === 0,
+            opponentRatingGap: getOpponentRatingGap(mmr.userId, mmr.matchmakingType, mmrs),
           }
         }
 

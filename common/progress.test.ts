@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'vitest'
-import { combineProgress, isProgressMetric, PROGRESS_METRICS, ProgressValues } from './progress'
+import {
+  combineProgress,
+  isProgressMetric,
+  PROGRESS_METRICS,
+  ProgressValues,
+  toProgressDay,
+} from './progress'
 
 describe('common/progress#isProgressMetric', () => {
   test('accepts every metric in the registry', () => {
@@ -48,10 +54,28 @@ describe('common/progress#combineProgress', () => {
   test('returns only the metrics that changed', () => {
     expect(
       combineProgress(
-        { gamesPlayed: 4, peakDivision: 5, chatMessages: 10 },
-        { gamesPlayed: 1, peakDivision: 2, chatMessages: 0 },
+        { gamesPlayed: 4, peakDivision: 5, leagueWins: 10 },
+        { gamesPlayed: 1, peakDivision: 2, leagueWins: 0 },
       ),
     ).toEqual({ gamesPlayed: 5 })
+  })
+
+  test('counts a day once, however often it is observed', () => {
+    const day = toProgressDay(new Date('2026-07-01T23:59:59Z'))
+    const first = combineProgress({}, { lastChatDay: day })
+    expect(first).toEqual({ lastChatDay: day, chatDays: 1 })
+    expect(combineProgress(first, { lastChatDay: day })).toEqual({})
+    expect(combineProgress(first, { lastChatDay: day - 1 })).toEqual({})
+    expect(
+      combineProgress(first, { lastChatDay: toProgressDay(new Date('2026-07-02T00:00:00Z')) }),
+    ).toEqual({ lastChatDay: day + 1, chatDays: 2 })
+  })
+
+  test('ignores observations of a metric that counts increases', () => {
+    expect(combineProgress({ lastChatDay: 5, chatDays: 3 }, { chatDays: 1 })).toEqual({})
+    expect(
+      combineProgress({ lastChatDay: 5, chatDays: 3 }, { lastChatDay: 6, chatDays: 1 }),
+    ).toEqual({ lastChatDay: 6, chatDays: 4 })
   })
 
   test("doesn't modify its inputs", () => {
@@ -73,8 +97,8 @@ describe('common/progress#combineProgress', () => {
       msPlayed: Infinity,
       ffaWins: -Infinity,
       umsGames: '3',
-      chatMessages: 2,
+      leagueWins: 2,
     } as unknown as ProgressValues
-    expect(combineProgress({}, observed)).toEqual({ chatMessages: 2 })
+    expect(combineProgress({}, observed)).toEqual({ leagueWins: 2 })
   })
 })

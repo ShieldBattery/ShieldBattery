@@ -14,12 +14,12 @@ import {
   LONG_WIN_MIN_MS,
   ProgressMetric,
   ProgressValues,
-  QUICK_WIN_MAX_MS,
 } from '../../../common/progress'
 import { RaceChar } from '../../../common/races'
 import { TitleDivision, toTitleDivision } from '../../../common/titles'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import { getPlayerGameTimeMs } from '../games/player-game-time'
+import type { MatchmakingRating } from '../matchmaking/models'
 import type { GameUserTimeEvidence } from '../models/games-users'
 
 const MIRROR_MATCHUPS: ReadonlyArray<string> = ['p-p', 't-t', 'z-z']
@@ -62,12 +62,20 @@ export interface PlayerResultForProgress {
   rated?: {
     matchmakingType: MatchmakingType
     outcome: 'win' | 'loss'
+    selectedRace: RaceChar
     points: number
     /** How many rated games the player has played in this mode, including this one. */
     lifetimeGames: number
     changeDate: Date
     /** Whether this was the player's first rated game of the season in this mode. */
     firstGameOfSeason: boolean
+    /** Whether this was the player's first rated win of the season in this mode. */
+    firstWinOfSeason: boolean
+    /**
+     * How much higher the opponent was rated than the player before the game (negative if they were
+     * rated lower). Only set for a solo mode, and only if both had finished their placement matches.
+     */
+    opponentRatingGap: number | undefined
   }
   /** How many leagues the game counted as a win in for the player. */
   leagueWins: number
@@ -194,6 +202,25 @@ export function getRecordedGameProgress(
 }
 
 /**
+ * Returns how much higher a player's opponent was rated before a game (see
+ * `PlayerResultForProgress`).
+ *
+ * @param ratings the ratings of everyone in the game, as they were before it
+ */
+export function getOpponentRatingGap(
+  userId: SbUserId,
+  matchmakingType: MatchmakingType,
+  ratings: ReadonlyArray<Readonly<Pick<MatchmakingRating, 'userId' | 'rating' | 'lifetimeGames'>>>,
+): number | undefined {
+  if (!isSoloType(matchmakingType) || ratings.some(r => r.lifetimeGames < NUM_PLACEMENT_MATCHES)) {
+    return undefined
+  }
+  const own = ratings.find(r => r.userId === userId)
+  const opponent = ratings.find(r => r.userId !== userId)
+  return own && opponent ? opponent.rating - own.rating : undefined
+}
+
+/**
  * Returns the division a rating change left a player in, or `undefined` if they're still in their
  * placement matches (during which they're shown as unrated, whatever their points are).
  */
@@ -275,7 +302,10 @@ export function getRankedWinsMetric(
   }
 }
 
-/** Returns the progress a rated win gives a player for how it was won, in any matchmaking mode. */
+/**
+ * Returns the progress a rated win gives a player for how it was won, in any matchmaking mode, as
+ * far as the game's own record shows it (see `getRatedWinRelationFeats` for the rest).
+ */
 export function getRatedWinFeats({
   matchmakingType,
   playedMs,
@@ -288,10 +318,7 @@ export function getRatedWinFeats({
   assignedMatchup: MatchupString | null | undefined
 }): ProgressValues {
   const progress: ProgressValues = {}
-  // A length of 0 means the length isn't known, not that the game was over instantly.
-  if (playedMs > 0 && playedMs < QUICK_WIN_MAX_MS) {
-    progress.rankedQuickWins = 1
-  } else if (playedMs > LONG_WIN_MIN_MS) {
+  if (playedMs > LONG_WIN_MIN_MS) {
     progress.rankedLongWins = 1
   }
 
@@ -317,6 +344,15 @@ export class ProgressObservations {
   add(userId: SbUserId, observed: Readonly<ProgressValues>): this {
     const current = this.byUser.get(userId) ?? {}
     this.byUser.set(userId, { ...current, ...combineProgress(current, observed) })
+    return this
+  }
+
+  /**
+   * Sets metrics of a user to values that were already counted, replacing what has been collected
+   * for them. Unlike an observation, this can set an `increases` metric.
+   */
+  set(userId: SbUserId, values: Readonly<ProgressValues>): this {
+    this.byUser.set(userId, { ...this.byUser.get(userId), ...values })
     return this
   }
 

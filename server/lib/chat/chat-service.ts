@@ -52,6 +52,7 @@ import { subtract } from '../../../common/data-structures/sets'
 import { NotificationType } from '../../../common/notifications'
 import { Patch } from '../../../common/patch'
 import { decodePrettyId, encodePrettyId, isPrettyId } from '../../../common/pretty-id'
+import { toProgressDay } from '../../../common/progress'
 import { RolledOutcome, RolledOutcomeRequest } from '../../../common/rolled-outcomes'
 import { AvailabilityInfo, isDefaultAvailabilityInfo } from '../../../common/users/availability'
 import { RestrictionKind } from '../../../common/users/restrictions'
@@ -1762,7 +1763,7 @@ export default class ChatService {
       ...emoteField(emote),
       ...outcomeField(outcome),
     })
-    this.titleProgressService.queueProgress(userId, { chatMessages: 1 })
+    this.titleProgressService.queueProgress(userId, { lastChatDay: toProgressDay(result.sent) })
     // The sender just posted a message, so they're guaranteed to exist
     const user = (await findUserById(result.userId))!
 

@@ -1,15 +1,19 @@
 import { GameDraftMessage } from '../../../common/games/games'
 import { MatchupString } from '../../../common/games/matchups'
 import {
+  ALL_MATCHMAKING_TYPES,
   CURRENT_DIVISION_TABLE_VERSION,
+  isSoloType,
   MATCHMAKING_SEASON_FINALIZED_TIME_MS,
   MatchmakingCompletion,
   MatchmakingResult,
   MatchmakingSeason,
   MatchmakingType,
+  NUM_PLACEMENT_MATCHES,
   SeasonId,
 } from '../../../common/matchmaking'
-import { RaceStats } from '../../../common/races'
+import { COMEBACK_BREAK_MS, COMEBACK_WINDOW_MS, UPSET_RATING_GAP } from '../../../common/progress'
+import { RaceChar, RaceStats } from '../../../common/races'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import db, { DbClient } from '../db'
 import { escapeSearchString } from '../db/escape-search-string'
@@ -410,6 +414,240 @@ export async function getRatedWinsInUserRange(
     matchmakingType: r.matchmaking_type,
     wins: Number(r.wins),
   }))
+}
+
+/**
+ * Returns the most matchmaking modes each user has won a rated game in during a single season, for
+ * the users with IDs in (`afterUserId`, `lastUserId`]. Users without any rated wins are left out.
+ */
+export async function getModesWonInSeasonInUserRange(
+  client: DbClient,
+  afterUserId: SbUserId | undefined,
+  lastUserId: SbUserId,
+): Promise<Map<SbUserId, number>> {
+  const result = await client.query<{ user_id: SbUserId; modes: string }>(sql`
+    SELECT user_id, MAX(modes) AS modes
+    FROM (
+      SELECT user_id, COUNT(*) AS modes
+      FROM matchmaking_ratings
+      WHERE user_id > ${afterUserId ?? 0} AND user_id <= ${lastUserId} AND wins > 0
+      GROUP BY user_id, season_id
+    ) s
+    GROUP BY user_id
+  `)
+  return new Map(result.rows.map(r => [r.user_id, Number(r.modes)]))
+}
+
+/** Returns how many matchmaking modes each user has won a rated game in during a season. */
+export async function countModesWonInSeason(
+  client: DbClient,
+  userIds: ReadonlyArray<SbUserId>,
+  seasonId: SeasonId,
+): Promise<Map<SbUserId, number>> {
+  const result = await client.query<{ user_id: SbUserId; modes: string }>(sql`
+    SELECT user_id, COUNT(*) AS modes
+    FROM matchmaking_ratings
+    WHERE user_id = ANY(${userIds}) AND season_id = ${seasonId} AND wins > 0
+    GROUP BY user_id
+  `)
+  return new Map(result.rows.map(r => [r.user_id, Number(r.modes)]))
+}
+
+/**
+ * Returns which of some users have no rated win, in any matchmaking mode, on a map other than in
+ * the game `gameId`.
+ */
+export async function findUsersWithoutOtherWinOnMap(
+  client: DbClient,
+  userIds: ReadonlyArray<SbUserId>,
+  gameId: string,
+): Promise<SbUserId[]> {
+  const result = await client.query<{ user_id: SbUserId }>(sql`
+    SELECT u.user_id
+    FROM UNNEST(${userIds}::integer[]) AS u (user_id)
+    WHERE NOT EXISTS (
+      SELECT 1
+      FROM matchmaking_rating_changes c
+      JOIN games g ON g.id = c.game_id
+      WHERE c.user_id = u.user_id
+        AND c.outcome = 'win'
+        AND c.game_id <> ${gameId}
+        AND g.map_id = (SELECT map_id FROM games WHERE id = ${gameId})
+    )
+  `)
+  return result.rows.map(r => r.user_id)
+}
+
+/** A rated game a user played, with what is needed to tell how it relates to the ones around it. */
+export interface RatedGameSummary {
+  outcome: MatchmakingResult
+  selectedRace: RaceChar
+  assignedRace: RaceChar | null
+  /** Everyone else whose rating the game changed. */
+  otherUserIds: SbUserId[]
+}
+
+/**
+ * Returns up to `limit` of a user's rated games, the latest first, out of those that started no
+ * later than `startedBy`.
+ *
+ * @param matchmakingType the only mode to return games of, or `undefined` for every mode
+ */
+export async function getLatestRatedGames(
+  client: DbClient,
+  {
+    userId,
+    startedBy,
+    matchmakingType,
+    limit,
+  }: {
+    userId: SbUserId
+    startedBy: Date
+    matchmakingType?: MatchmakingType
+    limit: number
+  },
+): Promise<RatedGameSummary[]> {
+  const inMode = matchmakingType ? sql`AND c.matchmaking_type = ${matchmakingType}` : sql``
+  const result = await client.query<{
+    outcome: MatchmakingResult
+    selected_race: RaceChar
+    assigned_race: RaceChar | null
+    other_user_ids: SbUserId[]
+  }>(sql`
+    SELECT
+      c.outcome, gu.selected_race, gu.assigned_race,
+      ARRAY(
+        SELECT o.user_id
+        FROM matchmaking_rating_changes o
+        WHERE o.game_id = c.game_id AND o.user_id <> c.user_id
+      ) AS other_user_ids
+    FROM games_users gu
+    JOIN matchmaking_rating_changes c ON c.user_id = gu.user_id AND c.game_id = gu.game_id
+    WHERE gu.user_id = ${userId} AND gu.start_time <= ${startedBy} ${inMode}
+    ORDER BY gu.start_time DESC
+    LIMIT ${limit}
+  `)
+  return result.rows.map(r => ({
+    outcome: r.outcome,
+    selectedRace: r.selected_race,
+    assignedRace: r.assigned_race,
+    otherUserIds: r.other_user_ids,
+  }))
+}
+
+/** What a user's rated wins add up to that depends on their opponents, maps, or other games. */
+export interface RatedWinTotals {
+  userId: SbUserId
+  upsetWins: number
+  rematchWins: number
+  mapsWon: number
+  hasRandomHatTrick: boolean
+}
+
+/**
+ * Returns what the rated wins of the users with IDs in (`afterUserId`, `lastUserId`] add up to.
+ * Users without any rating changes are left out. This has to count a game the same way that
+ * `getRatedWinRelationFeats` does when its results are applied.
+ */
+export async function getRatedWinTotalsInUserRange(
+  client: DbClient,
+  afterUserId: SbUserId | undefined,
+  lastUserId: SbUserId,
+): Promise<RatedWinTotals[]> {
+  const soloTypes = ALL_MATCHMAKING_TYPES.filter(t => isSoloType(t))
+  const result = await client.query<{
+    user_id: SbUserId
+    upset_wins: string
+    rematch_wins: string
+    maps_won: string
+    has_random_hat_trick: boolean | null
+  }>(sql`
+    WITH rated AS (
+      SELECT
+        c.user_id, c.matchmaking_type, c.outcome, g.start_time, g.map_id,
+        gu.selected_race, gu.assigned_race, o.user_id AS opponent_id,
+        (o.rating - o.rating_change) - (c.rating - c.rating_change) AS opponent_rating_gap,
+        LEAST(c.lifetime_games, o.lifetime_games) - 1 AS least_games_before
+      FROM matchmaking_rating_changes c
+      JOIN games g ON g.id = c.game_id
+      LEFT JOIN games_users gu ON gu.user_id = c.user_id AND gu.game_id = c.game_id
+      LEFT JOIN matchmaking_rating_changes o
+        ON o.game_id = c.game_id
+        AND o.user_id <> c.user_id
+        AND c.matchmaking_type = ANY(${soloTypes}::matchmaking_type[])
+      WHERE c.user_id > ${afterUserId ?? 0} AND c.user_id <= ${lastUserId}
+    ), sequenced AS (
+      SELECT
+        *,
+        LAG(outcome) OVER in_mode AS previous_in_mode_outcome,
+        LAG(opponent_id) OVER in_mode AS previous_in_mode_opponent_id,
+        COUNT(*) FILTER (WHERE outcome = 'win' AND selected_race = 'r') OVER last_three
+          AS random_wins,
+        COUNT(*) FILTER (WHERE assigned_race = 'p') OVER last_three AS as_protoss,
+        COUNT(*) FILTER (WHERE assigned_race = 't') OVER last_three AS as_terran,
+        COUNT(*) FILTER (WHERE assigned_race = 'z') OVER last_three AS as_zerg
+      FROM rated
+      WINDOW
+        in_mode AS (PARTITION BY user_id, matchmaking_type ORDER BY start_time),
+        last_three AS (
+          PARTITION BY user_id ORDER BY start_time ROWS BETWEEN 2 PRECEDING AND CURRENT ROW
+        )
+    )
+    SELECT
+      user_id,
+      COUNT(*) FILTER (
+        WHERE outcome = 'win'
+          AND opponent_rating_gap >= ${UPSET_RATING_GAP}
+          AND least_games_before >= ${NUM_PLACEMENT_MATCHES}
+      ) AS upset_wins,
+      COUNT(*) FILTER (
+        WHERE outcome = 'win'
+          AND previous_in_mode_outcome = 'loss'
+          AND previous_in_mode_opponent_id = opponent_id
+      ) AS rematch_wins,
+      COUNT(DISTINCT map_id) FILTER (WHERE outcome = 'win') AS maps_won,
+      BOOL_OR(random_wins = 3 AND as_protoss = 1 AND as_terran = 1 AND as_zerg = 1)
+        AS has_random_hat_trick
+    FROM sequenced
+    GROUP BY user_id
+  `)
+  return result.rows.map(r => ({
+    userId: r.user_id,
+    upsetWins: Number(r.upset_wins),
+    rematchWins: Number(r.rematch_wins),
+    mapsWon: Number(r.maps_won),
+    hasRandomHatTrick: !!r.has_random_hat_trick,
+  }))
+}
+
+/**
+ * Returns which of the users with IDs in (`afterUserId`, `lastUserId`] have won a rated game that
+ * started within `COMEBACK_WINDOW_MS` of returning from a break of at least `COMEBACK_BREAK_MS`.
+ */
+export async function findUsersWithComebackInUserRange(
+  client: DbClient,
+  afterUserId: SbUserId | undefined,
+  lastUserId: SbUserId,
+): Promise<SbUserId[]> {
+  const result = await client.query<{ user_id: SbUserId }>(sql`
+    SELECT DISTINCT r.user_id
+    FROM (
+      SELECT
+        user_id, start_time,
+        LAG(start_time) OVER (PARTITION BY user_id ORDER BY start_time) AS previous_start_time
+      FROM games_users
+      WHERE user_id > ${afterUserId ?? 0} AND user_id <= ${lastUserId}
+    ) r
+    JOIN games_users gu
+      ON gu.user_id = r.user_id
+      AND gu.start_time >= r.start_time
+      AND gu.start_time <= r.start_time + ${COMEBACK_WINDOW_MS} * INTERVAL '1 millisecond'
+    JOIN matchmaking_rating_changes c
+      ON c.user_id = gu.user_id AND c.game_id = gu.game_id AND c.outcome = 'win'
+    WHERE r.start_time - r.previous_start_time
+      >= ${COMEBACK_BREAK_MS} * INTERVAL '1 millisecond'
+  `)
+  return result.rows.map(r => r.user_id)
 }
 
 /** A rating change, with what its game's record holds about how long the user was in the game. */

@@ -10,7 +10,7 @@ import {
   TitleId,
 } from '../../../common/titles'
 import { SbUserId } from '../../../common/users/sb-user-id'
-import { countTextMessagesByUser } from '../chat/chat-models'
+import { getChatDaysByUser, UserChatDays } from '../chat/chat-models'
 import { DbClient, withDbClient } from '../db'
 import transact from '../db/transaction'
 import logger from '../logging/logger'
@@ -34,6 +34,7 @@ import {
   PROGRESS_HISTORY_VERSION,
 } from './progress-history'
 import { getProgressBatch, recordProgressObservations } from './progress-models'
+import { getRatedWinRelationFeats } from './rated-win-feats'
 import {
   advanceHistoryDerivation,
   beginHistoryDerivation,
@@ -166,8 +167,17 @@ export class TitleProgressService {
       const playedMsByUser = getCreditedPlayTimes(results, timeEvidence)
       await setCreditedPlayTimes(client, results.gameId, playedMsByUser)
 
-      const observations = getGameResultsProgress(results, playedMsByUser, seasonsPlayed)
-      const unlocks = observations.size ? await recordAndUnlock(client, observations) : NO_UNLOCKS
+      const observations = await getRatedWinRelationFeats(client, results, playedMsByUser)
+      for (const [userId, progress] of getGameResultsProgress(
+        results,
+        playedMsByUser,
+        seasonsPlayed,
+      )) {
+        observations.add(userId, progress)
+      }
+      const unlocks = observations.size
+        ? await recordAndUnlock(client, observations.toMap())
+        : NO_UNLOCKS
       await client.query('RELEASE SAVEPOINT title_progress')
       return unlocks
     } catch (err) {
@@ -321,13 +331,10 @@ export class TitleProgressService {
     try {
       await withDbClient(async client => {
         // Counted once, before any batch. Queued progress isn't flushed until every batch is done,
-        // so a message queued after this is counted once, on top of the derived value, and one
-        // recorded before it is replaced by the count. A message that was stored but still queued
-        // (or being flushed) when this is counted is counted twice: at most one flush interval's
-        // worth of messages.
-        const chatMessages = getHistorySources(metrics).has('chatMessages')
-          ? await countTextMessagesByUser(client)
-          : new Map<SbUserId, number>()
+        // and one that turns out to be for a day this already counted changes nothing.
+        const chatDays = getHistorySources(metrics).has('chatDays')
+          ? await getChatDaysByUser(client)
+          : new Map<SbUserId, UserChatDays>()
 
         for (;;) {
           const userIds = await getUserIdsAfter(client, afterUserId, HISTORY_BATCH_SIZE)
@@ -343,7 +350,7 @@ export class TitleProgressService {
               metrics,
               afterUserId: batchAfterUserId,
               userIds,
-              chatMessages,
+              chatDays,
               getSeasonForDate: date => this.matchmakingSeasonsService.getSeasonForDate(date),
             })
             await advanceHistoryDerivation(txClient, version, lastUserId)

@@ -7,14 +7,17 @@ import { ProgressMetric, ProgressValues } from '../../../common/progress'
 import { asMockedFunction } from '../../../common/testing/mocks'
 import { EARNED_TITLES, TitleDefinition, TitleId } from '../../../common/titles'
 import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
-import { countTextMessagesByUser } from '../chat/chat-models'
+import { getChatDaysByUser } from '../chat/chat-models'
 import transact from '../db/transaction'
 import { getLeagueWinsInUserRange } from '../leagues/league-models'
 import logger from '../logging/logger'
 import { MatchmakingSeasonsService } from '../matchmaking/matchmaking-seasons'
 import {
   countSeasonsPlayedByUsers,
+  findUsersWithComebackInUserRange,
+  getModesWonInSeasonInUserRange,
   getRatedWinsInUserRange,
+  getRatedWinTotalsInUserRange,
   getRatingChangeHistoryPage,
 } from '../matchmaking/models'
 import {
@@ -25,7 +28,7 @@ import {
 import NotificationService from '../notifications/notification-service'
 import { getUserIdsAfter } from '../users/user-model'
 import { getLifetimeRaceRecordsInUserRange } from '../users/user-stats-model'
-import { GameResultsForProgress } from './game-progress'
+import { GameResultsForProgress, ProgressObservations } from './game-progress'
 import {
   deriveProgressBatchFromHistory,
   getMetricsToDerive,
@@ -38,6 +41,7 @@ import {
   ProgressChange,
   recordProgressObservations,
 } from './progress-models'
+import { getRatedWinRelationFeats } from './rated-win-feats'
 import {
   advanceHistoryDerivation,
   beginHistoryDerivation,
@@ -91,6 +95,10 @@ vi.mock('./progress-history', async importOriginal => {
   }
 })
 
+vi.mock('./rated-win-feats', () => ({
+  getRatedWinRelationFeats: vi.fn(),
+}))
+
 vi.mock('./title-models', () => ({
   advanceHistoryDerivation: vi.fn(),
   beginHistoryDerivation: vi.fn(),
@@ -103,7 +111,10 @@ vi.mock('./title-models', () => ({
 
 vi.mock('../matchmaking/models', () => ({
   countSeasonsPlayedByUsers: vi.fn(),
+  findUsersWithComebackInUserRange: vi.fn(),
+  getModesWonInSeasonInUserRange: vi.fn(),
   getRatedWinsInUserRange: vi.fn(),
+  getRatedWinTotalsInUserRange: vi.fn(),
   getRatingChangeHistoryPage: vi.fn(),
 }))
 
@@ -114,7 +125,7 @@ vi.mock('../models/games-users', () => ({
 }))
 
 vi.mock('../chat/chat-models', () => ({
-  countTextMessagesByUser: vi.fn(),
+  getChatDaysByUser: vi.fn(),
 }))
 
 vi.mock('../leagues/league-models', () => ({
@@ -290,8 +301,8 @@ class FakeTitleProgressDb {
       this.commits.push({ run: this.run, kind: 'checked' })
     })
 
-    asMockedFunction(countTextMessagesByUser).mockImplementation(async () => {
-      this.maybeFail('countTextMessagesByUser')
+    asMockedFunction(getChatDaysByUser).mockImplementation(async () => {
+      this.maybeFail('getChatDaysByUser')
       return new Map()
     })
     asMockedFunction(getUserIdsAfter).mockImplementation(
@@ -374,9 +385,12 @@ describe('server/lib/titles/title-progress-service', () => {
 
     const rated = {
       matchmakingType: MatchmakingType.Match1v1,
+      selectedRace: 'p' as const,
       points: 7600,
       lifetimeGames: 1,
       changeDate: START,
+      firstWinOfSeason: false,
+      opponentRatingGap: undefined,
     }
 
     function gameResults(
@@ -411,6 +425,21 @@ describe('server/lib/titles/title-progress-service', () => {
         ]),
       )
       asMockedFunction(countSeasonsPlayedByUsers).mockResolvedValue(new Map())
+      asMockedFunction(getRatedWinRelationFeats).mockImplementation(
+        async () => new ProgressObservations(),
+      )
+    })
+
+    test("records a win's relation feats together with the rest of its progress", async () => {
+      const client = { query: vi.fn() }
+      asMockedFunction(getRatedWinRelationFeats).mockResolvedValue(
+        new ProgressObservations().add(user1, { rankedMapsWon: 1 }),
+      )
+
+      await service.recordGameResultsInTransaction(client as any, gameResults())
+
+      const observations = asMockedFunction(recordProgressObservations).mock.calls[0][1]
+      expect(observations.get(user1)).toMatchObject({ rankedMapsWon: 1, gamesPlayed: 1 })
     })
 
     test('records inside a savepoint and returns what was inserted', async () => {
@@ -785,9 +814,9 @@ describe('server/lib/titles/title-progress-service', () => {
 
   describe('queueProgress and flushQueuedProgress', () => {
     test("combines a user's queued observations into one recording", async () => {
-      service.queueProgress(user1, { chatMessages: 1 })
-      service.queueProgress(user1, { chatMessages: 1 })
-      service.queueProgress(user2, { chatMessages: 1 })
+      service.queueProgress(user1, { umsGames: 1 })
+      service.queueProgress(user1, { umsGames: 1 })
+      service.queueProgress(user2, { umsGames: 1 })
 
       await service.flushQueuedProgress()
 
@@ -795,14 +824,14 @@ describe('server/lib/titles/title-progress-service', () => {
       const observations = asMockedFunction(recordProgressObservations).mock.calls[0][1]
       expect(new Map(observations)).toEqual(
         new Map([
-          [user1, { chatMessages: 2 }],
-          [user2, { chatMessages: 1 }],
+          [user1, { umsGames: 2 }],
+          [user2, { umsGames: 1 }],
         ]),
       )
     })
 
     test('records nothing on a second flush', async () => {
-      service.queueProgress(user1, { chatMessages: 1 })
+      service.queueProgress(user1, { umsGames: 1 })
       await service.flushQueuedProgress()
       asMockedFunction(recordProgressObservations).mockClear()
 
@@ -815,12 +844,12 @@ describe('server/lib/titles/title-progress-service', () => {
       asMockedFunction(recordProgressObservations).mockResolvedValue([
         {
           userId: user1,
-          before: { chatMessages: 999 },
-          after: { chatMessages: 1000 },
-          changed: ['chatMessages'],
+          before: { lastChatDay: 20_000, chatDays: 99 },
+          after: { lastChatDay: 20_001, chatDays: 100 },
+          changed: ['lastChatDay', 'chatDays'],
         },
       ])
-      service.queueProgress(user1, { chatMessages: 1 })
+      service.queueProgress(user1, { umsGames: 1 })
 
       await service.flushQueuedProgress()
 
@@ -832,7 +861,7 @@ describe('server/lib/titles/title-progress-service', () => {
 
     test('does not throw or requeue when recording fails', async () => {
       asMockedFunction(recordProgressObservations).mockRejectedValueOnce(new Error('nope'))
-      service.queueProgress(user1, { chatMessages: 1 })
+      service.queueProgress(user1, { umsGames: 1 })
 
       await expect(service.flushQueuedProgress()).resolves.toBeUndefined()
       asMockedFunction(recordProgressObservations).mockClear()
@@ -918,7 +947,7 @@ describe('server/lib/titles/title-progress-service', () => {
 
     /** Makes a derivation from history find `users` (and nothing else about them). */
     function mockHistory(...userBatches: SbUserId[][]) {
-      asMockedFunction(countTextMessagesByUser).mockResolvedValue(new Map())
+      asMockedFunction(getChatDaysByUser).mockResolvedValue(new Map())
       for (const batch of userBatches) {
         asMockedFunction(getUserIdsAfter).mockResolvedValueOnce(batch)
       }
@@ -932,6 +961,9 @@ describe('server/lib/titles/title-progress-service', () => {
       asMockedFunction(getLeagueWinsInUserRange).mockResolvedValue(new Map())
       asMockedFunction(getPlayedGameHistoryPage).mockResolvedValue([])
       asMockedFunction(getRatingChangeHistoryPage).mockResolvedValue([])
+      asMockedFunction(getRatedWinTotalsInUserRange).mockResolvedValue([])
+      asMockedFunction(getModesWonInSeasonInUserRange).mockResolvedValue(new Map())
+      asMockedFunction(findUsersWithComebackInUserRange).mockResolvedValue([])
     }
 
     beforeEach(() => {
@@ -974,7 +1006,7 @@ describe('server/lib/titles/title-progress-service', () => {
           [user1, user2],
           [user3],
         ])
-        expect(countTextMessagesByUser).toHaveBeenCalledTimes(1)
+        expect(getChatDaysByUser).toHaveBeenCalledTimes(1)
         expect(
           asMockedFunction(deriveProgressBatchFromHistory).mock.calls.map(c => c[1].metrics),
         ).toEqual([getMetricsToDerive(0), getMetricsToDerive(0)])
@@ -1078,7 +1110,7 @@ describe('server/lib/titles/title-progress-service', () => {
 
         await service.bringUpToDate()
 
-        expect(countTextMessagesByUser).not.toHaveBeenCalled()
+        expect(getChatDaysByUser).not.toHaveBeenCalled()
         expect(deriveProgressBatchFromHistory).not.toHaveBeenCalled()
         expect(beginHistoryDerivation).not.toHaveBeenCalled()
         expect(completeHistoryDerivation).not.toHaveBeenCalled()
@@ -1101,7 +1133,7 @@ describe('server/lib/titles/title-progress-service', () => {
 
         const bringingUpToDate = service.bringUpToDate()
         await vi.waitFor(() => expect(getUserIdsAfter).toHaveBeenCalled())
-        service.queueProgress(user1, { chatMessages: 1 })
+        service.queueProgress(user1, { umsGames: 1 })
         await service.flushQueuedProgress()
         expect(recordProgressObservations).not.toHaveBeenCalled()
 
@@ -1111,15 +1143,15 @@ describe('server/lib/titles/title-progress-service', () => {
 
         expect(recordProgressObservations).toHaveBeenCalledExactlyOnceWith(
           expect.anything(),
-          new Map([[user1, { chatMessages: 1 }]]),
+          new Map([[user1, { umsGames: 1 }]]),
         )
       })
 
       test('flushes queued progress again after a derivation that failed', async () => {
-        asMockedFunction(countTextMessagesByUser).mockRejectedValue(new Error('db is on fire'))
+        asMockedFunction(getChatDaysByUser).mockRejectedValue(new Error('db is on fire'))
 
         await expect(service.bringUpToDate()).rejects.toThrow()
-        service.queueProgress(user1, { chatMessages: 1 })
+        service.queueProgress(user1, { umsGames: 1 })
         await service.flushQueuedProgress()
 
         expect(recordProgressObservations).toHaveBeenCalledTimes(1)
@@ -1281,7 +1313,7 @@ describe('server/lib/titles/title-progress-service', () => {
 
       await service.bringUpToDate()
 
-      expect(countTextMessagesByUser).not.toHaveBeenCalled()
+      expect(getChatDaysByUser).not.toHaveBeenCalled()
       expect(deriveProgressBatchFromHistory).toHaveBeenCalledExactlyOnceWith(
         expect.anything(),
         expect.objectContaining({ metrics: ['umsGames'], userIds: [user1] }),
@@ -1457,7 +1489,7 @@ describe('server/lib/titles/title-progress-service', () => {
         ['takeOverTitleProgress', 1],
         ['takeOverTitleProgress', 2],
         ['beginHistoryDerivation', 1],
-        ['countTextMessagesByUser', 1],
+        ['getChatDaysByUser', 1],
         ...USER_BATCHES.map((_, i): [string, number] => ['deriveProgressBatchFromHistory', i + 1]),
         ...USER_BATCHES.map((_, i): [string, number] => ['advanceHistoryDerivation', i + 1]),
         ['completeHistoryDerivation', 1],
@@ -1506,7 +1538,7 @@ describe('server/lib/titles/title-progress-service', () => {
        */
       const TEST_HISTORY = {
         gamesPlayed: { version: OLDER, source: 'lifetimeRecords' },
-        chatMessages: { version: NEWER, source: 'chatMessages' },
+        chatDays: { version: NEWER, source: 'chatDays' },
       } as const satisfies Partial<MetricHistoryMap>
       const ALL_USERS = [1, 2, 3, 4, 5].map(makeSbUserId)
       /** The batches `getUserIdsAfter` serves, in order. */
@@ -1596,13 +1628,13 @@ describe('server/lib/titles/title-progress-service', () => {
           expect(Object.fromEntries(db.calls)).toEqual({ takeOverTitleProgress: olderRun ? 2 : 1 })
 
           await runBuild(db, { version: NEWER })
-          expectDerivedForEveryUser(3, ['chatMessages'])
+          expectDerivedForEveryUser(3, ['chatDays'])
         },
       )
 
       test('a build that restarts after bringing everything up to date derives nothing again', async () => {
         await runBuild(db, { version: NEWER })
-        expectDerivedForEveryUser(1, ['gamesPlayed', 'chatMessages'])
+        expectDerivedForEveryUser(1, ['gamesPlayed', 'chatDays'])
 
         await runBuild(db, { version: NEWER })
 
@@ -1611,8 +1643,8 @@ describe('server/lib/titles/title-progress-service', () => {
       })
 
       test.each<[description: string, olderRuns: boolean, metrics: ProgressMetric[]]>([
-        ['finishes bringUpToDate', true, ['chatMessages']],
-        ['is replaced before it runs bringUpToDate', false, ['gamesPlayed', 'chatMessages']],
+        ['finishes bringUpToDate', true, ['chatDays']],
+        ['is replaced before it runs bringUpToDate', false, ['gamesPlayed', 'chatDays']],
       ])(
         'the newer build derives from the first user again after its interrupted derivation was dropped by an older build that %s',
         async (_, olderRuns, metrics) => {
@@ -1638,7 +1670,7 @@ describe('server/lib/titles/title-progress-service', () => {
 
         await runBuild(db, { version: NEWER })
 
-        expectDerivedForEveryUser(2, ['gamesPlayed', 'chatMessages'])
+        expectDerivedForEveryUser(2, ['gamesPlayed', 'chatDays'])
       })
     })
 
