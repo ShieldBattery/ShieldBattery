@@ -2454,34 +2454,43 @@ impl BwScr {
     /// [`Self::resize_view`]).
     unsafe fn follow_unit(&self) {
         unsafe {
-            let mut followed = self.followed_unit.lock();
-            let Some(follow) = followed.as_mut() else {
+            if self.followed_unit.lock().is_none() {
                 return;
-            };
-            let Some(units) = self.unit_array() else {
-                *followed = None;
-                return;
-            };
-            let screen = self.screen_position();
-            let unit = units
-                .get_by_unique_id(follow.unique_id)
-                .filter(|unit| !unit.is_hidden());
-            match unit {
-                Some(unit) if follow.left_screen_at.is_none_or(|left| left == screen) => {
-                    self.center_screen(&unit.position());
-                    follow.left_screen_at = Some(self.screen_position());
-                }
-                _ => *followed = None,
             }
+            match self.followed_unit_with_view(self.screen_position()) {
+                Some(unit) => {
+                    self.center_screen(&unit.position());
+                    if let Some(follow) = self.followed_unit.lock().as_mut() {
+                        follow.left_screen_at = Some(self.screen_position());
+                    }
+                }
+                None => *self.followed_unit.lock() = None,
+            }
+        }
+    }
+
+    /// The followed unit, while following has the view at `screen` and the unit is still in sight.
+    unsafe fn followed_unit_with_view(&self, screen: (u32, u32)) -> Option<Unit> {
+        unsafe {
+            let unique_id = self
+                .followed_unit
+                .lock()
+                .as_ref()
+                .filter(|follow| follow.left_screen_at.is_none_or(|left| left == screen))?
+                .unique_id;
+            self.unit_array()?
+                .get_by_unique_id(unique_id)
+                .filter(|unit| !unit.is_hidden())
         }
     }
 
     /// Runs `resize`, which changes how much of the map the view shows or how far it may scroll,
     /// without ending a watcher's unit follow.
     ///
-    /// The view's position is its top left corner, so the game moves it to keep the center in place
-    /// as the view grows or shrinks, and to keep it inside new bounds. Everything that does either has
-    /// to go through here, or [`Self::follow_unit`] takes that for the watcher moving the view.
+    /// The view's position is its top left corner, so the view moves whenever it grows or shrinks,
+    /// to keep a point of the map in place (the center, or the one under the pointer as the game
+    /// zooms), and to keep it inside new bounds. Everything that moves it for either has to go
+    /// through here, or [`Self::follow_unit`] takes that for the watcher moving the view.
     unsafe fn resize_view(&self, resize: impl FnOnce()) {
         let screen = || unsafe { self.screen_position() };
         follow_through_resize(&self.followed_unit, screen, resize);
@@ -2545,6 +2554,7 @@ impl BwScr {
             let Some(overpan) = &self.bottom_overpan else {
                 return;
             };
+            *overpan.share.lock() = Some(share);
             let zoom = self.zoom.resolve();
             let view_height = self.game_screen_height_bwpx.resolve() as f32;
             let room = (share.max(0.0) * view_height - OVERPAN_UNDERLAP)
@@ -2574,6 +2584,24 @@ impl BwScr {
                 // bound pulled in.
                 let (x, y) = self.screen_position();
                 self.resize_view(|| (self.move_screen)(x, y));
+            }
+        }
+    }
+
+    /// Re-sizes the room past the map's bottom edge (see [`Self::set_bottom_overpan`]) for the
+    /// view's current height.
+    ///
+    /// A resize recomputes the game's scroll bounds from the room sized for the old height, and the
+    /// overlay only re-sizes it after the frame is drawn, so the view would show past the bottom
+    /// bound for a frame.
+    unsafe fn refit_bottom_overpan(&self) {
+        unsafe {
+            let share = self
+                .bottom_overpan
+                .as_ref()
+                .and_then(|overpan| *overpan.share.lock());
+            if let Some(share) = share {
+                self.set_bottom_overpan(share);
             }
         }
     }
@@ -5826,6 +5854,8 @@ struct BottomOverpan {
     scroll_max_y: Value<u32>,
     /// Recomputes the bounds after the room changes.
     update_scroll_bounds: unsafe extern "C" fn(),
+    /// The share of the view's height the room was last set to, once the overlay has set it.
+    share: Mutex<Option<f32>>,
 }
 
 /// How many map pixels a tile is.

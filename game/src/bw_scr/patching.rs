@@ -675,33 +675,32 @@ impl BwScr {
                     // So we just implement the same algorithm but do aspect ratio fix first and
                     // right edge limiting second.
                     //
-                    // Worth noting that update_game_screen_size is called for other cases than
-                    // sd-hd switch, but I *think* that if we limit our changes to trigger only
-                    // when game_screen_width_bwpx has changed, it won't break the other use cases.
-                    // (Not sure what the other use cases are)
-                    //
-                    // If the above doesn't work, reading a global value that selects the screen
-                    // size mode can be used to properly have these changes trigger only on
-                    // sd-hd switch. But there isn't analysis for it right now, so hoping that it
-                    // isn't needed.
+                    // The game also resizes the view for every step of a zoom, and it picks what stays
+                    // in place by what asked for the resize: the map point under the pointer for the
+                    // mouse wheel, the view's center for the zoom keys, and the center for a window or
+                    // graphics change. Only the last of those needs the fix, and re-centering a wheel
+                    // step would undo the game's own zoom toward the pointer. The wheel passes a new
+                    // zoom here, while the others can be called with `zoom` already written. A zoom key
+                    // step that looks like a window change is re-centered on the center it was already
+                    // keeping, so the two don't have to be told apart.
                     self.resize_view(|| {
+                        let old_zoom = self.zoom.resolve();
                         let old_width = self.game_screen_width_bwpx.resolve();
-                        let old_x = self.screen_x.resolve();
+                        let old_corner = self.screen_position();
                         orig(zoom);
+                        self.refit_bottom_overpan();
                         let new_width = self.game_screen_width_bwpx.resolve();
-                        if old_width != new_width {
-                            let new_x = (|| {
-                                let diff = (new_width as i32).checked_sub(old_width as i32)?;
-                                (old_x as i32).checked_sub(diff / 2)
-                            })();
-                            if let Some(new_x) = new_x {
-                                let max_x =
-                                    self.map_width_pixels.resolve().saturating_sub(new_width)
-                                        as i32;
-                                let new_x = new_x.clamp(0, max_x) as u32;
-                                let y = self.screen_y.resolve();
-                                (self.move_screen)(new_x, y);
-                            }
+                        if old_width == new_width {
+                            return;
+                        }
+                        if let Some(unit) = self.followed_unit_with_view(old_corner) {
+                            // Where following puts the view every frame, so it doesn't lurch toward
+                            // the pointer and back with every zoom step.
+                            self.center_screen(&unit.position());
+                        } else if zoom == old_zoom {
+                            let max_x = self.map_width_pixels.resolve().saturating_sub(new_width);
+                            let x = recentered_x(old_corner.0, old_width, new_width, max_x);
+                            (self.move_screen)(x, self.screen_y.resolve());
                         }
                     });
                 },
@@ -1617,6 +1616,13 @@ impl BwScr {
     }
 }
 
+/// The left edge of a view whose width went from `old_width` to `new_width` with its center kept in
+/// place, or as close to it as the map's edges allow. `max_x` is the bound for the new width.
+fn recentered_x(x: u32, old_width: u32, new_width: u32, max_x: u32) -> u32 {
+    let grown = i64::from(new_width) - i64::from(old_width);
+    (i64::from(x) - grown / 2).clamp(0, i64::from(max_x)) as u32
+}
+
 /// Hooks DXGI's factory creation exports, which the game makes its factories with, so the DLL
 /// learns when the game has made one (see [`crate::dxgi::game_goes_first`]).
 ///
@@ -1672,5 +1678,29 @@ unsafe fn hook_game_dxgi_factory_creation(patcher: &mut whack::Patcher) {
                 "CreateDXGIFactory", DxgiCreateFactory, create_dxgi_factory_hook;
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wider_view_keeps_its_center_away_from_the_maps_edges() {
+        assert_eq!(recentered_x(1000, 640, 854, 3242), 893);
+        assert_eq!(recentered_x(893, 854, 640, 3456), 1000);
+    }
+
+    #[test]
+    fn a_wider_view_at_the_right_edge_moves_only_as_far_as_it_has_to() {
+        // On a map 4096 wide, 56 pixels short of the edge: half the growth would leave the view
+        // past it.
+        assert_eq!(recentered_x(3400, 640, 854, 3242), 3242);
+        assert_eq!(recentered_x(3300, 640, 854, 3242), 3193);
+    }
+
+    #[test]
+    fn a_wider_view_at_the_left_edge_stays_on_the_map() {
+        assert_eq!(recentered_x(40, 640, 854, 3242), 0);
     }
 }

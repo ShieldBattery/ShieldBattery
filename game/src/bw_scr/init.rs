@@ -530,6 +530,7 @@ impl BwScr {
                         analysis.update_screen_scroll_bounds()?.0 as usize,
                     )
                 },
+                share: Mutex::new(None),
             })
         })();
         if bottom_overpan.is_none() {
