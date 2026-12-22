@@ -23,11 +23,12 @@ import { ConnectedUsername } from '../users/connected-username'
 import { loadGameChatTranscript } from './action-creators'
 import {
   ChatScope,
-  ChatTranscript,
   ChatTranscriptDraftMessage,
   ChatTranscriptLine,
+  ChatTranscriptMessageLine,
   ChatTranscriptReplay,
   getFrameMarkerIndex,
+  LoadedChatTranscript,
   selectChatTranscriptReplays,
 } from './chat-transcript'
 
@@ -58,6 +59,18 @@ const SourcesLine = styled.div`
   ${bodyMedium};
   margin-block: 4px 16px;
   color: var(--theme-on-surface-variant);
+`
+
+const UnreadableReplaysRow = styled.div`
+  ${bodyMedium};
+  margin-block: 4px 8px;
+
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+
+  color: var(--theme-amber);
 `
 
 const SegmentTitle = styled.div`
@@ -180,19 +193,27 @@ const ReportStatusText = styled.div`
 type TranscriptState =
   | { status: 'idle' }
   | { status: 'loading' }
-  | { status: 'loaded'; transcript: ChatTranscript }
+  | { status: 'loaded'; loaded: LoadedChatTranscript }
   | { status: 'error' }
 
-type SelectedReplays = ReturnType<
-  typeof selectChatTranscriptReplays<ReadonlyDeep<ChatTranscriptReplay>>
->
-
-function getScopeLabel(scope: ChatScope, t: TFunction): string {
+/**
+ * The tag shown ahead of a message for who it was sent to. `recipientNames` are the known
+ * recipients of a `direct` message.
+ */
+function getScopeLabel(
+  scope: ChatScope,
+  recipientNames: ReadonlyArray<string>,
+  t: TFunction,
+): string {
   switch (scope) {
     case 'all':
       return t('gameDetails.chatTranscript.scopeAll', '(ALL)')
     case 'team':
       return t('gameDetails.chatTranscript.scopeTeam', '(TEAM)')
+    case 'direct':
+      return t('gameDetails.chatTranscript.scopeDirect', '(TO {{names}})', {
+        names: recipientNames.join(', '),
+      })
     case 'unknown':
       return t('gameDetails.chatTranscript.scopeUnknown', '(?)')
     default:
@@ -209,6 +230,14 @@ function getPlayerName(
     players.get(slotId)?.name ??
     t('gameDetails.chatTranscript.unknownSender', 'Slot {{slot}}', { slot: slotId })
   )
+}
+
+function getRecipientNames(
+  players: ReadonlyMap<number, ReplayChatPlayer>,
+  line: ChatTranscriptMessageLine,
+  t: TFunction,
+): string[] {
+  return line.recipientSlots.map(slot => getPlayerName(players, slot, t))
 }
 
 function getLineSlot(line: ChatTranscriptLine): number {
@@ -250,17 +279,26 @@ function findPlayerByUserId(
   return undefined
 }
 
-/** Where a draft message's sender's name is looked up, in the order the sources are tried. */
-interface DraftSenderNameSources {
+/** The text ahead of the names of the players whose replays a transcript had to leave out. */
+function getUnreadableReplaysLabel(t: TFunction): string {
+  return t(
+    'gameDetails.chatTranscript.unreadableReplays',
+    "Some replays couldn't be read, so messages may be missing or show the wrong recipients. " +
+      'Skipped the replays uploaded by:',
+  )
+}
+
+/** Where a user's name is looked up, in the order the sources are tried. */
+interface UserNameSources {
   /** Names the caller already has, consulted first. */
   userNames: ReadonlyMap<SbUserId, string> | undefined
   usersById: ReadonlyMap<SbUserId, SbUser>
   players: ReadonlyMap<number, ReplayChatPlayer>
 }
 
-function getDraftSenderName(
+function getUserName(
   userId: SbUserId,
-  { userNames, usersById, players }: DraftSenderNameSources,
+  { userNames, usersById, players }: UserNameSources,
   t: TFunction,
 ): string {
   return (
@@ -272,17 +310,17 @@ function getDraftSenderName(
 }
 
 function transcriptToText({
-  transcript,
+  loaded: { transcript, unreadableReplays },
   draftMessages,
   gameStartTime,
   nameSources,
   reportedFrame,
   t,
 }: {
-  transcript: ChatTranscript
+  loaded: LoadedChatTranscript
   draftMessages: ReadonlyArray<ReadonlyDeep<ChatTranscriptDraftMessage>>
   gameStartTime: number
-  nameSources: DraftSenderNameSources
+  nameSources: UserNameSources
   reportedFrame: number | undefined
   t: TFunction
 }): string {
@@ -290,7 +328,8 @@ function transcriptToText({
     const name = getPlayerName(transcript.players, getLineSlot(line), t)
     const text =
       line.kind === 'chat'
-        ? `${getScopeLabel(line.scope, t)} ${name}: ${line.text}`
+        ? `${getScopeLabel(line.scope, getRecipientNames(transcript.players, line, t), t)} ` +
+          `${name}: ${line.text}`
         : getLeaveText(line.dropped, name, t)
     return `[${formatFrame(line.frame)}] ${text}`
   })
@@ -302,20 +341,29 @@ function transcriptToText({
     )
   }
   const gameText = gameLines.join('\n')
+  const noteLines =
+    unreadableReplays.length > 0
+      ? [
+          `${getUnreadableReplaysLabel(t)} ` +
+            unreadableReplays.map(r => getUserName(r.uploadedByUserId, nameSources, t)).join(', '),
+          '',
+        ]
+      : []
   if (!draftMessages.length) {
-    return gameText
+    return [...noteLines, gameText].join('\n')
   }
 
   const draftText = draftMessages
     .map(message => {
-      const name = getDraftSenderName(message.userId, nameSources, t)
+      const name = getUserName(message.userId, nameSources, t)
       return (
         `[${formatDraftTime(message.sentAt, gameStartTime)}] ` +
-        `${getScopeLabel('team', t)} ${name}: ${message.text}`
+        `${getScopeLabel('team', [], t)} ${name}: ${message.text}`
       )
     })
     .join('\n')
   return [
+    ...noteLines,
     t('gameDetails.chatTranscript.draftTitle', 'Draft'),
     draftText,
     '',
@@ -326,13 +374,13 @@ function transcriptToText({
 
 /** Copies a loaded transcript to the clipboard as plain text. */
 function CopyTranscriptButton({
-  transcript,
+  loaded,
   draftMessages,
   gameStartTime,
   userNames,
   reportedFrame,
 }: {
-  transcript: ChatTranscript
+  loaded: LoadedChatTranscript
   draftMessages: ReadonlyArray<ReadonlyDeep<ChatTranscriptDraftMessage>>
   gameStartTime: number
   userNames?: ReadonlyMap<SbUserId, string>
@@ -343,10 +391,10 @@ function CopyTranscriptButton({
 
   const onCopy = () => {
     const text = transcriptToText({
-      transcript,
+      loaded,
       draftMessages,
       gameStartTime,
-      nameSources: { userNames, usersById, players: transcript.players },
+      nameSources: { userNames, usersById, players: loaded.transcript.players },
       reportedFrame,
       t,
     })
@@ -367,20 +415,56 @@ function CopyTranscriptButton({
 }
 
 /**
+ * Warns that a transcript was built without some of the game's replays because they couldn't be
+ * read, and offers to try again. Shows nothing if all of them were read.
+ */
+function UnreadableReplaysNote({
+  loaded: { unreadableReplays },
+  onRetry,
+}: {
+  loaded: LoadedChatTranscript
+  onRetry: () => void
+}) {
+  const { t } = useTranslation()
+  if (!unreadableReplays.length) {
+    return null
+  }
+  return (
+    <UnreadableReplaysRow>
+      <div>
+        {getUnreadableReplaysLabel(t)} <UploaderNames replays={unreadableReplays} />
+      </div>
+      <OutlinedButton label={t('common.actions.retry', 'Retry')} onClick={onRetry} />
+    </UnreadableReplaysRow>
+  )
+}
+
+function UploaderNames({
+  replays,
+}: {
+  replays: ReadonlyArray<ReadonlyDeep<ChatTranscriptReplay>>
+}) {
+  return replays.map((replay, i) => (
+    <span key={replay.id}>
+      {i > 0 ? ', ' : ''}
+      <ConnectedUsername userId={replay.uploadedByUserId} />
+    </span>
+  ))
+}
+
+/**
  * A loaded transcript's contents: which replays it was merged from, the draft chat (if the game had
  * a draft), and the game's chat and leaves, with a marker at `reportedFrame` if one is given.
  */
 function TranscriptBody({
-  transcript,
-  selectedReplays,
+  loaded: { transcript, readReplays },
   draftMessages,
   gameStartTime,
   userNames,
   reportedFrame,
   markerRef,
 }: {
-  transcript: ChatTranscript
-  selectedReplays: SelectedReplays
+  loaded: LoadedChatTranscript
   draftMessages: ReadonlyArray<ReadonlyDeep<ChatTranscriptDraftMessage>>
   gameStartTime: number
   userNames?: ReadonlyMap<SbUserId, string>
@@ -397,6 +481,7 @@ function TranscriptBody({
       line={line}
       player={transcript.players.get(getLineSlot(line))}
       playerName={getPlayerName(transcript.players, getLineSlot(line), t)}
+      recipientNames={line.kind === 'chat' ? getRecipientNames(transcript.players, line, t) : []}
     />
   ))
   if (reportedFrame !== undefined && lineElems.length > 0) {
@@ -411,15 +496,10 @@ function TranscriptBody({
 
   return (
     <>
-      {selectedReplays.length > 0 ? (
+      {readReplays.length > 0 ? (
         <SourcesLine>
           {t('gameDetails.chatTranscript.sources', 'Merged from the replays uploaded by:')}{' '}
-          {selectedReplays.map(({ replay }, i) => (
-            <span key={replay.id}>
-              {i > 0 ? ', ' : ''}
-              <ConnectedUsername userId={replay.uploadedByUserId} />
-            </span>
-          ))}
+          <UploaderNames replays={readReplays} />
         </SourcesLine>
       ) : null}
       {draftMessages.length > 0 ? (
@@ -432,7 +512,7 @@ function TranscriptBody({
                 message={message}
                 gameStartTime={gameStartTime}
                 player={findPlayerByUserId(transcript.players, message.userId)}
-                senderName={getDraftSenderName(message.userId, nameSources, t)}
+                senderName={getUserName(message.userId, nameSources, t)}
               />
             ))}
           </Lines>
@@ -443,7 +523,7 @@ function TranscriptBody({
         <Lines>{lineElems}</Lines>
       ) : (
         <StatusLine>
-          {selectedReplays.length > 0
+          {readReplays.length > 0
             ? t(
                 'gameDetails.chatTranscript.empty',
                 'No chat or leaves were recorded in these replays.',
@@ -457,9 +537,9 @@ function TranscriptBody({
 
 /**
  * Lets an admin view a game's chat and when its players left, reconstructed from its players'
- * uploaded replays: the longest replay from each side is read and merged, with each message's
- * recipients inferred from which sides' replays recorded it (see `buildChatTranscript`). The chat
- * from the game's race draft, if it had one, is shown ahead of it.
+ * uploaded replays: all that can be read are merged, with each message's recipients inferred from
+ * which players' replays recorded it (see `buildChatTranscript`). The chat from the game's race
+ * draft, if it had one, is shown ahead of it.
  */
 export function ChatTranscriptSection({
   sides,
@@ -485,12 +565,7 @@ export function ChatTranscriptSection({
   const selectedReplays = selectChatTranscriptReplays(sides, replays)
   const hasAnyChatSource = selectedReplays.length > 0 || draftMessages.length > 0
 
-  const onToggle = () => {
-    if (state.status === 'loaded') {
-      setHidden(!hidden)
-      return
-    }
-
+  const startLoad = () => {
     setHidden(false)
     setState({ status: 'loading' })
     abortControllerRef.current?.abort()
@@ -499,13 +574,21 @@ export function ChatTranscriptSection({
     dispatch(
       loadGameChatTranscript(sides, selectedReplays, {
         signal: abortController.signal,
-        onSuccess: transcript => setState({ status: 'loaded', transcript }),
+        onSuccess: loaded => setState({ status: 'loaded', loaded }),
         onError: err => {
           logger.error(`Error loading chat transcript: ${getErrorStack(err)}`)
           setState({ status: 'error' })
         },
       }),
     )
+  }
+
+  const onToggle = () => {
+    if (state.status === 'loaded') {
+      setHidden(!hidden)
+    } else {
+      startLoad()
+    }
   }
 
   const showTranscript = state.status === 'loaded' && !hidden
@@ -539,14 +622,14 @@ export function ChatTranscriptSection({
               {t('gameDetails.chatTranscript.title', 'Chat transcript')}
             </TranscriptTitle>
             <CopyTranscriptButton
-              transcript={state.transcript}
+              loaded={state.loaded}
               draftMessages={draftMessages}
               gameStartTime={gameStartTime}
             />
           </TranscriptHeader>
+          <UnreadableReplaysNote loaded={state.loaded} onRetry={startLoad} />
           <TranscriptBody
-            transcript={state.transcript}
-            selectedReplays={selectedReplays}
+            loaded={state.loaded}
             draftMessages={draftMessages}
             gameStartTime={gameStartTime}
           />
@@ -610,7 +693,7 @@ export function ReportChatTranscript({
     dispatch(
       loadGameChatTranscript(sides, selectedReplays, {
         signal: abortController.signal,
-        onSuccess: transcript => setState({ status: 'loaded', transcript }),
+        onSuccess: loaded => setState({ status: 'loaded', loaded }),
         onError: err => {
           logger.error(`Error loading chat transcript: ${getErrorStack(err)}`)
           setState({ status: 'error' })
@@ -626,7 +709,7 @@ export function ReportChatTranscript({
     setExpanded(!expanded)
   }
 
-  const loadedTranscript = state.status === 'loaded' ? state.transcript : undefined
+  const loadedTranscript = state.status === 'loaded' ? state.loaded : undefined
   const showTranscript = expanded && !!loadedTranscript
   useEffect(() => {
     const scrollArea = scrollAreaRef.current
@@ -658,17 +741,20 @@ export function ReportChatTranscript({
     content = null
   } else if (state.status === 'loaded') {
     content = (
-      <ReportScrollArea ref={scrollAreaRef}>
-        <TranscriptBody
-          transcript={state.transcript}
-          selectedReplays={selectedReplays}
-          draftMessages={draftMessages}
-          gameStartTime={gameStartTime}
-          userNames={userNames}
-          reportedFrame={reportedFrame}
-          markerRef={markerRef}
-        />
-      </ReportScrollArea>
+      <>
+        {/* Kept out of the scroll area, which starts scrolled down to the report's marker. */}
+        <UnreadableReplaysNote loaded={state.loaded} onRetry={startLoad} />
+        <ReportScrollArea ref={scrollAreaRef}>
+          <TranscriptBody
+            loaded={state.loaded}
+            draftMessages={draftMessages}
+            gameStartTime={gameStartTime}
+            userNames={userNames}
+            reportedFrame={reportedFrame}
+            markerRef={markerRef}
+          />
+        </ReportScrollArea>
+      </>
     )
   } else if (state.status === 'error') {
     content = (
@@ -700,7 +786,7 @@ export function ReportChatTranscript({
         )}
         {showTranscript ? (
           <CopyTranscriptButton
-            transcript={loadedTranscript}
+            loaded={loadedTranscript}
             draftMessages={draftMessages}
             gameStartTime={gameStartTime}
             userNames={userNames}
@@ -717,10 +803,12 @@ function TranscriptLine({
   line,
   player,
   playerName,
+  recipientNames,
 }: {
   line: ChatTranscriptLine
   player?: ReplayChatPlayer
   playerName: string
+  recipientNames: ReadonlyArray<string>
 }) {
   const { t } = useTranslation()
 
@@ -749,7 +837,7 @@ function TranscriptLine({
     )
   }
 
-  const scopeLabel = getScopeLabel(line.scope, t)
+  const scopeLabel = getScopeLabel(line.scope, recipientNames, t)
   return (
     <Line>
       <Timestamp>{formatFrame(line.frame)}</Timestamp>{' '}
@@ -757,8 +845,7 @@ function TranscriptLine({
         <Tooltip
           text={t(
             'gameDetails.chatTranscript.scopeUnknownTooltip',
-            "No other side's replay was recording when this was sent, so its recipients are " +
-              'unknown',
+            "The uploaded replays don't show who received this",
           )}
           position='top'
           tabIndex={-1}>
@@ -788,7 +875,7 @@ function DraftLine({
   return (
     <Line>
       <Timestamp>{formatDraftTime(message.sentAt, gameStartTime)}</Timestamp>{' '}
-      <Scope>{getScopeLabel('team', t)}</Scope>{' '}
+      <Scope>{getScopeLabel('team', [], t)}</Scope>{' '}
       <PlayerName style={{ color: player?.color }}>{senderName}</PlayerName>: {message.text}
     </Line>
   )

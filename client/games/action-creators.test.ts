@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { GetGameResponse } from '../../common/games/games'
+import { ReplayChat } from '../../common/replays'
+import { makeSbUserId } from '../../common/users/sb-user-id'
 import { fetchJson } from '../network/fetch'
 import { ensureReplayCached, startReplay } from '../replays/action-creators'
-import { watchGameReplay } from './action-creators'
+import { loadGameChatTranscript, watchGameReplay } from './action-creators'
+import { ChatTranscriptReplay, LoadedChatTranscript } from './chat-transcript'
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn() }))
 
@@ -141,5 +144,84 @@ describe('client/games/action-creators/watchGameReplay', () => {
 
     expect(error).toBeUndefined()
     expect(startReplay).toHaveBeenCalled()
+  })
+})
+
+describe('client/games/action-creators/loadGameChatTranscript', () => {
+  const REPLAYS: ChatTranscriptReplay[] = [1, 2, 3].map(id => ({
+    id: `replay-${id}`,
+    uploadedByUserId: makeSbUserId(id),
+    url: `https://example.org/${id}`,
+    hash: 'abc',
+    frames: 5000,
+  }))
+  const CHAT: ReplayChat = {
+    frames: 5000,
+    players: [{ slotId: 0, name: 'p1', isObserver: false, userId: makeSbUserId(1) }],
+    messages: [{ frame: 100, senderSlot: 0, text: 'gl hf' }],
+    leaves: [],
+  }
+
+  function runLoad(
+    replays: ChatTranscriptReplay[],
+  ): Promise<{ loaded?: LoadedChatTranscript; error?: Error }> {
+    return new Promise(resolve => {
+      loadGameChatTranscript(
+        replays.map(r => [r.uploadedByUserId]),
+        replays,
+        { onSuccess: loaded => resolve({ loaded }), onError: error => resolve({ error }) },
+      )(vi.fn(), vi.fn())
+    })
+  }
+
+  beforeEach(() => {
+    mocks.invoke.mockReset()
+    mocks.invoke.mockResolvedValue(CHAT)
+    vi.mocked(ensureReplayCached).mockReset()
+    vi.mocked(ensureReplayCached).mockImplementation(async ({ id }) => `C:/cache/${id}.rep`)
+  })
+
+  test('reads every replay', async () => {
+    const { loaded } = await runLoad(REPLAYS)
+
+    expect(loaded?.readReplays).toEqual(REPLAYS)
+    expect(loaded?.unreadableReplays).toEqual([])
+  })
+
+  test("skips the replays that can't be downloaded or parsed", async () => {
+    vi.mocked(ensureReplayCached).mockImplementation(async ({ id }) => {
+      if (id === 'replay-1') {
+        throw new Error('Failed to download replay: 404')
+      }
+      return `C:/cache/${id}.rep`
+    })
+    mocks.invoke.mockImplementation(async (_name: string, path: string) => {
+      if (path.includes('replay-3')) {
+        throw new Error('Not a replay')
+      }
+      return CHAT
+    })
+
+    const { loaded } = await runLoad(REPLAYS)
+
+    expect(loaded?.readReplays).toEqual([REPLAYS[1]])
+    expect(loaded?.unreadableReplays).toEqual([REPLAYS[0], REPLAYS[2]])
+    expect(loaded?.transcript.lines).toMatchObject([{ kind: 'chat', text: 'gl hf' }])
+  })
+
+  test('fails if no replay can be read', async () => {
+    mocks.invoke.mockRejectedValue(new Error('Not a replay'))
+
+    const { loaded, error } = await runLoad(REPLAYS)
+
+    expect(loaded).toBeUndefined()
+    expect(error).toBeInstanceOf(Error)
+  })
+
+  test('loads an empty transcript for a game without replays', async () => {
+    const { loaded } = await runLoad([])
+
+    expect(loaded?.transcript.lines).toEqual([])
+    expect(loaded?.unreadableReplays).toEqual([])
   })
 })

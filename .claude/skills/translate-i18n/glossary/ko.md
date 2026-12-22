@@ -94,7 +94,7 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
   English (Power overwhelming→압도적인 힘으로!, Achtung!→준비 완료.). A line our catalogue gives to a
   different unit than Brood War does uses that unit's dub (e.g. Khassar de templari is the High
   Templar's). Lines with no Brood War counterpart (Shuttle, some Vulture/Corsair/Carrier/Arbiter
-  lines) are translated in character. **Chat transcript→채팅 기록**, scope tags **(전체) / (팀)**;
+  lines) are translated in character. **Chat transcript→채팅 기록**, scope tags **(전체) / (팀) / (X님에게)**;
   review→**검토** (검토 요청 / 요청 기각). Map queue→**맵 대기열**, Up next→**다음 맵**,
   Then→그다음; lock alliances→**동맹 고정**.
 - **Post-game commends** (Dota 2 terms): commend→**칭찬하기** / 칭찬 (칭찬 N회, 받은 칭찬),

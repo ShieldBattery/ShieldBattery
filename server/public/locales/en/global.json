@@ -1361,13 +1361,15 @@
       "noReplays": "No replays were uploaded for this game.",
       "reportedAt": "Reported at {{time}}",
       "scopeAll": "(ALL)",
+      "scopeDirect": "(TO {{names}})",
       "scopeTeam": "(TEAM)",
       "scopeUnknown": "(?)",
-      "scopeUnknownTooltip": "No other side's replay was recording when this was sent, so its recipients are unknown",
+      "scopeUnknownTooltip": "The uploaded replays don't show who received this",
       "sources": "Merged from the replays uploaded by:",
       "title": "Chat transcript",
       "unknownSender": "Slot {{slot}}",
       "unknownUser": "User {{id}}",
+      "unreadableReplays": "Some replays couldn't be read, so messages may be missing or show the wrong recipients. Skipped the replays uploaded by:",
       "view": "View chat transcript"
     },
     "debugInfo": {

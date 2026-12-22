@@ -75,7 +75,7 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
   readings sound alike (交火 not 焦火, 借火 not 戒火, 杀虫剂, 已指定). The dub keeps Khalani spoken as
   Khalani (En taro Adun！, not 阿顿在上), says Aiur as **艾尔**, and keeps radio jargon in English
   (请讲，TacCom。 / 人皆有一死，Red。). **Chat transcript→聊天记录**, scope tags **（全体）/
-  （队伍）**; review (disputed game)→**复核** (请求复核 / 驳回请求). Map queue→**地图队列**, Up
+  （队伍）/（发给X）**; review (disputed game)→**复核** (请求复核 / 驳回请求). Map queue→**地图队列**, Up
   next→**接下来**, Then→然后; lock alliances→**锁定同盟**. YouTube "Play" is media playback, so
   播放 is correct there.
 - **Post-game commends** (Dota 2 terms): commend→**赞扬** (N 次赞扬, 赞扬：N), report→**举报**.

@@ -1376,13 +1376,15 @@
       "noReplays": "No se subió ningún replay de esta partida.",
       "reportedAt": "Reportado en {{time}}",
       "scopeAll": "(TODOS)",
+      "scopeDirect": "(PARA {{names}})",
       "scopeTeam": "(EQUIPO)",
       "scopeUnknown": "(?)",
-      "scopeUnknownTooltip": "Ningún replay del otro bando estaba grabando cuando se envió, así que no se sabe quién lo recibió",
+      "scopeUnknownTooltip": "Los replays subidos no muestran quién recibió este mensaje",
       "sources": "Combinada a partir de los replays que subieron:",
       "title": "Transcripción del chat",
       "unknownSender": "Espacio {{slot}}",
       "unknownUser": "Usuario {{id}}",
+      "unreadableReplays": "No se pudieron leer algunos replays, así que pueden faltar mensajes o mostrarse destinatarios incorrectos. Se omitieron los replays que subieron:",
       "view": "Ver transcripción del chat"
     },
     "debugInfo": {
