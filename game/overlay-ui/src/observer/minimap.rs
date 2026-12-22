@@ -354,11 +354,27 @@ fn actions_title() -> String {
     )
 }
 
+/// The part of the minimap's `square` its frame leaves clear: the pixels wholly in it, at
+/// `pixels_per_point`.
+///
+/// SC:R draws its screen box's lines just outside the view, so with the view at an edge of the map
+/// that side's line runs along the square's edge, under the frame. A pixel only partly in the square
+/// has some of that line in it, which would show as a light seam beside the frame.
+pub fn clear_square(square: Rect, pixels_per_point: f32) -> Rect {
+    /// How far off a pixel's side an edge can be and still be on it, in pixels: what working a
+    /// position out in points and back leaves.
+    const SLACK: f32 = 0.01;
+
+    let in_pixels = (square * pixels_per_point).expand(SLACK);
+    Rect::from_min_max(in_pixels.min.ceil(), in_pixels.max.floor()) / pixels_per_point
+}
+
 /// Paints the frame's chrome: the band around the square, the strips above it (the perspective
 /// `row` where there is one, and the header), and the edge around them all, leaving the square
-/// itself clear for the game's own map.
+/// itself clear for the game's own map (see [`clear_square`]).
 fn paint_frame(ui: &Ui, outer: Rect, square: Rect, row: Option<Rect>, header: Rect) {
     let painter = ui.painter();
+    let square = clear_square(square, painter.pixels_per_point());
     // The band is four strips meeting at shared edges in one mesh rather than shapes laid over each
     // other: the fill is translucent, so an overlap would read as a darker seam.
     let mut band = Mesh::default();
@@ -970,6 +986,7 @@ fn draw_picker_switch(ui: &mut Ui, row: Rect, id: Id, on: &mut bool) -> Response
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kit::pixels;
 
     #[test]
     fn the_footprint_is_the_band_and_the_header_kept_on_the_screen() {
@@ -993,6 +1010,56 @@ mod tests {
         assert_eq!(with.left(), without.left());
         assert_eq!(with.right(), without.right());
         assert_eq!(with.bottom(), without.bottom());
+    }
+
+    /// Where SC:R puts a square map's minimap at 1080p, in pixels: its left and right edges fall
+    /// halfway into pixels 13 and 301.
+    const SQUARE_AT_1080P: Rect = Rect {
+        min: pos2(13.5, 783.0),
+        max: pos2(301.5, 1071.0),
+    };
+
+    #[test]
+    fn the_square_left_clear_is_the_pixels_wholly_in_it_at_every_size() {
+        for percent in pixels::SIZE_PERCENTS {
+            let scale = pixels::pixels_per_point(1920.0, 1080.0, percent);
+            let clear = clear_square(SQUARE_AT_1080P / scale, scale) * scale;
+            let expected = Rect::from_min_max(pos2(14.0, 783.0), pos2(301.0, 1071.0));
+            assert!((clear.min - expected.min).length() < 0.001, "{clear:?}");
+            assert!((clear.max - expected.max).length() < 0.001, "{clear:?}");
+        }
+    }
+
+    #[test]
+    fn the_band_covers_every_pixel_the_squares_edges_fall_inside() {
+        let scale = pixels::pixels_per_point(1920.0, 1080.0, pixels::DEFAULT_SIZE_PERCENT);
+        let square = SQUARE_AT_1080P / scale;
+        let outer = square.expand(FRAME_PAD);
+        let header = outer.with_max_y(outer.top());
+        let ctx = Context::default();
+        ctx.set_pixels_per_point(scale);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            assert_eq!(ui.ctx().pixels_per_point(), scale);
+            paint_frame(ui, outer, square, None, header);
+        });
+        output.textures_delta.clear();
+        let band = output
+            .shapes
+            .into_iter()
+            .find_map(|clipped| match clipped.shape {
+                Shape::Mesh(mesh) => Some(mesh),
+                _ => None,
+            })
+            .expect("the band is a mesh");
+        let covers = |x: f32| {
+            let pixel = Rect::from_min_size(pos2(x, 900.0), vec2(1.0, 1.0)).shrink(0.01) / scale;
+            band.vertices.chunks(4).any(|corners| {
+                Rect::from_min_max(corners[0].pos, corners[3].pos).contains_rect(pixel)
+            })
+        };
+        assert!(covers(13.0) && covers(301.0));
+        // The map's own pixels stay clear.
+        assert!(!covers(14.0) && !covers(300.0));
     }
 
     #[test]
