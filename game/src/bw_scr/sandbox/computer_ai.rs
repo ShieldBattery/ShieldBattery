@@ -27,6 +27,7 @@ use bw_dat::{OrderId, Unit};
 
 use crate::bw::{self, Bw};
 use crate::bw_scr::BwScr;
+use crate::bw_scr::thiscall::Thiscall;
 
 /// The player ids of the computers whose AI was turned off, one bit each.
 static AI_OFF: AtomicU8 = AtomicU8::new(0);
@@ -106,9 +107,10 @@ unsafe fn issue_order_without_target(bw: &'static BwScr, unit: Unit, order: Orde
     unsafe {
         (**unit).order_flags |= 1;
         super::super::game::prepare_issue_order(bw, unit, order, 0, 0, None, NO_FOW_UNIT, true);
-        let do_next_queued_order: unsafe extern "C" fn(*mut bw::Unit) =
-            std::mem::transmute(bw.do_next_queued_order.0 as usize);
-        do_next_queued_order(*unit);
+        let do_next_queued_order = Thiscall::<unsafe extern "C" fn(*mut bw::Unit)>::foreign(
+            bw.do_next_queued_order.0 as usize,
+        );
+        do_next_queued_order.call1(*unit);
     }
 }
 
