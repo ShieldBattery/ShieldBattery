@@ -153,7 +153,6 @@ describe('client/games/action-creators/loadGameChatTranscript', () => {
     uploadedByUserId: makeSbUserId(id),
     url: `https://example.org/${id}`,
     hash: 'abc',
-    frames: 5000,
   }))
   const CHAT: ReplayChat = {
     frames: 5000,

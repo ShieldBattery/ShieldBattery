@@ -54,7 +54,6 @@ const REPLAYS = SIDES.flat().map(userId => ({
   uploadedByUserId: userId,
   url: '',
   hash: '',
-  frames: 5000,
 }))
 
 /** Makes loading a transcript succeed with these players' chats, and every other replay fail. */

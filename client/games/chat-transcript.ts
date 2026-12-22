@@ -58,8 +58,6 @@ export interface ChatTranscriptReplay {
   url: string
   /** Hex-encoded SHA-256 of the replay file, used to verify the local cache. */
   hash: string
-  /** The replay's length in frames, if known. */
-  frames: number | null
 }
 
 /** A transcript together with which of the replays chosen for it could be read. */
