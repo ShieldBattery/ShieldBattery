@@ -315,6 +315,16 @@ class Game {
             `no listed map has the hash ${scenario.map.hash} (${scenario.map.name}); upload it`,
           )
         }
+        // The game reads the real cursor until it is posted a mouse event, and would scroll the view
+        // of a scenario if that rests at an edge of the screen.
+        const hold = setInterval(() => {
+          const gameId = window.__sbReduxStore.getState().gameClient.gameId
+          if (gameId) {
+            window.__sbDebugGame
+              .input(gameId, [{ type: 'mouseMove', x: 960, y: 400 }])
+              .catch(() => {})
+          }
+        }, 100)
         await new Promise((resolve, reject) =>
           window.__sbReduxStore.dispatch(
             startSandboxGame(
@@ -325,7 +335,7 @@ class Game {
               { onSuccess: resolve, onError: reject },
             ),
           ),
-        )
+        ).finally(() => clearInterval(hold))
       },
       { id, given, play, cut, renderer: RENDERER },
     )
