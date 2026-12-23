@@ -3580,6 +3580,11 @@
       "name": "{{map}} · {{time}} from {{replay}}",
       "nameNoReplay": "{{map}} · {{time}}",
       "notOpened": "The sandbox game couldn't be opened."
+    },
+    "replace": {
+      "body": "Anything you haven't saved in it will be lost.",
+      "confirm": "Replace",
+      "title": "Replace the open sandbox?"
     }
   },
   "scenarios": {

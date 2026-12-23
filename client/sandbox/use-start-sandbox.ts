@@ -9,7 +9,7 @@ import { getMapInfo } from '../maps/action-creators'
 import { useAppDispatch } from '../redux-hooks'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import { healthChecked } from '../starcraft/health-checked'
-import { isInNonSandboxGame, startSandboxGame } from './action-creators'
+import { confirmReplacingSandbox, isInNonSandboxGame, startSandboxGame } from './action-creators'
 import { rememberedChoicesFor, setupFromChoices, useRememberedSetup } from './remembered-setup'
 
 /** Why a sandbox game couldn't be started, as the user is told of it. */
@@ -80,20 +80,24 @@ export function useStartSandbox(): {
         )
         return
       }
-      setStartingController(controller)
       dispatch(
-        getMapInfo(mapId, {
-          signal,
-          onSuccess: () => {
-            const map = getState().maps.byId.get(mapId)
-            if (!map) {
-              onError(new Error('The map is unknown to the server'))
-              return
-            }
-            const setup = setupFromChoices(map, rememberedChoicesFor(map, remembered))
-            dispatch(startSandboxGame(map, setup, { signal, onSuccess: finish, onError }))
-          },
-          onError,
+        confirmReplacingSandbox(() => {
+          setStartingController(controller)
+          dispatch(
+            getMapInfo(mapId, {
+              signal,
+              onSuccess: () => {
+                const map = getState().maps.byId.get(mapId)
+                if (!map) {
+                  onError(new Error('The map is unknown to the server'))
+                  return
+                }
+                const setup = setupFromChoices(map, rememberedChoicesFor(map, remembered))
+                dispatch(startSandboxGame(map, setup, { signal, onSuccess: finish, onError }))
+              },
+              onError,
+            }),
+          )
         }),
       )
     })

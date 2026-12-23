@@ -40,6 +40,7 @@ import {
   titleMedium,
 } from '../styles/typography'
 import {
+  confirmReplacingSandbox,
   isInNonSandboxGame,
   SandboxComputer,
   SandboxSetup,
@@ -944,8 +945,12 @@ function SandboxSetupPage({
         resources,
         cheats,
       }
-      storeRemembered(rememberChoices(map, choices))
-      launch(setupFromChoices(map, choices))
+      dispatch(
+        confirmReplacingSandbox(() => {
+          storeRemembered(rememberChoices(map, choices))
+          launch(setupFromChoices(map, choices))
+        }),
+      )
     })()
 
   const onCancel = () => {

@@ -112,6 +112,7 @@ export enum DialogType {
   CampaignEdit = 'campaignEdit',
   CampaignPublish = 'campaignPublish',
   CampaignReport = 'campaignReport',
+  SandboxReplaceConfirmation = 'sandboxReplaceConfirmation',
   ScenarioDelete = 'scenarioDelete',
   ScenarioDelist = 'scenarioDelist',
   ScenarioDescription = 'scenarioDescription',
@@ -801,6 +802,13 @@ type CampaignReportDialogPayload = BaseDialogPayload<
   typeof DialogType.CampaignReport,
   { campaignId: SbCampaignId }
 >
+type SandboxReplaceConfirmationDialogPayload = BaseDialogPayload<
+  typeof DialogType.SandboxReplaceConfirmation,
+  {
+    /** Starts the sandbox game that replaces the open one. */
+    onConfirm: () => void
+  }
+>
 type ScenarioDeleteDialogPayload = BaseDialogPayload<
   typeof DialogType.ScenarioDelete,
   { scenarioId: SbScenarioId; name: string; onDeleted: () => void }
@@ -1001,6 +1009,7 @@ export type DialogPayload =
   | CampaignEditDialogPayload
   | CampaignPublishDialogPayload
   | CampaignReportDialogPayload
+  | SandboxReplaceConfirmationDialogPayload
   | ScenarioDeleteDialogPayload
   | ScenarioDelistDialogPayload
   | ScenarioDescriptionDialogPayload

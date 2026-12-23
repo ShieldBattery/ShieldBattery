@@ -13,6 +13,8 @@ import { SandboxScenario } from '../../common/sandbox/scenario'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { GameClientState, isInParticipatingGame } from '../active-game/game-client-reducer'
 import { waitForActiveGame } from '../active-game/wait-for-active-game'
+import { openDialog } from '../dialogs/action-creators'
+import { DialogType } from '../dialogs/dialog-type'
 import { ThunkAction } from '../dispatch-registry'
 import { participatingGameAtom } from '../games/game-atoms'
 import i18n from '../i18n/i18next'
@@ -119,6 +121,33 @@ export type SandboxSetup = SandboxConditions &
  */
 export function isInNonSandboxGame(gameClient: ReadonlyDeep<GameClientState>): boolean {
   return isInParticipatingGame(gameClient) && !gameClient.status?.isSandbox
+}
+
+/**
+ * Runs `start`, which starts a sandbox game, once the user agreed to lose the one that's open. With
+ * none open there is nothing to ask, nor while one is still starting, as nothing was made in it yet.
+ */
+export function confirmReplacingSandbox(start: () => void): ThunkAction {
+  return (dispatch, getState) => {
+    const { status } = getState().gameClient
+    if (!status?.isSandbox || status.state !== 'playing') {
+      start()
+      return
+    }
+    dispatch(
+      openDialog({
+        type: DialogType.SandboxReplaceConfirmation,
+        initData: {
+          onConfirm: () => {
+            // A match can have started while the question was up.
+            if (!isInNonSandboxGame(getState().gameClient)) {
+              start()
+            }
+          },
+        },
+      }),
+    )
+  }
 }
 
 /** Whether a melee sandbox game with `computers` set up as `teams` is played in teams. */

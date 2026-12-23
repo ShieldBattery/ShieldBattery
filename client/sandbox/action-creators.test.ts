@@ -1,7 +1,10 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
+import { ReportedGameStatus } from '../../common/games/game-status'
 import { GameType } from '../../common/games/game-type'
 import { makeSbUserId } from '../../common/users/sb-user-id'
+import { DialogType } from '../dialogs/dialog-type'
 import {
+  confirmReplacingSandbox,
   meleeComputerOrder,
   meleeSlots,
   SandboxComputer,
@@ -15,6 +18,53 @@ const computers: SandboxComputer[] = [
   { race: 'p', ally: true, aiOff: true, startLocation: 5 },
   { race: 't' },
 ]
+
+describe('confirmReplacingSandbox', () => {
+  const SANDBOX: ReportedGameStatus = {
+    id: 'a-game',
+    state: 'playing',
+    isReplay: false,
+    isSandbox: true,
+  }
+
+  function ask(status?: ReportedGameStatus) {
+    const gameClient = { status, watchOnly: {} }
+    const start = vi.fn()
+    const dispatch = vi.fn()
+    // Only the game client's state is read.
+    const thunk = confirmReplacingSandbox(start) as (dispatch: any, getState: any) => void
+    thunk(dispatch, () => ({ gameClient }))
+    const confirm = () => dispatch.mock.calls[0][0].payload.initData.onConfirm()
+    return { start, dispatch, gameClient, confirm }
+  }
+
+  test.each([
+    ['no game is open', undefined],
+    ['the last sandbox was closed', { ...SANDBOX, state: 'finished' }],
+    ['a sandbox is still starting', { ...SANDBOX, state: 'launching' }],
+  ] as Array<[string, ReportedGameStatus | undefined]>)('starts at once when %s', (_, status) => {
+    const { start, dispatch } = ask(status)
+    expect(start).toHaveBeenCalledOnce()
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+
+  test('asks before replacing an open sandbox', () => {
+    const { start, dispatch, confirm } = ask(SANDBOX)
+    expect(start).not.toHaveBeenCalled()
+    expect(dispatch.mock.calls[0][0].payload.type).toBe(DialogType.SandboxReplaceConfirmation)
+
+    confirm()
+    expect(start).toHaveBeenCalledOnce()
+  })
+
+  test('leaves a match that started in the meantime alone', () => {
+    const { start, gameClient, confirm } = ask(SANDBOX)
+    gameClient.status = { ...SANDBOX, id: 'a-match', isSandbox: false }
+
+    confirm()
+    expect(start).not.toHaveBeenCalled()
+  })
+})
 
 describe('meleeComputerOrder', () => {
   test('keeps the order in free for all', () => {

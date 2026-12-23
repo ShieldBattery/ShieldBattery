@@ -254,6 +254,10 @@ const CampaignPublishDialog = React.lazy(async () => ({
 const CampaignReportDialog = React.lazy(async () => ({
   default: (await import('../scenarios/campaign-dialogs')).CampaignReportDialog,
 }))
+const SandboxReplaceConfirmation = React.lazy(async () => ({
+  default: (await import('../sandbox/sandbox-replace-confirmation-dialog'))
+    .SandboxReplaceConfirmation,
+}))
 const ScenarioDeleteDialog = React.lazy(async () => ({
   default: (await import('../scenarios/scenario-dialogs')).ScenarioDeleteDialog,
 }))
@@ -523,6 +527,8 @@ function getDialog(dialogType: DialogType): {
       return { component: CampaignPublishDialog }
     case DialogType.CampaignReport:
       return { component: CampaignReportDialog }
+    case DialogType.SandboxReplaceConfirmation:
+      return { component: SandboxReplaceConfirmation }
     case DialogType.ScenarioDelete:
       return { component: ScenarioDeleteDialog }
     case DialogType.ScenarioDelist:
