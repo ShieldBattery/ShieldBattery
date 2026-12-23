@@ -2754,6 +2754,7 @@
       "recentGames": "Recent games",
       "recentGamesError": "Couldn't load recent games",
       "sandbox": "Sandbox",
+      "sandboxSetup": "Set up a sandbox",
       "season": "Season",
       "seasonNumber": "Season {{season}}",
       "size": "Size",

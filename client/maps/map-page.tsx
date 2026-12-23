@@ -88,7 +88,7 @@ import { DescriptionForm, NameForm } from './map-edit-forms'
 import { correctedMapPageUrl, SelectedFileState, urlForMapFile } from './map-family-files'
 import { useToggleMapFavorite } from './map-favorites'
 import { featuredChipText } from './map-feature-weeks'
-import { useMapHostAction, useOpenNewScenario } from './map-host-action'
+import { useMapHostAction, useMapSandboxAction, useOpenNewScenario } from './map-host-action'
 import { MapFileImage } from './map-image'
 import { claimMenuState } from './map-owner'
 import {
@@ -1275,6 +1275,11 @@ function MapHeaderAndActions({
   )
 }
 
+/** Wide enough for either of its labels, so the actions after it stay put as they trade places. */
+const SandboxButton = styled(OutlinedButton)`
+  min-width: 132px;
+`
+
 function MapActions({
   map: mapRef,
   family,
@@ -1294,6 +1299,7 @@ function MapActions({
   const canManageMaps = useHasAnyPermission('manageMaps')
   const { isLobbyHost, play } = useMapHostAction()
   const openNewScenario = useOpenNewScenario()
+  const sandbox = useMapSandboxAction()
 
   const [toggleFavorite, favoritePending] = useToggleMapFavorite()
   const unpublish = useUnpublishMap()
@@ -1603,6 +1609,11 @@ function MapActions({
       text: t('maps.scenarios.title', 'Scenarios on this map'),
       onClick: () => push(urlForMapFile(family, map.id, MapPageSubPage.Scenarios)),
     },
+    {
+      icon: 'tune',
+      text: t('maps.page.sandboxSetup', 'Set up a sandbox'),
+      onClick: () => openNewScenario(urlForMapFile(family, map.id, MapPageSubPage.NewScenario)),
+    },
     ...editItems,
     ...removeItems,
     ...reportItems,
@@ -1627,12 +1638,26 @@ function MapActions({
           onClick={() => play(map.id)}
         />
       )}
-      <OutlinedButton
-        label={t('maps.page.sandbox', 'Sandbox')}
-        iconStart='science'
-        testName='sandbox-button'
-        onClick={() => openNewScenario(urlForMapFile(family, map.id, MapPageSubPage.NewScenario))}
-      />
+      {sandbox.starting ? (
+        <SandboxButton
+          label={t('common.actions.cancel', 'Cancel')}
+          iconStart='close'
+          testName='sandbox-cancel-button'
+          onClick={event => {
+            // The second click of a double click on the Sandbox button lands here.
+            if (event.detail < 2) {
+              sandbox.cancel()
+            }
+          }}
+        />
+      ) : (
+        <SandboxButton
+          label={t('maps.page.sandbox', 'Sandbox')}
+          iconStart='science'
+          testName='sandbox-button'
+          onClick={() => sandbox.start(map.id)}
+        />
+      )}
       {!map.listed && selfUser && (map.inLibrary || canManageMaps) ? (
         <OutlinedButton
           label={t('maps.publish.button', 'Publish')}

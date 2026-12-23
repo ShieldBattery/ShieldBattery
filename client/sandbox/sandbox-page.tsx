@@ -4,12 +4,10 @@ import { ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
-import { MAP_DOWNLOAD_FAILED_MESSAGE } from '../../common/games/game-status'
 import { filterColorCodes, MapInfoJson, SbMapId, tilesetToName } from '../../common/maps'
-import { ALL_RACE_CHARS, RaceChar, raceCharToLabel } from '../../common/races'
+import { RaceChar, raceCharToLabel } from '../../common/races'
 import { ALL_SANDBOX_CHEATS, SandboxCheat } from '../../common/sandbox/sandbox-cheats'
 import { SbUserId } from '../../common/users/sb-user-id'
-import { ActiveGameError, ActiveGameQuitError } from '../active-game/wait-for-active-game'
 import { useSelfUser } from '../auth/auth-utils'
 import { ConnectedAvatar } from '../avatars/avatar'
 import { MaterialIcon } from '../icons/material/material-icon'
@@ -30,7 +28,6 @@ import { SegmentedButtonGroup } from '../material/segmented-button'
 import { Tooltip } from '../material/tooltip'
 import { push } from '../navigation/routing'
 import { DotsIndicator, LoadingDotsArea } from '../progress/dots'
-import { useUserLocalStorageValue } from '../react/state-hooks'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
 import { healthChecked } from '../starcraft/health-checked'
 import { ContainerLevel, containerStyles, getRaceColor } from '../styles/colors'
@@ -46,11 +43,26 @@ import {
   isInNonSandboxGame,
   SandboxComputer,
   SandboxSetup,
-  SandboxTeams,
   startSandboxGame,
 } from './action-creators'
+import {
+  rememberChoices,
+  rememberedChoicesFor,
+  RESOURCE_CHOICES,
+  ResourceChoice,
+  rulesOn,
+  SandboxChoices,
+  setupFromChoices,
+  teamsWith,
+  useRememberedSetup,
+} from './remembered-setup'
 import { SandboxStage, StageMark } from './sandbox-stage'
 import { NamedStartLocation, nameStartLocations, startLocationLabel } from './start-locations'
+import {
+  SandboxStartFailure,
+  sandboxStartFailure,
+  sandboxStartFailureText,
+} from './use-start-sandbox'
 
 // The page's vertical rhythm, which the stage's size is worked out from.
 const PAGE_PADDING_TOP = 24
@@ -129,9 +141,6 @@ function stageSizeFor(
   return Math.floor(Math.max(STAGE_FLOOR, size))
 }
 
-/** Which rules a sandbox game on a map with UMS content is played under. */
-type SandboxRules = 'map' | 'melee'
-
 /** The local user's place in the players list. */
 const YOU = 'you'
 
@@ -140,101 +149,10 @@ interface ComputerEntry extends SandboxComputer {
   id: number
 }
 
-const RESOURCE_CHOICES = [undefined, 10_000, 100_000] as const
-type ResourceChoice = (typeof RESOURCE_CHOICES)[number]
-
-/**
- * The choices made the last time a sandbox game was started, to fill the page in with next time.
- * Start locations and the slot played only make sense on the map they were picked on, so they're
- * only kept for the map last started.
- */
-interface RememberedSandboxSetup {
-  race: RaceChar
-  computerRaces: RaceChar[]
-  /** Whether each computer's AI is off, in the order of `computerRaces`. */
-  computerAiOff?: boolean[]
-  /** Whether each computer is the user's ally under teams, in the order of `computerRaces`. */
-  computerAllies?: boolean[]
-  teams: SandboxTeams
-  rules: SandboxRules
-  resources?: number
-  cheats: SandboxCheat[]
-  mapId?: SbMapId
-  startLocation?: number
-  /** Each computer's start location, in the order of `computerRaces` (`null` for none). */
-  computerStartLocations?: Array<number | null>
-  umsPlayerId?: number
-}
-
-const REMEMBERED_SETUP_KEY = 'sandbox.lastSetup'
-
-const DEFAULT_SETUP: RememberedSandboxSetup = {
-  race: 't',
-  computerRaces: [],
-  teams: 'freeForAll',
-  rules: 'map',
-  cheats: [],
-}
-
-function toRaceChar(value: unknown): RaceChar | undefined {
-  return ALL_RACE_CHARS.find(r => r === value)
-}
-
-function toSlot(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < 8
-    ? value
-    : undefined
-}
-
-function validateRememberedSetup(value: unknown): RememberedSandboxSetup | undefined {
-  if (!value || typeof value !== 'object') {
-    return undefined
-  }
-  const v = value as Record<string, unknown>
-  const resources = RESOURCE_CHOICES.find(r => r !== undefined && r === v.resources)
-  const cheats: unknown[] = Array.isArray(v.cheats) ? v.cheats : []
-  return {
-    race: toRaceChar(v.race) ?? DEFAULT_SETUP.race,
-    computerRaces: Array.isArray(v.computerRaces)
-      ? v.computerRaces.map(r => toRaceChar(r) ?? 'r').slice(0, 7)
-      : [],
-    computerAiOff: Array.isArray(v.computerAiOff)
-      ? v.computerAiOff.map(off => off === true).slice(0, 7)
-      : undefined,
-    computerAllies: Array.isArray(v.computerAllies)
-      ? v.computerAllies.map(ally => ally === true).slice(0, 7)
-      : undefined,
-    // Teams were once only the user against every computer, which is teams without allies.
-    teams: v.teams === 'teams' || v.teams === 'versusComputers' ? 'teams' : 'freeForAll',
-    rules: v.rules === 'melee' ? 'melee' : 'map',
-    resources,
-    cheats: ALL_SANDBOX_CHEATS.filter(c => cheats.includes(c)),
-    mapId: typeof v.mapId === 'string' ? (v.mapId as SbMapId) : undefined,
-    startLocation: toSlot(v.startLocation),
-    computerStartLocations: Array.isArray(v.computerStartLocations)
-      ? v.computerStartLocations.map(l => toSlot(l) ?? null)
-      : undefined,
-    umsPlayerId: toSlot(v.umsPlayerId),
-  }
-}
-
-type Failure = { kind: 'mapDownload' } | { kind: 'start' }
-
 type Phase =
   | { kind: 'ready' }
   | { kind: 'starting'; controller: AbortController }
-  | { kind: 'failed'; failure: Failure }
-
-function failureText(failure: Failure, t: TFunction) {
-  switch (failure.kind) {
-    case 'mapDownload':
-      return t('sandbox.page.mapDownloadFailed', 'The map could not be downloaded.')
-    case 'start':
-      return t('sandbox.page.startFailed', 'The game could not be started.')
-    default:
-      return failure satisfies never
-  }
-}
+  | { kind: 'failed'; failure: SandboxStartFailure }
 
 function locationName(location: NamedStartLocation, t: TFunction) {
   return location.naming === 'clock'
@@ -905,11 +823,8 @@ function SandboxSetupPage({
   const isMatchmaking = useAtomValue(isMatchmakingAtom)
   const isInDraft = useAtomValue(isInDraftAtom)
 
-  const [remembered, storeRemembered] = useUserLocalStorageValue(
-    REMEMBERED_SETUP_KEY,
-    DEFAULT_SETUP,
-    validateRememberedSetup,
-  )
+  const [remembered, storeRemembered] = useRememberedSetup()
+  const [initial] = useState(() => rememberedChoicesFor(map, remembered))
 
   const mapName = filterColorCodes(map.name).trim()
   const { width, height, tileset, startLocations, umsContent, isEud } = map.mapData
@@ -918,42 +833,18 @@ function SandboxSetupPage({
   const umsForces = getUmsForces(map)
   const humanSlots = umsForces.flatMap(f => f.slots).filter(s => !s.computer)
   const hasUmsContent = map.kind === 'ums' || umsContent === true
-  const forMap = remembered.mapId === map.id ? remembered : undefined
-  const knownLocation = (slot: number | null | undefined) =>
-    locations.some(l => l.slot === slot) ? (slot ?? undefined) : undefined
 
-  const [race, setRace] = useState(remembered.race)
-  const [startLocation, setStartLocation] = useState(() => knownLocation(forMap?.startLocation))
-  const [computers, setComputers] = useState<ComputerEntry[]>(() => {
-    const taken = new Set<number>()
-    if (startLocation !== undefined) {
-      taken.add(startLocation)
-    }
-    return remembered.computerRaces.slice(0, totalSlots - 1).map((computerRace, i) => {
-      let location = knownLocation(forMap?.computerStartLocations?.[i])
-      if (location !== undefined && taken.has(location)) {
-        location = undefined
-      } else if (location !== undefined) {
-        taken.add(location)
-      }
-      return {
-        id: i + 1,
-        race: computerRace,
-        startLocation: location,
-        aiOff: remembered.computerAiOff?.[i] === true,
-        ally: remembered.computerAllies?.[i] === true,
-      }
-    })
-  })
-  const [active, setActive] = useState<typeof YOU | number>(YOU)
-  const [teams, setTeams] = useState(remembered.teams)
-  const [chosenRules, setChosenRules] = useState(remembered.rules)
-  const [umsPlayerId, setUmsPlayerId] = useState(
-    () =>
-      humanSlots.find(s => s.playerId === forMap?.umsPlayerId)?.playerId ?? humanSlots[0]?.playerId,
+  const [race, setRace] = useState(initial.race)
+  const [startLocation, setStartLocation] = useState(initial.startLocation)
+  const [computers, setComputers] = useState<ComputerEntry[]>(() =>
+    initial.computers.map((computer, i) => ({ ...computer, id: i + 1 })),
   )
-  const [resources, setResources] = useState<ResourceChoice>(remembered.resources as ResourceChoice)
-  const [cheats, setCheats] = useState<ReadonlyArray<SandboxCheat>>(remembered.cheats)
+  const [active, setActive] = useState<typeof YOU | number>(YOU)
+  const [teams, setTeams] = useState(initial.teams)
+  const [chosenRules, setChosenRules] = useState(initial.rules)
+  const [umsPlayerId, setUmsPlayerId] = useState(initial.umsPlayerId)
+  const [resources, setResources] = useState(initial.resources)
+  const [cheats, setCheats] = useState(initial.cheats)
   const [phase, setPhase] = useState<Phase>({ kind: 'ready' })
 
   const mounted = useRef(false)
@@ -964,15 +855,14 @@ function SandboxSetupPage({
     }
   }, [])
 
-  const rules: SandboxRules = hasUmsContent && humanSlots.length ? chosenRules : 'melee'
-  const melee = rules === 'melee'
+  const melee = rulesOn(map, chosenRules) === 'melee'
   const starting = phase.kind === 'starting'
   const playedSlot = humanSlots.find(s => s.playerId === umsPlayerId)
   const activeComputerIndex = computers.findIndex(c => c.id === active)
   const activeName =
     activeComputerIndex === -1 ? selfUser.name : computerName(activeComputerIndex, t)
   const activeRace = activeComputerIndex === -1 ? race : computers[activeComputerIndex].race
-  const effectiveTeams: SandboxTeams = computers.length >= 2 ? teams : 'freeForAll'
+  const effectiveTeams = teamsWith(computers.length, teams)
   const slotsFull = computers.length + 1 >= totalSlots
 
   const placeActive = (slot: number) => {
@@ -1022,26 +912,8 @@ function SandboxSetupPage({
     if (!mounted.current) {
       return
     }
-    if (err instanceof ActiveGameQuitError) {
-      // The app quit the game on purpose (e.g. for a game the user takes part in).
-      setPhase({ kind: 'ready' })
-      return
-    }
-    if (err instanceof ActiveGameError && err.launchErrorKind !== undefined) {
-      // A dialog of its own explains this failure, and the user can try again once it's fixed.
-      setPhase({ kind: 'ready' })
-      return
-    }
-    logger.error(`Error starting a sandbox game on map [${map.id}]: ${err?.stack ?? err}`)
-    setPhase({
-      kind: 'failed',
-      failure: {
-        kind:
-          err instanceof ActiveGameError && err.message.includes(MAP_DOWNLOAD_FAILED_MESSAGE)
-            ? 'mapDownload'
-            : 'start',
-      },
-    })
+    const failure = sandboxStartFailure(err, map.id)
+    setPhase(failure ? { kind: 'failed', failure } : { kind: 'ready' })
   }
 
   const launch = (setup: SandboxSetup) => {
@@ -1062,37 +934,18 @@ function SandboxSetupPage({
 
   const onStart = () =>
     healthChecked(() => {
-      storeRemembered({
+      const choices: SandboxChoices = {
         race,
-        computerRaces: computers.map(c => c.race),
-        computerAiOff: computers.map(c => c.aiOff === true),
-        computerAllies: computers.map(c => c.ally === true),
+        startLocation,
+        computers,
         teams,
         rules: chosenRules,
-        resources,
-        cheats: Array.from(cheats),
-        mapId: map.id,
-        startLocation,
-        computerStartLocations: computers.map(c => c.startLocation ?? null),
         umsPlayerId,
-      })
-      const conditions = { resources, cheats }
-      const setup: SandboxSetup = melee
-        ? {
-            ...conditions,
-            rules: 'melee',
-            race,
-            startLocation,
-            computers: computers.map(c => ({
-              race: c.race,
-              startLocation: c.startLocation,
-              aiOff: c.aiOff,
-              ally: c.ally,
-            })),
-            teams: effectiveTeams,
-          }
-        : { ...conditions, rules: 'map', race, umsPlayerId }
-      launch(setup)
+        resources,
+        cheats,
+      }
+      storeRemembered(rememberChoices(map, choices))
+      launch(setupFromChoices(map, choices))
     })()
 
   const onCancel = () => {
@@ -1435,7 +1288,7 @@ function SandboxSetupPage({
     )
   } else if (phase.kind === 'failed') {
     headline = t('sandbox.page.failed', "Sandbox didn't start")
-    detail = failureText(phase.failure, t)
+    detail = sandboxStartFailureText(phase.failure, t)
     detailIsError = true
     button = (
       <StatusFilledButton

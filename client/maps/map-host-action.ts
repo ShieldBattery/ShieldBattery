@@ -9,6 +9,7 @@ import { isInLobby } from '../lobbies/lobby-reducer'
 import { navigateToLobby } from '../lobbies/lobby-url'
 import { push } from '../navigation/routing'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
+import { useStartSandbox } from '../sandbox/use-start-sandbox'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 
 /**
@@ -38,6 +39,15 @@ function useOpenCreateLobby(): (url: string) => void {
 /** Returns a function that opens the page setting up a new scenario at `url`. */
 export function useOpenNewScenario(): (url: string) => void {
   return useAppOnlyAction(push)
+}
+
+/**
+ * Returns how a sandbox game is started right from a map's page, set up like the last one (see
+ * {@link useStartSandbox}).
+ */
+export function useMapSandboxAction(): ReturnType<typeof useStartSandbox> {
+  const { start, cancel, starting } = useStartSandbox()
+  return { start: useAppOnlyAction(start), cancel, starting }
 }
 
 /**
