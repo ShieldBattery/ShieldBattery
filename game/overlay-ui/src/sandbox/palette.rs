@@ -4,12 +4,12 @@
 //! to select and order units on.
 
 use egui::{
-    Align, Area, Color32, Context, Event, Id, Layout, MouseWheelUnit, Order, Pos2, Rect, Response,
-    Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    Align, Area, Color32, Context, Event, Id, Layout, MouseWheelUnit, Order, Rect, Response, Sense,
+    Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
 use super::authoring::icon_button;
-use super::icons::{Icon, paint_icon};
+use super::icons::Icon;
 use super::inspector::{docked_frame, scrolled_body, section};
 use super::{
     CONSOLE_TOP, EDGE_GAP, NEUTRAL_PLAYER, PLACE_COUNTS, SandboxUi, SandboxView, SpawnUnitView,
@@ -137,8 +137,9 @@ pub(super) fn shared_first_word<'a>(mut names: impl Iterator<Item = &'a str>) ->
 /// What the unit palette has picked.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Palette {
-    /// Whether it is put away to a button.
-    pub(super) collapsed: bool,
+    /// Whether the player put it out or away. Until they do, it is out but in a game started to
+    /// try its map out.
+    out: Option<bool>,
     /// Whose units it makes, or `None` for the person's.
     pub(super) owner: Option<u8>,
     /// The race listed, or `None` for the person's own until one is picked.
@@ -161,6 +162,19 @@ const RECENT_LEN: usize = 6;
 pub(super) const WHEEL_NOTCH: f32 = 120.0;
 
 impl Palette {
+    /// Whether it is out at the edge of the screen.
+    pub(super) fn is_out(&self, view: &SandboxView) -> bool {
+        self.out.unwrap_or(!view.demo)
+    }
+
+    /// Puts it out, or away with whatever unit was in hand.
+    pub(super) fn set_out(&mut self, out: bool) {
+        self.out = Some(out);
+        if !out {
+            self.unit = None;
+        }
+    }
+
     pub(super) fn owner(&self, view: &SandboxView) -> u8 {
         self.owner
             .filter(|&id| id == NEUTRAL_PLAYER || view.player(id).is_some())
@@ -309,9 +323,6 @@ const ROW: f32 = 28.0;
 /// The most a section's name takes.
 const SECTION_HEIGHT: f32 = 20.0;
 
-/// The button the palette is put away to.
-const TAB: Vec2 = vec2(92.0, 36.0);
-
 impl SandboxUi {
     /// Draws the unit palette docked at the left edge of the screen, from `top` down to the
     /// console. Returns where it is.
@@ -324,9 +335,6 @@ impl SandboxUi {
         minimap: Option<Rect>,
     ) -> Rect {
         let palette = &mut self.palette;
-        if palette.collapsed {
-            return collapsed(ctx, palette, pos2(screen.left() + EDGE_GAP, top));
-        }
         // The console's art rises above the minimap's own rect, so the palette ends above whichever
         // is higher.
         let console_top = screen.top() + screen.height() * CONSOLE_TOP;
@@ -347,67 +355,6 @@ impl SandboxUi {
             })
             .inner
     }
-}
-
-/// The palette put away: a button that brings it back.
-fn collapsed(ctx: &Context, palette: &mut Palette, at: Pos2) -> Rect {
-    Area::new(Id::new("sb_sandbox_palette_tab"))
-        .order(Order::Middle)
-        .constrain(false)
-        .fixed_pos(at)
-        .show(ctx, |ui| {
-            let label = tr!("sandbox.kindUnits", "Units");
-            let spec = text::body(13.0, BodyWeight::Medium);
-            let galley = spec.galley(ui, &label);
-            let size = vec2(TAB.x.max(galley.size().x + 58.0), TAB.y);
-            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-            let response = ui.interact(rect, Id::new("sb_sandbox_palette_show"), Sense::click());
-            let corner_radius = theme::radius(theme::RADIUS_PANEL);
-            ui.painter()
-                .rect_filled(rect, corner_radius, theme::TIER0_FILL);
-            ui.painter().add(Shape::rect_stroke(
-                rect,
-                corner_radius,
-                Stroke::new(theme::HAIRLINE, theme::TIER0_STROKE),
-                StrokeKind::Inside,
-            ));
-            widgets::state_overlay(ui, &response, rect, corner_radius);
-            widgets::focus_ring(ui, &response, rect, corner_radius);
-            let y = rect.center().y;
-            let color = theme::TEXT_SECONDARY;
-            paint_icon(
-                ui.painter(),
-                pos2(rect.left() + 18.0, y),
-                18.0,
-                Icon::Units,
-                color,
-            );
-            paint_icon(
-                ui.painter(),
-                pos2(rect.right() - 14.0, y),
-                18.0,
-                Icon::ChevronRight,
-                color,
-            );
-            text::paint_tinted(
-                ui.painter(),
-                pos2(rect.left() + 32.0, y - galley.size().y * 0.5),
-                galley,
-                color,
-            );
-            hint(
-                ui,
-                &response,
-                &tr!("sandbox.paletteShow", "Show units"),
-                None,
-                &[],
-            );
-            if response.clicked() {
-                palette.collapsed = false;
-            }
-            rect
-        })
-        .inner
 }
 
 /// Whose units are placed, the race listed, its units and its buildings, how many a press places,
@@ -505,8 +452,7 @@ fn owners(ui: &mut Ui, palette: &mut Palette, view: &SandboxView) {
                         &[],
                     );
                     if hide.clicked() {
-                        palette.collapsed = true;
-                        palette.unit = None;
+                        palette.set_out(false);
                     }
                 });
             }

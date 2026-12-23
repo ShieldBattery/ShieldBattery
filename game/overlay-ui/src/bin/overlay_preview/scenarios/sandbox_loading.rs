@@ -21,12 +21,15 @@ const LONG_NAME: &str = "(8)Jungle Story of the Endless Twilight Expanse Remaste
 #[serde(default)]
 pub struct Knobs {
     pub map_name: String,
+    /// Whether the game is started to try its map out.
+    pub demo: bool,
 }
 
 impl Default for Knobs {
     fn default() -> Knobs {
         Knobs {
             map_name: SHORT_NAME.to_string(),
+            demo: true,
         }
     }
 }
@@ -35,23 +38,27 @@ impl Default for Knobs {
 #[derive(Clone, Copy)]
 pub enum Preset {
     ShortName,
+    /// A game a scenario is made or played in.
+    Scenario,
     /// A map name long enough to need wrapping, and cutting short in the pseudolocale.
     LongName,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 2] = [Preset::ShortName, Preset::LongName];
+    pub const ALL: [Preset; 3] = [Preset::ShortName, Preset::Scenario, Preset::LongName];
 
     pub fn label(self) -> &'static str {
         match self {
             Preset::ShortName => "short-name",
+            Preset::Scenario => "scenario",
             Preset::LongName => "long-name",
         }
     }
 
     pub fn apply(self, knobs: &mut Knobs) {
+        knobs.demo = !matches!(self, Preset::Scenario);
         knobs.map_name = match self {
-            Preset::ShortName => SHORT_NAME,
+            Preset::ShortName | Preset::Scenario => SHORT_NAME,
             Preset::LongName => LONG_NAME,
         }
         .to_string();
@@ -93,7 +100,7 @@ pub fn render(knobs: &Knobs, ctx: &Context) {
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
             ui.set_min_size(screen.size());
-            overlay_ui::sandbox::loading::loading_screen(ui, backdrop, &knobs.map_name);
+            overlay_ui::sandbox::loading::loading_screen(ui, backdrop, &knobs.map_name, knobs.demo);
         });
 }
 
@@ -108,6 +115,7 @@ pub fn knobs_ui(knobs: &mut Knobs, ui: &mut egui::Ui) -> bool {
             }
         }
     });
+    changed |= ui.checkbox(&mut knobs.demo, "map tried out").changed();
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         ui.label("Map name:");

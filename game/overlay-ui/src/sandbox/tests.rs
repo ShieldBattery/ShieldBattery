@@ -3,7 +3,7 @@ use egui::{
     RawInput, Rect, Vec2, pos2, vec2,
 };
 
-use super::bar::{BAND_START, RESOURCES_WIDTH};
+use super::bar::{BAND_START, MoreRow, RESOURCES_WIDTH, more_row_id};
 use super::icons::Icon;
 use super::palette::{WHEEL_NOTCH, roster, shared_first_word};
 use super::*;
@@ -74,6 +74,15 @@ fn on_setup() -> (SandboxUi, SandboxView) {
     (ui, view)
 }
 
+/// A game started to try its map out, running.
+fn demo() -> (SandboxUi, SandboxView) {
+    let (ui, mut view) = busiest();
+    view.demo = true;
+    view.paused = false;
+    view.edited = false;
+    (ui, view)
+}
+
 /// Where the bar ends and where the band it stands in ends, on a screen of `size`.
 fn bar_and_band(size: Vec2) -> (Rect, f32) {
     let ctx = context();
@@ -98,19 +107,12 @@ fn the_busiest_bar_fits_its_band_at_1080p_with_its_names() {
         let (_, view) = busiest();
         assert!(bar.left() >= BAND_START * size.y / 1080.0, "{bar:?}");
         assert!(bar.right() < band_end, "{bar:?} runs past {band_end}");
-        for icon in [
-            Icon::Restart,
-            Icon::StartFromHere,
-            Icon::Walls,
-            Icon::Scenario,
-            Icon::Settings,
-        ] {
+        for icon in [Icon::Restart, Icon::Units, Icon::Cheats, Icon::Scenario] {
             assert!(
                 chip_width(&view, size, icon).unwrap() > 60.0,
                 "{icon:?} is named"
             );
         }
-        assert!(chip_width(&view, size, Icon::Step).is_some());
     }
 }
 
@@ -149,42 +151,18 @@ fn the_bar_keeps_off_the_network_chip_and_the_resources_at_every_size() {
 }
 
 #[test]
-fn the_bar_keeps_the_names_needed_most_at_720p() {
-    let size = vec2(1280.0, 720.0);
-    let (bar, band_end) = bar_and_band(size);
-    assert!(bar.right() < band_end, "{bar:?} runs past {band_end}");
-    let named = |view, icon| chip_width(view, size, icon).is_some_and(|x| x > 60.0);
-    let (_, ran_on) = busiest();
-    let (_, setup) = on_setup();
-    assert!(named(&ran_on, Icon::StartFromHere));
-    assert!(named(&setup, Icon::Scenario) && named(&setup, Icon::Walls));
-    assert!(!named(&setup, Icon::Settings));
-}
-
-#[test]
-fn the_setups_bar_names_the_scenario_on_the_narrowest_screen() {
-    let (_, view) = on_setup();
-    let width = chip_width(&view, vec2(1024.0, 640.0), Icon::Scenario);
-    assert!(width.unwrap() > 60.0);
-}
-
-#[test]
-fn play_stays_where_it_is_as_the_game_leaves_the_setup() {
+fn a_demos_bar_names_its_controls_at_every_window_size_but_restart_on_the_narrowest() {
+    let (_, view) = demo();
+    let named = |size, icon| chip_width(&view, size, icon).unwrap() > 60.0;
     for size in [
         vec2(1024.0, 640.0),
         vec2(1280.0, 720.0),
-        vec2(1600.0, 900.0),
+        vec2(1600.0, 1200.0),
         vec2(1920.0, 1080.0),
     ] {
-        let restart = |(mut ui, view): (SandboxUi, SandboxView)| {
-            let ctx = context();
-            frame(&ctx, &mut ui, &view, size);
-            frame(&ctx, &mut ui, &view, size);
-            ctx.read_response(Id::new(("sb_sandbox_chip", Icon::Restart)))
-                .unwrap()
-                .rect
-        };
-        assert_eq!(restart(on_setup()), restart(busiest()), "{size:?}");
+        assert!(named(size, Icon::Units), "{size:?}");
+        assert!(named(size, Icon::Cheats), "{size:?}");
+        assert_eq!(named(size, Icon::Restart), size.x > 1024.0, "{size:?}");
     }
 }
 
@@ -245,22 +223,63 @@ fn the_palette_stands_above_the_console_and_the_panel_above_the_command_card() {
 }
 
 #[test]
-fn the_palette_is_always_up_and_the_panel_only_with_something_to_show() {
+fn a_scenario_is_made_with_the_palette_out_and_a_demo_opens_with_only_the_bar_up() {
+    const IDS: [&str; 3] = [
+        "sb_sandbox_bar",
+        "sb_sandbox_palette",
+        "sb_sandbox_inspector",
+    ];
+    let up = |view: &SandboxView| {
+        let (_, rects) = drawn(view, SCREEN, &IDS);
+        [0, 1, 2].map(|x| rects[x].is_some())
+    };
     for paused in [true, false] {
         for (_, mut view) in [on_setup(), busiest()] {
             view.paused = paused;
-            let (_, rects) = drawn(
-                &view,
-                SCREEN,
-                &["sb_sandbox_palette", "sb_sandbox_inspector"],
-            );
-            assert!(rects[0].is_some());
-            assert_eq!(rects[1], None);
+            assert_eq!(up(&view), [true, true, false]);
             view.selection = Some(selected(1));
-            let (_, rects) = drawn(&view, SCREEN, &["sb_sandbox_inspector"]);
-            assert!(rects[0].is_some());
+            assert_eq!(up(&view), [true, true, true]);
+            // Selecting units while the map is only played puts nothing up.
+            view.demo = true;
+            assert_eq!(up(&view), [true, false, false]);
         }
     }
+}
+
+#[test]
+fn the_units_are_put_out_and_away_from_the_bar() {
+    let ctx = context();
+    let (mut ui, mut view) = demo();
+    view.selection = Some(selected(0));
+    let press = |ui: &mut SandboxUi| {
+        let id = Id::new(("sb_sandbox_chip", Icon::Units));
+        click(&view, ui, SCREEN, |ctx| widget(ctx, id));
+    };
+    press(&mut ui);
+    frame(&ctx, &mut ui, &view, SCREEN);
+    assert!(area(&ctx, "sb_sandbox_palette").is_some());
+    assert!(area(&ctx, "sb_sandbox_inspector").is_some());
+    ui.take_in_hand(Some((37, 1)));
+    press(&mut ui);
+    assert!(!ui.palette.is_out(&view));
+    assert_eq!(ui.palette.unit, None);
+}
+
+#[test]
+fn a_demo_has_the_scenario_in_its_menu_until_there_is_one() {
+    let (mut ui, mut view) = demo();
+    view.scenario_draft = Some(ScenarioDraftView::default());
+    assert_eq!(chip_width(&view, SCREEN, Icon::Scenario), None);
+    assert_eq!(
+        click_more(&mut ui, &view, MoreRow::Scenario),
+        Some(Vec::new())
+    );
+    assert_eq!(ui.panel, Some(Panel::Scenario(Page::Front)));
+    assert!(ui.scenario_on_bar(&view));
+    ui.show_panel(None);
+    assert!(!ui.scenario_on_bar(&view));
+    view.scenario_draft = Some(draft());
+    assert!(ui.scenario_on_bar(&view));
 }
 
 /// A Zergling of `owner`'s, selected.
@@ -275,22 +294,6 @@ fn selected(owner: u8) -> SelectionView {
         max_hit_points: 35,
         order: Some(OrderView::Idle),
     }
-}
-
-#[test]
-fn the_palette_put_away_leaves_a_button_that_brings_it_back() {
-    let ctx = context();
-    let (mut ui, view) = on_setup();
-    ui.collapse_palette(true);
-    frame(&ctx, &mut ui, &view, SCREEN);
-    frame(&ctx, &mut ui, &view, SCREEN);
-    assert!(area(&ctx, "sb_sandbox_palette").is_none());
-    let tab = area(&ctx, "sb_sandbox_palette_tab").expect("the button");
-    assert!(tab.width() < 160.0, "{tab:?}");
-    click(&view, &mut ui, SCREEN, |ctx| {
-        widget(ctx, Id::new("sb_sandbox_palette_show"))
-    });
-    assert!(!ui.palette.collapsed);
 }
 
 #[test]
@@ -758,15 +761,33 @@ fn click_chip(view: &SandboxView, icon: Icon) -> Option<Vec<SandboxCommand>> {
     Some(click(view, &mut ui, size, |ctx| widget(ctx, id)))
 }
 
+/// Opens the bar's menu and clicks `row` in it, returning the commands that asks for, or `None` if
+/// the menu has no such row.
+fn click_more(ui: &mut SandboxUi, view: &SandboxView, row: MoreRow) -> Option<Vec<SandboxCommand>> {
+    ui.open_more();
+    let mut there = true;
+    let commands = click(view, ui, SCREEN, |ctx| {
+        let response = ctx.read_response(more_row_id(row));
+        there = response.is_some();
+        response.map_or(pos2(0.0, 0.0), |x| x.rect.center())
+    });
+    there.then_some(commands)
+}
+
+/// What a click on `row` of the bar's menu asks for in `view`.
+fn asked_by_more(view: &SandboxView, row: MoreRow) -> Option<Vec<SandboxCommand>> {
+    click_more(&mut SandboxUi::default(), view, row)
+}
+
 #[test]
-fn start_from_here_is_there_once_the_game_has_run_on_from_its_setup() {
+fn start_from_here_can_be_picked_once_the_game_has_run_on_from_its_setup() {
     let (_, view) = busiest();
     assert_eq!(
-        click_chip(&view, Icon::StartFromHere),
+        asked_by_more(&view, MoreRow::StartFromHere),
         Some(vec![SandboxCommand::StartFromHere])
     );
     let (_, view) = on_setup();
-    assert_eq!(click_chip(&view, Icon::StartFromHere), None);
+    assert_eq!(asked_by_more(&view, MoreRow::StartFromHere), Some(vec![]));
 }
 
 #[test]
@@ -790,19 +811,19 @@ fn restart_is_a_chip_and_a_key_once_there_is_a_setup_to_go_back_to() {
 #[test]
 fn checking_walls_turns_on_and_off_paused_or_running() {
     for paused in [true, false] {
-        for (_, mut view) in [on_setup(), busiest()] {
+        for (_, mut view) in [on_setup(), busiest(), demo()] {
             view.paused = paused;
             assert_eq!(
-                click_chip(&view, Icon::Walls),
+                asked_by_more(&view, MoreRow::Walls),
                 Some(vec![SandboxCommand::CheckWalls(true)])
             );
             view.walls = Some(Vec::new());
             assert_eq!(
-                click_chip(&view, Icon::Walls),
+                asked_by_more(&view, MoreRow::Walls),
                 Some(vec![SandboxCommand::CheckWalls(false)])
             );
             view.can_check_walls = false;
-            assert_eq!(click_chip(&view, Icon::Walls), Some(vec![]));
+            assert_eq!(asked_by_more(&view, MoreRow::Walls), Some(vec![]));
         }
     }
 }
@@ -847,14 +868,27 @@ fn restarting_works_with_the_controls_hidden() {
 }
 
 #[test]
-fn the_step_is_there_only_while_the_game_is_paused() {
-    let (_, mut view) = on_setup();
-    assert_eq!(
-        click_chip(&view, Icon::Step),
-        Some(vec![SandboxCommand::StepFrame])
-    );
+fn stepping_needs_the_game_paused_and_leaves_the_menu_open_to_step_again() {
+    let (mut ui, mut view) = on_setup();
+    let step = Some(vec![SandboxCommand::StepFrame]);
+    assert_eq!(click_more(&mut ui, &view, MoreRow::Step), step);
+    assert_eq!(ui.menu, Some(BarMenu::More));
     view.paused = false;
-    assert_eq!(click_chip(&view, Icon::Step), None);
+    assert_eq!(asked_by_more(&view, MoreRow::Step), Some(vec![]));
+}
+
+#[test]
+fn a_demo_is_saved_from_its_menu_which_the_question_hangs_from() {
+    let (mut ui, view) = demo();
+    assert_eq!(click_more(&mut ui, &view, MoreRow::Save), Some(Vec::new()));
+    assert_eq!(ui.menu, Some(BarMenu::SaveFrom { as_new: false }));
+    let start = Id::new(("sb_sandbox_save_from", true));
+    let commands = click(&view, &mut ui, SCREEN, |ctx| widget(ctx, start));
+    let saved = SandboxCommand::SaveScenario {
+        as_new: false,
+        from: SaveFrom::Start,
+    };
+    assert_eq!(commands, [saved]);
 }
 
 /// The commands sent and what hangs open under the bar after Save, `choice` clicked in the menu it
@@ -903,7 +937,7 @@ fn a_map_that_cant_go_back_neither_restarts_nor_starts_from_here() {
     let (_, mut view) = busiest();
     view.state_unavailable = Some(StateUnavailable::EudTriggers);
     assert_eq!(click_chip(&view, Icon::Restart), Some(vec![]), "disabled");
-    assert_eq!(click_chip(&view, Icon::StartFromHere), None);
+    assert_eq!(asked_by_more(&view, MoreRow::StartFromHere), Some(vec![]));
     let (taken, out) = keyed(&view, &[(egui::Key::F5, Modifiers::NONE)]);
     assert_eq!(taken, [false]);
     assert_eq!(out.commands, []);
@@ -922,13 +956,11 @@ fn recording() -> (SandboxUi, SandboxView) {
 #[test]
 fn a_take_being_recorded_has_only_what_one_run_needs() {
     let (_, view) = recording();
-    for icon in [
-        Icon::Restart,
-        Icon::StartFromHere,
-        Icon::Scenario,
-        Icon::Settings,
-    ] {
+    for icon in [Icon::Restart, Icon::Units, Icon::Cheats, Icon::Scenario] {
         assert_eq!(click_chip(&view, icon), None, "{icon:?}");
+    }
+    for row in [MoreRow::StartFromHere, MoreRow::Walls] {
+        assert_eq!(asked_by_more(&view, row), None, "{row:?}");
     }
     let (_, rects) = drawn(&view, SCREEN, &["sb_sandbox_palette"]);
     assert_eq!(rects[0], None);

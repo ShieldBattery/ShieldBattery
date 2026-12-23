@@ -86,6 +86,11 @@ export interface SandboxOptions {
    * shuffle puts them.
    */
   startLocations?: Array<{ slot: number; location: number }>
+  /**
+   * Whether the game was started to try its map out: it starts running with only the game's bar up,
+   * rather than paused with the units to set it up with. Only read without a `scenario`.
+   */
+  demo?: boolean
   /** Minerals and gas the local user starts with. Left out, the game's usual amounts. */
   resources?: number
   /** Cheats that are on from the first frame. */

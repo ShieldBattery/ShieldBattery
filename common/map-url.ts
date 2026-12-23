@@ -15,12 +15,11 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 /** Sub-pages of a map page, as the path after the slug. */
 export enum MapPageSubPage {
   Games = 'games',
+  /** Sets up a game that tries out the file the map page shows (desktop app only). */
+  Demo = 'demo',
   /** The scenarios on the map, and the way to make a new one. */
   Scenarios = 'scenarios',
-  /**
-   * Sets up a sandbox game on the file the map page shows, to make a new scenario from (desktop app
-   * only).
-   */
+  /** Sets up a game to make a new scenario in, on the file the map page shows (desktop app only). */
   NewScenario = 'scenarios/new',
 }
 

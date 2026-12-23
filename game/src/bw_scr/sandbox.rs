@@ -741,8 +741,7 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
             // The setup is held still until the game runs from it, and an attempt never stops.
             SandboxAction::CheckWalls(on) => walls::set(on),
             SandboxAction::SetPaused(false) if mode::mode() == Mode::Setup => {
-                mode::leave_setup(bw);
-                pace::set_paused(bw, false);
+                mode::run_from_setup(bw);
             }
             SandboxAction::SetPaused(paused) => match session::can_pause() {
                 true => {

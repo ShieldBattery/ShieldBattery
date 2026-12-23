@@ -679,6 +679,10 @@ pub struct SandboxOptions {
     /// launched under its own id.
     #[serde(default)]
     pub unsaved: bool,
+    /// Whether the game was started to try its map out: it runs from its first frame instead of
+    /// standing paused on its setup to be changed. Not read with a `scenario`.
+    #[serde(default)]
+    pub demo: bool,
 }
 
 /// The start location picked for one player of a sandbox game.
@@ -768,6 +772,11 @@ impl GameServerAuth {
 }
 
 impl GameSetupInfo {
+    /// Whether this is a sandbox game started to try its map out.
+    pub fn is_demo(&self) -> bool {
+        self.sandbox_options.demo && self.sandbox_options.scenario.is_none()
+    }
+
     pub fn is_sandbox(&self) -> bool {
         self.is_sandbox.unwrap_or(false)
     }
@@ -1153,8 +1162,10 @@ mod tests {
             "resources": 5000,
             "cheats": ["revealMap", "fastBuild", "summonDragons"],
             "computersWithoutAi": [2],
+            "demo": true,
         }))
         .expect("valid sandbox options");
+        assert!(options.demo);
         assert_eq!(
             options.start_locations,
             [
@@ -1183,6 +1194,7 @@ mod tests {
         assert!(options.cheats.is_empty());
         assert!(options.computers_without_ai.is_empty());
         assert!(options.scenario.is_none());
+        assert!(!options.demo);
     }
 
     #[test]

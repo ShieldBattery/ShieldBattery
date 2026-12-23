@@ -10,7 +10,7 @@ import { useAppDispatch } from '../redux-hooks'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import { healthChecked } from '../starcraft/health-checked'
 import { confirmReplacingSandbox, isInNonSandboxGame, startSandboxGame } from './action-creators'
-import { rememberedChoicesFor, setupFromChoices, useRememberedSetup } from './remembered-setup'
+import { readRememberedSetup, rememberedChoicesFor, setupFromChoices } from './remembered-setup'
 
 /** Why a sandbox game couldn't be started, as the user is told of it. */
 export type SandboxStartFailure = 'mapDownload' | 'start'
@@ -45,11 +45,11 @@ export function sandboxStartFailureText(failure: SandboxStartFailure, t: TFuncti
 }
 
 /**
- * Returns how a sandbox game is started on a map with nothing asked first: as the last one was set
- * up, as far as the map allows it. `starting` is whether one started here isn't playing yet, which
- * `cancel` gives up on.
+ * Returns how a game is started on a map to try it out with nothing asked first: set up as the last
+ * sandbox game was, as far as the map allows it. `starting` is whether one started here isn't
+ * playing yet, which `cancel` gives up on.
  */
-export function useStartSandbox(): {
+export function useStartDemo(): {
   start: (mapId: SbMapId) => void
   cancel: () => void
   starting: boolean
@@ -57,7 +57,6 @@ export function useStartSandbox(): {
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
   const snackbarController = useSnackbarController()
-  const [remembered] = useRememberedSetup()
   /** Gives up on the game being started, while one is. */
   const [startingController, setStartingController] = useState<AbortController>()
 
@@ -74,9 +73,13 @@ export function useStartSandbox(): {
     }
 
     dispatch((_, getState) => {
+      const { self } = getState().auth
+      if (!self) {
+        return
+      }
       if (isInNonSandboxGame(getState().gameClient)) {
         snackbarController.showSnackbar(
-          t('sandbox.page.inGame', "You're in a game. A sandbox can start once it's over."),
+          t('sandbox.page.inGame', "You're in a game. You can start this once it's over."),
         )
         return
       }
@@ -92,7 +95,8 @@ export function useStartSandbox(): {
                   onError(new Error('The map is unknown to the server'))
                   return
                 }
-                const setup = setupFromChoices(map, rememberedChoicesFor(map, remembered))
+                const choices = rememberedChoicesFor(map, readRememberedSetup(self.user.id))
+                const setup = { ...setupFromChoices(map, choices), demo: true }
                 dispatch(startSandboxGame(map, setup, { signal, onSuccess: finish, onError }))
               },
               onError,

@@ -17,7 +17,7 @@ import {
   useCandidateSearch,
   useFamilyCandidate,
 } from '../maps/map-family-search'
-import { useOpenNewScenario } from '../maps/map-host-action'
+import { useOpenSandboxSetup } from '../maps/map-host-action'
 import { Rail } from '../maps/map-rail'
 import { useAutoFocusRef } from '../material/auto-focus'
 import { OutlinedButton } from '../material/button'
@@ -480,8 +480,8 @@ function MapFilterChip({
   )
 }
 
-/** A map to start a sandbox on, in {@link NewSandboxButton}'s list. */
-function SandboxMapCandidate({
+/** A map to make a scenario on, in {@link NewScenarioButton}'s list. */
+function ScenarioMapCandidate({
   candidate,
   onPick,
 }: {
@@ -508,17 +508,17 @@ function SandboxMapCandidate({
 }
 
 /**
- * An outlined New sandbox button, which picks a map (the most played ones, or any by searching) and
- * opens the page that sets up a sandbox on it. Outside the app it offers the download instead.
+ * An outlined New scenario button, which picks a map (the most played ones, or any by searching) and
+ * opens the page that sets up a new scenario on it. Outside the app it offers the download instead.
  */
-export function NewSandboxButton({
+export function NewScenarioButton({
   align = 'left',
 }: {
   /** Which edge of the button the map list lines up with. */
   align?: 'left' | 'right'
 }) {
   const { t } = useTranslation()
-  const openNewScenario = useOpenNewScenario()
+  const openSetup = useOpenSandboxSetup()
   const [search, setSearch] = useState('')
   const { results, fetching } = useCandidateSearch(search, { popularWhenEmpty: true })
   const searchRef = useAutoFocusRef<HTMLInputElement>()
@@ -531,20 +531,20 @@ export function NewSandboxButton({
   const onPick = (url: string) => {
     closePopover()
     setSearch('')
-    openNewScenario(url)
+    openSetup(url)
   }
 
   return (
     <>
       <OutlinedButton
         ref={anchorRef}
-        label={t('scenarios.tab.newSandbox', 'New sandbox')}
+        label={t('scenarios.tab.newScenario', 'New scenario')}
         iconStart='add'
-        testName='new-sandbox'
+        testName='new-scenario'
         onClick={event => {
           if (!IS_ELECTRON) {
             // Outside the app this offers the download, which no map pick would change.
-            openNewScenario('')
+            openSetup('')
           } else if (open) {
             closePopover()
           } else {
@@ -571,7 +571,7 @@ export function NewSandboxButton({
           />
           <MapCandidates>
             {results.map(c => (
-              <SandboxMapCandidate key={c.familyId} candidate={c} onPick={onPick} />
+              <ScenarioMapCandidate key={c.familyId} candidate={c} onPick={onPick} />
             ))}
             {search.trim() && !fetching && !results.length ? (
               <MapPickerNote>{t('scenarios.filters.noMaps', 'No maps found.')}</MapPickerNote>

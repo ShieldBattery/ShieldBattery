@@ -50,7 +50,6 @@ import {
   rememberChoices,
   rememberedChoicesFor,
   RESOURCE_CHOICES,
-  ResourceChoice,
   rulesOn,
   SandboxChoices,
   setupFromChoices,
@@ -58,6 +57,7 @@ import {
   useRememberedSetup,
 } from './remembered-setup'
 import { SandboxStage, StageMark } from './sandbox-stage'
+import { cheatLabel, resourcesLabel } from './setup-labels'
 import { NamedStartLocation, nameStartLocations, startLocationLabel } from './start-locations'
 import {
   SandboxStartFailure,
@@ -175,38 +175,6 @@ function placeTooltip(name: string, location: NamedStartLocation, t: TFunction) 
 
 function computerName(index: number, t: TFunction) {
   return t('sandbox.page.computerName', 'Computer {{number}}', { number: index + 1 })
-}
-
-function cheatLabel(cheat: SandboxCheat, t: TFunction) {
-  switch (cheat) {
-    case 'revealMap':
-      return t('sandbox.page.cheat.revealMap', 'Map revealed')
-    case 'invincible':
-      return t('sandbox.page.cheat.invincible', 'Invincible units')
-    case 'fastBuild':
-      return t('sandbox.page.cheat.fastBuild', 'Fast build')
-    case 'noSupplyLimit':
-      return t('sandbox.page.cheat.noSupplyLimit', 'No supply limit')
-    case 'noTechRequirements':
-      return t('sandbox.page.cheat.noTechRequirements', 'No tech requirements')
-    case 'unlimitedEnergy':
-      return t('sandbox.page.cheat.unlimitedEnergy', 'Unlimited energy')
-    default:
-      return cheat satisfies never
-  }
-}
-
-function resourcesLabel(resources: ResourceChoice, t: TFunction) {
-  switch (resources) {
-    case undefined:
-      return t('sandbox.page.resourcesNormal', 'Normal')
-    case 10_000:
-      return t('sandbox.page.resources10k', '10,000')
-    case 100_000:
-      return t('sandbox.page.resources100k', '100,000')
-    default:
-      return resources satisfies never
-  }
 }
 
 /** A player slot of a map with UMS content, as its forces list it. */
@@ -681,7 +649,12 @@ const LoadErrorArea = styled.div`
   padding: 32px 16px;
 `
 
+/** What a sandbox game is set up for. */
+export type SandboxPurpose = 'demo' | 'scenario'
+
 export interface SandboxPageProps {
+  /** Whether the game is started to try the map out, or to make a new scenario in. */
+  purpose: SandboxPurpose
   /** The map file the sandbox game is played on. */
   mapId: SbMapId
   /** Where Back goes: the page of the map the file belongs to. */
@@ -695,7 +668,7 @@ export interface SandboxPageProps {
  * computers), where they start and how they're teamed up, or on a map with UMS content, whether to
  * play under the map's own settings and as which of its slots, plus what the user starts with.
  */
-export function SandboxPage({ mapId, backUrl, scrollParent }: SandboxPageProps) {
+export function SandboxPage({ purpose, mapId, backUrl, scrollParent }: SandboxPageProps) {
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
   const map = useAppSelector(s => s.maps.byId.get(mapId))
@@ -722,6 +695,7 @@ export function SandboxPage({ mapId, backUrl, scrollParent }: SandboxPageProps) 
     return (
       <SandboxSetupPage
         key={map.id}
+        purpose={purpose}
         map={map}
         selfUser={selfUser}
         backUrl={backUrl}
@@ -804,11 +778,13 @@ function useStageSize(
 }
 
 function SandboxSetupPage({
+  purpose,
   map,
   selfUser,
   backUrl,
   scrollParent,
 }: {
+  purpose: SandboxPurpose
   map: ReadonlyDeep<MapInfoJson>
   selfUser: { id: SbUserId; name: string }
   backUrl: string
@@ -948,7 +924,7 @@ function SandboxSetupPage({
       dispatch(
         confirmReplacingSandbox(() => {
           storeRemembered(rememberChoices(map, choices))
-          launch(setupFromChoices(map, choices))
+          launch({ ...setupFromChoices(map, choices), demo: purpose === 'demo' })
         }),
       )
     })()
@@ -1264,6 +1240,15 @@ function SandboxSetupPage({
 
   const playerRows = melee ? meleeRows : umsRows
 
+  const title =
+    purpose === 'demo'
+      ? t('maps.page.demoMap', 'Demo map')
+      : t('maps.scenarios.newScenario', 'New scenario')
+  const startLabel =
+    purpose === 'demo'
+      ? { label: title, iconEnd: 'arrow_outward' }
+      : { label: t('sandbox.page.openInGame', 'Open in game') }
+
   // The status bar
   let headline: string
   let detail: string
@@ -1272,7 +1257,7 @@ function SandboxSetupPage({
   let detailIsError = false
   let button: ReactNode
   if (starting) {
-    headline = t('sandbox.page.starting', 'Starting sandbox…')
+    headline = t('sandbox.page.starting', 'Starting the game…')
     detail = t('sandbox.page.startingDetail', 'The game opens in a few seconds.')
     button = (
       <StatusOutlinedButton
@@ -1283,16 +1268,10 @@ function SandboxSetupPage({
     )
   } else if (inNonSandboxGame) {
     headline = t('sandbox.page.cantStart', "Can't start right now")
-    detail = t('sandbox.page.inGame', "You're in a game. A sandbox can start once it's over.")
-    button = (
-      <StatusFilledButton
-        label={t('sandbox.page.start', 'Start sandbox')}
-        testName='sandbox-start-button'
-        disabled={true}
-      />
-    )
+    detail = t('sandbox.page.inGame', "You're in a game. You can start this once it's over.")
+    button = <StatusFilledButton {...startLabel} testName='sandbox-start-button' disabled={true} />
   } else if (phase.kind === 'failed') {
-    headline = t('sandbox.page.failed', "Sandbox didn't start")
+    headline = t('sandbox.page.failed', "The game didn't start")
     detail = sandboxStartFailureText(phase.failure, t)
     detailIsError = true
     button = (
@@ -1377,7 +1356,7 @@ function SandboxSetupPage({
     detail = parts.join(' · ')
     button = (
       <StatusFilledButton
-        label={t('sandbox.page.start', 'Start sandbox')}
+        {...startLabel}
         testName='sandbox-start-button'
         onClick={() => onStart()}
       />
@@ -1414,7 +1393,7 @@ function SandboxSetupPage({
           onClick={() => push(backUrl)}
         />
         <TitleBlock>
-          <Title>{t('sandbox.page.title', 'Sandbox')}</Title>
+          <Title>{title}</Title>
           <Subtitle
             text={[mapName, `${width}×${height}`, tilesetToName(tileset, t)].join(' · ')}
             position='bottom'

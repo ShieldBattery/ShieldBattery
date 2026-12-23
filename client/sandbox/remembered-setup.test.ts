@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { MapInfoJson, SbMapId } from '../../common/maps'
 import {
+  againstComputer,
   DEFAULT_SETUP,
   rememberChoices,
   rememberedChoicesFor,
@@ -128,4 +129,27 @@ test('choices remembered are chosen again on the same map', () => {
   const map = makeMap()
   const choices = rememberedChoicesFor(map, REMEMBERED)
   expect(rememberedChoicesFor(map, rememberChoices(map, choices))).toEqual(choices)
+})
+
+describe('againstComputer', () => {
+  test('puts one computer of any race in place of the ones remembered', () => {
+    expect(start(makeMap(), againstComputer(REMEMBERED, true))).toEqual({
+      rules: 'melee',
+      race: 'z',
+      startLocation: 1,
+      computers: [{ race: 'r', startLocation: undefined, aiOff: false, ally: false }],
+      teams: 'freeForAll',
+      resources: 10_000,
+      cheats: ['revealMap'],
+    })
+  })
+
+  test('takes every computer out and keeps the rest', () => {
+    expect(start(makeMap(), againstComputer(REMEMBERED, false))).toMatchObject({
+      race: 'z',
+      startLocation: 1,
+      computers: [],
+      resources: 10_000,
+    })
+  })
 })

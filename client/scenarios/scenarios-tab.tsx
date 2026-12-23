@@ -23,7 +23,7 @@ import { CampaignList, useCampaignList } from './campaign-lists'
 import { CampaignGrid, CampaignRail, CampaignRecentCard } from './campaign-tile'
 import {
   hasScenarioFilters,
-  NewSandboxButton,
+  NewScenarioButton,
   ScenarioFilters,
   ScenarioGrid,
   ScenarioRail,
@@ -125,7 +125,7 @@ function ScenariosHome() {
         <TitleBlock>
           <PageTitle>{t('scenarios.tab.practice', 'Practice')}</PageTitle>
         </TitleBlock>
-        <NewSandboxButton align='right' />
+        <NewScenarioButton align='right' />
       </Header>
 
       {recent.length || recentCampaigns.length ? (
@@ -299,7 +299,7 @@ function RecentCampaign({
 function yoursEmpty(t: ReturnType<typeof useTranslation>['t']) {
   return {
     emptyText: t('scenarios.tab.noneSaved', "You haven't saved a scenario yet."),
-    emptyAction: <NewSandboxButton />,
+    emptyAction: <NewScenarioButton />,
   }
 }
 

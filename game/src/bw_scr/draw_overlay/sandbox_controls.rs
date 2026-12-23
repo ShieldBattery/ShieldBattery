@@ -82,6 +82,7 @@ pub(super) fn build_view(
             _ if state.session.as_ref().is_some_and(|x| x.from_builder) => Mode::Scenario,
             _ => Mode::Run,
         },
+        demo: setup.is_some_and(GameSetupInfo::is_demo),
         clock: state.clock,
         edited: state.edited,
         paused: state.paused,

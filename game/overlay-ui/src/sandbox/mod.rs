@@ -1,13 +1,17 @@
 //! The controls of a sandbox game, which the local player sets up, runs and makes scenarios of
 //! alone.
 //!
-//! The game opens paused on its setup, at 0:00, and there is no mode to be in: whatever stands there
-//! is what it runs from, and everything here works whether it is paused or running, before 0:00 is
-//! left or after. A bar along the top of the screen, between the network chip's corner and the
-//! resource readout, runs the game and goes back to the setup, saves, and opens the panel at the
-//! right edge for the scenario or the settings. A unit palette is docked at the left edge: with a
-//! unit in hand a press on the map places it, and with none the map is the game's own. The panel at
-//! the right edge otherwise shows the units selected.
+//! There is no mode to be in: whatever stands at 0:00 is the setup the game runs from, and
+//! everything here works whether it is paused or running, before 0:00 is left or after. Only how a
+//! game opens differs, with what it was started for. One started to make a scenario stands paused on
+//! its setup, with the unit palette out and the scenario on the bar. One started to try its map out
+//! runs at once with nothing but the bar up, which has the scenario in its menu until there is one.
+//!
+//! The bar along the top of the screen, between the network chip's corner and the resource readout,
+//! runs the game and goes back to the setup, puts the unit palette out and away, and opens the
+//! panel at the right edge for the cheats or the scenario. The palette is docked at the left edge:
+//! with a unit in hand a press on the map places it, and with none the map is the game's own. While
+//! the palette is out, the panel otherwise shows the units selected, to change or remove.
 //!
 //! What is changed after 0:00 belongs to that moment, and going back drops it. Starting from here
 //! makes the moment the setup, and is lit once there is something to lose.
@@ -481,6 +485,8 @@ pub struct SelectionView {
 #[derive(Clone)]
 pub struct SandboxView {
     pub mode: Mode,
+    /// Whether the game was started to try its map out, rather than to make a scenario.
+    pub demo: bool,
     /// How many frames the game has run on from the setup.
     pub clock: u32,
     /// Whether going back to the setup would drop something changed since.
@@ -524,6 +530,7 @@ impl Default for SandboxView {
     fn default() -> SandboxView {
         SandboxView {
             mode: Mode::Setup,
+            demo: false,
             clock: 0,
             edited: false,
             paused: true,
@@ -596,7 +603,8 @@ impl SandboxView {
 /// What the panel at the right edge of the screen can be opened on.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum Panel {
-    /// The players' resources and upgrades, the cheats, and what a scenario sets for its player.
+    /// The cheats: the players' resources and upgrades, the switches, and what a scenario sets for
+    /// its player.
     Settings,
     /// The scenario being made.
     Scenario(Page),
@@ -948,9 +956,14 @@ impl SandboxUi {
             .unwrap_or(PLACE_COUNTS.len() - 1);
     }
 
-    /// Puts the unit palette away, or brings it back.
-    pub fn collapse_palette(&mut self, collapsed: bool) {
-        self.palette.collapsed = collapsed;
+    /// Opens the bar's menu of what is needed now and then, as a click on it would.
+    pub fn open_more(&mut self) {
+        self.menu = Some(BarMenu::More);
+    }
+
+    /// Puts the unit palette out, or away.
+    pub fn set_palette_out(&mut self, out: bool) {
+        self.palette.set_out(out);
     }
 
     /// Lists a player's upgrades of `race` in the settings, as opening them there would.
@@ -1049,7 +1062,7 @@ impl SandboxUi {
         let top = strip.unwrap_or(bar.bar).bottom() + UNDER_BAR_GAP;
         let mut toast_left = bar.bar.left();
         if !recording {
-            if preview.is_none() && view.can_spawn {
+            if preview.is_none() && view.can_spawn && self.palette.is_out(view) {
                 let palette = self.draw_palette(ctx, view, screen, top, minimap);
                 toast_left = palette.right() + UNDER_BAR_GAP;
                 panels.push(palette);
@@ -1197,6 +1210,20 @@ pub(super) fn paint_warning_badge(painter: &egui::Painter, center: Pos2) {
 
 /// The card naming a control, while the pointer rests on it.
 fn hint(ui: &Ui, response: &Response, title: &str, note: Option<&str>, keycaps: &[&str]) {
+    if let Some(pointer) = ui.ctx().pointer_hover_pos() {
+        hint_at(ui, response, pointer, title, note, keycaps);
+    }
+}
+
+/// [`hint`], with its card below and right of `at` instead of the pointer.
+fn hint_at(
+    ui: &Ui,
+    response: &Response,
+    at: Pos2,
+    title: &str,
+    note: Option<&str>,
+    keycaps: &[&str],
+) {
     // A control's hint stays away from a click on it until the pointer leaves: what the click did
     // is what the player looks at next.
     let quiet = response.id.with("sb_sandbox_hint_quiet");
@@ -1214,10 +1241,7 @@ fn hint(ui: &Ui, response: &Response, title: &str, note: Option<&str>, keycaps: 
     {
         return;
     }
-    let Some(pointer) = ui.ctx().pointer_hover_pos() else {
-        return;
-    };
-    widgets::tooltip(ui.ctx(), Id::new("sb_sandbox_hint"), pointer, |ui| {
+    widgets::tooltip(ui.ctx(), Id::new("sb_sandbox_hint"), at, |ui| {
         widgets::hint_card(ui, title, note, keycaps)
     });
 }

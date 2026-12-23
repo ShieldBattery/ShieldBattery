@@ -27,7 +27,7 @@ export function SandboxReplaceConfirmation({
 
   return (
     <Dialog
-      title={t('sandbox.replace.title', 'Replace the open sandbox?')}
+      title={t('sandbox.replace.title', 'Replace the open game?')}
       buttons={[
         <TextButton label={t('common.actions.cancel', 'Cancel')} key='cancel' onClick={onCancel} />,
         <TextButton

@@ -4,7 +4,7 @@
 //! person does to it there (placing and removing units, setting each player's resources and the
 //! cheats, ordering units of any player, see [`super::control`]) changes the position the game runs
 //! from. Every sandbox game opens there, on its first frame, whether it starts from a map or from a
-//! saved scenario.
+//! saved scenario. One started to try its map out runs from it at once.
 //!
 //! Running takes the clock off 0:00. The person can do the same things to the world while it runs
 //! and while it is paused partway, but what they do then belongs to that moment: Restart puts the
@@ -25,6 +25,7 @@ use parking_lot::Mutex;
 
 use super::{authoring, control, keep_wanted_cheat_flags, pace, reveal, session, state};
 use crate::bw_scr::BwScr;
+use crate::game_thread;
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum Mode {
@@ -123,7 +124,8 @@ pub(super) fn has_edits_to_lose() -> bool {
 ///
 /// The logic step the world is held in still simulates its frame, so the setup, or the start the
 /// scenario is played from, is the position the next call finds: that call notes it as the one the
-/// scenario opened on, and opens a game started to play on it.
+/// scenario opened on, and opens a game started to play on it, or runs one started to try its map
+/// out.
 pub(super) unsafe fn start_if_due(bw: &BwScr) {
     let started = {
         let mut mode = MODE.lock();
@@ -146,6 +148,9 @@ pub(super) unsafe fn start_if_due(bw: &BwScr) {
             Started::Held => {
                 super::scenario::note_opened(bw);
                 session::open_if_play(bw);
+                if game_thread::setup_info().is_some_and(|x| x.is_demo()) {
+                    run_from_setup(bw);
+                }
             }
             Started::Yes => (),
         }
@@ -170,6 +175,14 @@ pub(super) unsafe fn leave_setup(bw: &BwScr) -> bool {
         session::start_play(bw);
         debug!("Sandbox: running from the setup, which was kept: {kept}");
         true
+    }
+}
+
+/// Runs the game from the setup it stands on.
+pub(super) unsafe fn run_from_setup(bw: &BwScr) {
+    unsafe {
+        leave_setup(bw);
+        pace::set_paused(bw, false);
     }
 }
 

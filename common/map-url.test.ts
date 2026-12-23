@@ -65,6 +65,7 @@ describe('common/map-url', () => {
 
   test('reads sub-pages from the segments after the slug', () => {
     expect(mapPageSubPageFromSegments('games', undefined)).toBe(MapPageSubPage.Games)
+    expect(mapPageSubPageFromSegments('demo', undefined)).toBe(MapPageSubPage.Demo)
     expect(mapPageSubPageFromSegments('scenarios', undefined)).toBe(MapPageSubPage.Scenarios)
     expect(mapPageSubPageFromSegments('scenarios', 'new')).toBe(MapPageSubPage.NewScenario)
     expect(mapPageSubPageFromSegments('sandbox', undefined)).toBe(MapPageSubPage.NewScenario)

@@ -112,8 +112,8 @@ pub fn unavailable_reason(unavailable: PracticeUnavailable) -> String {
     match unavailable {
         PracticeUnavailable::MapSettings => tr!(
             "practice.mapSettings",
-            "A game played under its map's own settings can't be practiced from: the sandbox \
-             doesn't run the map's triggers."
+            "A game played under its map's own settings can't be practiced from: the map's \
+             triggers don't run in practice."
         ),
         PracticeUnavailable::AtEnd => tr!(
             "practice.atEnd",
@@ -200,7 +200,7 @@ pub fn progress(ctx: &Context, plate: Rect, state: PracticeState) -> PracticeCar
             PracticeState::Opening => {
                 ui.label(
                     text::body(14.0, BodyWeight::Medium)
-                        .job_wrapped(&tr!("practice.opening", "Opening the sandbox…"), width),
+                        .job_wrapped(&tr!("practice.opening", "Opening the game…"), width),
                 );
             }
             PracticeState::Failed(failure) => {
@@ -215,7 +215,7 @@ pub fn progress(ctx: &Context, plate: Rect, state: PracticeState) -> PracticeCar
                          or in your map folders."
                     ),
                     PracticeFailure::NotOpened => {
-                        tr!("practice.notOpened", "The sandbox couldn't be opened.")
+                        tr!("practice.notOpened", "The game couldn't be opened.")
                     }
                 };
                 ui.label(

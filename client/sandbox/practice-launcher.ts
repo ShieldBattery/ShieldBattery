@@ -82,7 +82,7 @@ async function launchPractice(request: SandboxPracticeRequest) {
         onError: err => {
           logger.error(`Couldn't open the sandbox game to practice in: ${getErrorStack(err)}`)
           externalShowSnackbar(
-            i18n.t('sandbox.practice.notOpened', "The sandbox game couldn't be opened."),
+            i18n.t('sandbox.practice.notOpened', "The practice game couldn't be opened."),
           )
         },
       },

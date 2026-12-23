@@ -2710,6 +2710,9 @@
       "collections": "Collections",
       "compositionsFootnote": "Ranked games lasting at least 2 minutes. Winrate for each race combination, highest first. The line marks 50%.",
       "copyLink": "Copy link",
+      "demoMap": "Demo map",
+      "demoOptions": "Demo options",
+      "demoSetup": "All options",
       "eud": "EUD",
       "eudRemasteredOnly": "Remastered only",
       "forces": "Forces",
@@ -2738,6 +2741,7 @@
       "medianGame": "median game",
       "medianLength": "{{length}} median",
       "medianSession": "median session",
+      "newScenario": "New scenario on this map",
       "noMatchingGames": "No matching games.",
       "noMatchups": "No ranked games this season yet.",
       "notEnoughGames_one": "{{count}} game · not enough for a winrate",
@@ -2753,8 +2757,6 @@
       "publishedOn": "Published {{date}}",
       "recentGames": "Recent games",
       "recentGamesError": "Couldn't load recent games",
-      "sandbox": "Sandbox",
-      "sandboxSetup": "Set up a sandbox",
       "season": "Season",
       "seasonNumber": "Season {{season}}",
       "size": "Size",
@@ -2880,7 +2882,7 @@
     },
     "scenarios": {
       "listed": "Listed scenarios",
-      "newSandbox": "New sandbox",
+      "newScenario": "New scenario",
       "noneListed": "Nobody has listed a scenario on this map yet.",
       "title": "Scenarios on this map",
       "yoursEmpty": "You haven't saved an unlisted scenario on this map.",
@@ -3496,6 +3498,12 @@
     "updateNotification": "ShieldBattery's <2>platform rules</2> have been updated."
   },
   "sandbox": {
+    "demo": {
+      "against": "Against",
+      "cheats": "Cheats",
+      "noOne": "No one",
+      "race": "Race"
+    },
     "page": {
       "addComputer": "Add a computer",
       "ally": "Ally",
@@ -3515,10 +3523,10 @@
       "computerName": "Computer {{number}}",
       "computerSide": "{{name}}'s side",
       "enemy": "Enemy",
-      "failed": "Sandbox didn't start",
+      "failed": "The game didn't start",
       "holdsStill": "Holds still",
       "holdsStillTip": "Its units move only when told to, and fight back",
-      "inGame": "You're in a game. A sandbox can start once it's over.",
+      "inGame": "You're in a game. You can start this once it's over.",
       "mapComputer": "Computer",
       "mapDownloadFailed": "The map could not be downloaded.",
       "mapLoadFailed": "Couldn't load the map",
@@ -3529,6 +3537,7 @@
       "noHumanSlot": "This map has no player slot a person can take under its own settings.",
       "noStartLocations": "Start locations aren't known for this map yet. Everyone starts at random.",
       "numberedLocation": "Location {{number}}",
+      "openInGame": "Open in game",
       "openSlot": "Open slot {{slot}}",
       "placeAtClock": "Place {{name}} at {{hour}} o'clock",
       "placeAtNumbered": "Place {{name}} at location {{number}}",
@@ -3550,9 +3559,8 @@
       "slotsFull_one": "This map has room for {{count}} player",
       "slotsFull_other": "This map has room for {{count}} players",
       "slotsUsed": "{{used}} of {{total}} slots",
-      "start": "Start sandbox",
       "startFailed": "The game could not be started.",
-      "starting": "Starting sandbox…",
+      "starting": "Starting the game…",
       "startingConditions": "Starting conditions",
       "startingDetail": "The game opens in a few seconds.",
       "summaryAllHoldStill": "All computers hold still",
@@ -3573,18 +3581,17 @@
       "teams": "Teams",
       "teamsFreeForAll": "Free for all",
       "teamsTwo": "Two teams",
-      "title": "Sandbox",
       "tryAgain": "Try again"
     },
     "practice": {
       "name": "{{map}} · {{time}} from {{replay}}",
       "nameNoReplay": "{{map}} · {{time}}",
-      "notOpened": "The sandbox game couldn't be opened."
+      "notOpened": "The practice game couldn't be opened."
     },
     "replace": {
       "body": "Anything you haven't saved in it will be lost.",
       "confirm": "Replace",
-      "title": "Replace the open sandbox?"
+      "title": "Replace the open game?"
     }
   },
   "scenarios": {
@@ -3750,7 +3757,7 @@
     },
     "tab": {
       "continue": "Continue where you left off",
-      "newSandbox": "New sandbox",
+      "newScenario": "New scenario",
       "noMatches": "No scenarios match these filters.",
       "noneSaved": "You haven't saved a scenario yet.",
       "official": "Official scenarios",

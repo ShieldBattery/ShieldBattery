@@ -20,6 +20,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Knobs {
+    /// Whether the game was started to try its map out.
+    pub demo: bool,
     /// Whether the game has run on from its setup.
     pub run: bool,
     /// Whether something was changed since.
@@ -100,6 +102,7 @@ pub enum PlayKnob {
 impl Default for Knobs {
     fn default() -> Knobs {
         Knobs {
+            demo: false,
             run: false,
             edited: false,
             walls: false,
@@ -126,6 +129,8 @@ pub enum OpenKnob {
     Nothing,
     /// The unit palette put away.
     Collapsed,
+    /// The bar's menu.
+    More,
     /// Twelve Zerglings in hand to place.
     Unit,
     Settings,
@@ -143,9 +148,8 @@ impl OpenKnob {
     /// Opens it in a sandbox game's controls, closing whatever else was open.
     pub fn apply(self, sandbox: &mut SandboxUi) {
         let page = |page| Some(Panel::Scenario(page));
-        sandbox.collapse_palette(self == OpenKnob::Collapsed);
         sandbox.show_panel(match self {
-            OpenKnob::Nothing | OpenKnob::Collapsed | OpenKnob::Unit => None,
+            OpenKnob::Nothing | OpenKnob::Collapsed | OpenKnob::More | OpenKnob::Unit => None,
             OpenKnob::Settings | OpenKnob::Upgrades => Some(Panel::Settings),
             OpenKnob::Scenario => page(Page::Front),
             OpenKnob::Fails => page(Page::Fails),
@@ -154,6 +158,12 @@ impl OpenKnob {
             OpenKnob::Computers => page(Page::Computers),
             OpenKnob::ExampleRun => page(Page::ExampleRun),
         });
+        match self {
+            OpenKnob::Collapsed => sandbox.set_palette_out(false),
+            OpenKnob::Unit => sandbox.set_palette_out(true),
+            OpenKnob::More => sandbox.open_more(),
+            _ => (),
+        }
         if self == OpenKnob::Upgrades {
             sandbox.show_research(0, SpawnRace::Terran);
         }
@@ -170,6 +180,14 @@ pub enum Preset {
     Setup,
     /// The unit palette put away.
     PaletteAway,
+    /// A game started to try its map out, running.
+    Demo,
+    /// One with a unit in hand to place.
+    DemoUnits,
+    /// One with the bar's menu open.
+    DemoMore,
+    /// One with the cheats open.
+    DemoCheats,
     /// Placing Zerglings, the pointer over the map.
     Units,
     /// A computer's Zerglings selected.
@@ -234,9 +252,13 @@ pub enum Preset {
 }
 
 impl Preset {
-    pub const ALL: [Preset; 39] = [
+    pub const ALL: [Preset; 43] = [
         Preset::Setup,
         Preset::PaletteAway,
+        Preset::Demo,
+        Preset::DemoUnits,
+        Preset::DemoMore,
+        Preset::DemoCheats,
         Preset::Units,
         Preset::Selection,
         Preset::Settings,
@@ -280,6 +302,10 @@ impl Preset {
         match self {
             Preset::Setup => "setup",
             Preset::PaletteAway => "palette-away",
+            Preset::Demo => "demo",
+            Preset::DemoUnits => "demo-units",
+            Preset::DemoMore => "demo-more",
+            Preset::DemoCheats => "demo-cheats",
             Preset::Units => "units",
             Preset::Selection => "selection",
             Preset::Settings => "settings",
@@ -331,6 +357,18 @@ impl Preset {
         match self {
             Preset::Setup => sandbox.named = false,
             Preset::PaletteAway => sandbox.open = OpenKnob::Collapsed,
+            Preset::Demo | Preset::DemoUnits | Preset::DemoMore | Preset::DemoCheats => {
+                sandbox.demo = true;
+                sandbox.named = false;
+                sandbox.run = true;
+                sandbox.paused = false;
+                sandbox.open = match self {
+                    Preset::DemoUnits => OpenKnob::Unit,
+                    Preset::DemoMore => OpenKnob::More,
+                    Preset::DemoCheats => OpenKnob::Settings,
+                    _ => OpenKnob::Nothing,
+                };
+            }
             Preset::Units => {
                 sandbox.open = OpenKnob::Unit;
                 knobs.host.pointer = Some((760.0, 330.0));
@@ -1080,6 +1118,7 @@ pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
             max_hit_points: 12 * 35,
             order: Some(OrderView::AttackMove { x: 3200, y: 3600 }),
         }),
+        demo: knobs.demo,
         map_name: "The Gardens".into(),
         points_per_pixel,
         scenario: ScenarioView {
@@ -1167,6 +1206,7 @@ pub fn knobs_ui(knobs: &mut crate::knobs::Knobs, ui: &mut egui::Ui) -> bool {
     });
     let sandbox = &mut knobs.sandbox;
     ui.add_space(4.0);
+    changed |= ui.checkbox(&mut sandbox.demo, "map tried out").changed();
     changed |= ui.checkbox(&mut sandbox.run, "run on").changed();
     changed |= ui.checkbox(&mut sandbox.edited, "changed since").changed();
     changed |= ui.checkbox(&mut sandbox.walls, "walls checked").changed();
@@ -1228,6 +1268,7 @@ pub fn knobs_ui(knobs: &mut crate::knobs::Knobs, ui: &mut egui::Ui) -> bool {
         for (open, label) in [
             (OpenKnob::Nothing, "nothing"),
             (OpenKnob::Collapsed, "palette away"),
+            (OpenKnob::More, "more"),
             (OpenKnob::Unit, "unit in hand"),
             (OpenKnob::Settings, "settings"),
             (OpenKnob::Upgrades, "upgrades"),

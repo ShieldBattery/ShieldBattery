@@ -81,6 +81,7 @@ import {
   removeFromMyMaps,
   updateMap,
 } from './action-creators'
+import { DemoMapButton } from './demo-map-button'
 import { AddToCollectionButton } from './map-add-to-collection'
 import { MapByline } from './map-byline'
 import { catalogSearchForTag } from './map-catalog-params'
@@ -88,7 +89,7 @@ import { DescriptionForm, NameForm } from './map-edit-forms'
 import { correctedMapPageUrl, SelectedFileState, urlForMapFile } from './map-family-files'
 import { useToggleMapFavorite } from './map-favorites'
 import { featuredChipText } from './map-feature-weeks'
-import { useMapHostAction, useMapSandboxAction, useOpenNewScenario } from './map-host-action'
+import { useMapHostAction } from './map-host-action'
 import { MapFileImage } from './map-image'
 import { claimMenuState } from './map-owner'
 import {
@@ -196,16 +197,26 @@ function MapNotFound() {
 }
 
 /**
- * The sub-page the path segments after a map page's slug name. A new scenario can only be set up
- * in the app, so elsewhere its setup leads to the map's scenarios, where the way to make one offers
- * the download.
+ * The sub-page the path segments after a map page's slug name. A game can only be set up in the
+ * app, so elsewhere its setup leads to where the button for it offers the download: the map's page,
+ * or for a new scenario, the map's scenarios.
  */
 function routeSubPage(
   segment: string | undefined,
   next: string | undefined,
 ): MapPageSubPage | undefined {
   const subPage = mapPageSubPageFromSegments(segment, next)
-  return subPage === MapPageSubPage.NewScenario && !IS_ELECTRON ? MapPageSubPage.Scenarios : subPage
+  if (IS_ELECTRON) {
+    return subPage
+  }
+  switch (subPage) {
+    case MapPageSubPage.Demo:
+      return undefined
+    case MapPageSubPage.NewScenario:
+      return MapPageSubPage.Scenarios
+    default:
+      return subPage
+  }
 }
 
 /**
@@ -343,9 +354,11 @@ export function MapPage({ pageId, subPage, correctUrl = true }: MapPageProps) {
       ) : (
         <LoadingDotsArea />
       )
-  } else if (subPage === MapPageSubPage.NewScenario) {
+  } else if (subPage === MapPageSubPage.Demo || subPage === MapPageSubPage.NewScenario) {
     content = (
       <SandboxPage
+        key={subPage}
+        purpose={subPage === MapPageSubPage.Demo ? 'demo' : 'scenario'}
         mapId={file.id}
         backUrl={urlForMapFile(family, file.id)}
         scrollParent={scroller}
@@ -1129,6 +1142,7 @@ const MapPage_ActionsFragment = graphql(/* GraphQL */ `
   fragment MapPage_ActionsFragment on SbMap {
     id
     name
+    kind
     listed
     isFavorited
     inLibrary
@@ -1275,11 +1289,6 @@ function MapHeaderAndActions({
   )
 }
 
-/** Wide enough for either of its labels, so the actions after it stay put as they trade places. */
-const SandboxButton = styled(OutlinedButton)`
-  min-width: 132px;
-`
-
 function MapActions({
   map: mapRef,
   family,
@@ -1298,8 +1307,6 @@ function MapActions({
   const selfUser = useSelfUser()
   const canManageMaps = useHasAnyPermission('manageMaps')
   const { isLobbyHost, play } = useMapHostAction()
-  const openNewScenario = useOpenNewScenario()
-  const sandbox = useMapSandboxAction()
 
   const [toggleFavorite, favoritePending] = useToggleMapFavorite()
   const unpublish = useUnpublishMap()
@@ -1609,11 +1616,6 @@ function MapActions({
       text: t('maps.scenarios.title', 'Scenarios on this map'),
       onClick: () => push(urlForMapFile(family, map.id, MapPageSubPage.Scenarios)),
     },
-    {
-      icon: 'tune',
-      text: t('maps.page.sandboxSetup', 'Set up a sandbox'),
-      onClick: () => openNewScenario(urlForMapFile(family, map.id, MapPageSubPage.NewScenario)),
-    },
     ...editItems,
     ...removeItems,
     ...reportItems,
@@ -1638,26 +1640,12 @@ function MapActions({
           onClick={() => play(map.id)}
         />
       )}
-      {sandbox.starting ? (
-        <SandboxButton
-          label={t('common.actions.cancel', 'Cancel')}
-          iconStart='close'
-          testName='sandbox-cancel-button'
-          onClick={event => {
-            // The second click of a double click on the Sandbox button lands here.
-            if (event.detail < 2) {
-              sandbox.cancel()
-            }
-          }}
-        />
-      ) : (
-        <SandboxButton
-          label={t('maps.page.sandbox', 'Sandbox')}
-          iconStart='science'
-          testName='sandbox-button'
-          onClick={() => sandbox.start(map.id)}
-        />
-      )}
+      <DemoMapButton
+        mapId={map.id}
+        isUms={map.kind === MapKind.Ums}
+        setupUrl={urlForMapFile(family, map.id, MapPageSubPage.Demo)}
+        newScenarioUrl={urlForMapFile(family, map.id, MapPageSubPage.NewScenario)}
+      />
       {!map.listed && selfUser && (map.inLibrary || canManageMaps) ? (
         <OutlinedButton
           label={t('maps.publish.button', 'Publish')}

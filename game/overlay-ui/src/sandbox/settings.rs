@@ -196,19 +196,22 @@ pub(super) struct SettingsUi {
     pub(super) research: Option<(u8, SpawnRace)>,
 }
 
-/// The settings' body.
+/// The panel's body: the switches, then what each player has, then with `has_scenario` what the
+/// scenario sets.
 pub(super) fn settings(
     ui: &mut Ui,
     state: &mut SettingsUi,
     view: &SandboxView,
+    has_scenario: bool,
     asked: &mut Vec<SandboxCommand>,
 ) {
+    cheats(ui, view, asked);
+    ui.add_space(4.0);
     for player in &view.players {
         player_settings(ui, state, view, player, asked);
         ui.add_space(2.0);
     }
-    cheats(ui, view, asked);
-    if let Some(draft) = &view.scenario_draft {
+    if let Some(draft) = view.scenario_draft.as_ref().filter(|_| has_scenario) {
         played(ui, draft, asked);
     }
 }
@@ -450,10 +453,6 @@ fn research_tile(
 }
 
 fn cheats(ui: &mut Ui, view: &SandboxView, asked: &mut Vec<SandboxCommand>) {
-    if view.cheats.is_empty() {
-        return;
-    }
-    section(ui, &tr!("sandbox.cheats", "Cheats"));
     let cheats = &view.cheats;
     chip_rows(ui, cheats.len(), 2, |ui, index, width| {
         let (cheat, on) = cheats[index];

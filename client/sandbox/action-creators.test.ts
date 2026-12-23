@@ -140,4 +140,10 @@ describe('sandboxOptionsFor', () => {
     ])
     expect(options.computersWithoutAi).toEqual([2])
   })
+  test('only tries a map out in a game without a scenario', () => {
+    const melee = { rules: 'melee', race: 't', computers: [], teams: 'freeForAll' } as const
+    expect(sandboxOptionsFor({ ...melee, cheats: [], demo: true }).demo).toBe(true)
+    expect(sandboxOptionsFor({ ...melee, cheats: [], demo: false }).demo).toBeUndefined()
+    expect(sandboxOptionsFor({ rules: 'map', race: 't', cheats: [], demo: true }).demo).toBe(true)
+  })
 })

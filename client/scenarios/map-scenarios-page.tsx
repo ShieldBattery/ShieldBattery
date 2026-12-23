@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { ScenarioVisibility } from '../../common/sandbox/scenario-api'
 import { useSelfUser } from '../auth/auth-utils'
-import { useOpenNewScenario } from '../maps/map-host-action'
+import { useOpenSandboxSetup } from '../maps/map-host-action'
 import { FilledButton, OutlinedButton } from '../material/button'
 import { push } from '../navigation/routing'
 import { bodyMedium, singleLine, titleLarge } from '../styles/typography'
@@ -68,12 +68,12 @@ export function MapScenariosPage({
   mapName: string
   /** The URL of the map's page, which the back button leads to. */
   backUrl: string
-  /** The URL of the page that sets up a sandbox on the map's shown file. */
+  /** The URL of the page that sets up a new scenario on the map's shown file. */
   newScenarioUrl: string
 }) {
   const { t } = useTranslation()
   const selfUser = useSelfUser()
-  const openNewScenario = useOpenNewScenario()
+  const openSetup = useOpenSandboxSetup()
   const official = useScenarioList({ mapId: familyId, visibility: ScenarioVisibility.Official })
   const publicList = useScenarioList({ mapId: familyId, visibility: ScenarioVisibility.Public })
   const yours = useScenarioList({ mapId: familyId, mine: true }, !selfUser)
@@ -94,10 +94,10 @@ export function MapScenariosPage({
             <Title>{t('maps.scenarios.title', 'Scenarios on this map')}</Title>
           </TitleBlock>
           <FilledButton
-            label={t('maps.scenarios.newSandbox', 'New sandbox')}
+            label={t('maps.scenarios.newScenario', 'New scenario')}
             iconStart='add'
-            testName='new-sandbox'
-            onClick={() => openNewScenario(newScenarioUrl)}
+            testName='new-scenario'
+            onClick={() => openSetup(newScenarioUrl)}
           />
         </TitleRow>
       </Header>

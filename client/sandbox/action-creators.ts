@@ -54,6 +54,11 @@ export type SandboxTeams = 'freeForAll' | 'teams'
 
 /** What the local user starts with, under any rules. */
 interface SandboxConditions {
+  /**
+   * Whether the game is started to try the map out, so it opens running, rather than to make a
+   * scenario from, so it opens paused with the units out. Not read of a game with a scenario.
+   */
+  demo?: boolean
   /** Minerals and gas the local user starts with. Left out, the game's usual amounts. */
   resources?: number
   /** Cheats that are on from the first frame. */
@@ -355,8 +360,13 @@ export function sandboxOptionsFor(sandbox: SandboxSetup): SandboxOptions {
     if (computersWithoutAi.length) {
       options.computersWithoutAi = computersWithoutAi
     }
-  } else if (sandbox.resources !== undefined) {
-    options.resources = sandbox.resources
+  } else {
+    if (sandbox.demo) {
+      options.demo = true
+    }
+    if (sandbox.resources !== undefined) {
+      options.resources = sandbox.resources
+    }
   }
   if (sandbox.cheats.length) {
     options.cheats = Array.from(sandbox.cheats)

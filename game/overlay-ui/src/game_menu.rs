@@ -314,7 +314,7 @@ fn draw_sandbox_actions(
     let leave = widgets::plate_button(
         ui,
         &spec,
-        &tr!("gameMenu.leaveSandbox", "Leave sandbox"),
+        &tr!("gameMenu.leaveGame", "Leave game"),
         size,
         ButtonPlate::destructive(),
     );

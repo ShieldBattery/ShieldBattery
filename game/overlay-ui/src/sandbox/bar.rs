@@ -1,23 +1,27 @@
 //! The bar along the top of the screen, between the network chip's corner and the resource
-//! readout, and what hangs off it: what runs the game (Restart, Play, the clock, the speed, a
-//! single step, starting from here), then what is made of it (checking walls, the scenario, the
-//! settings, saving), then hiding the controls and leaving.
+//! readout, and what hangs off it: what runs the game (Play, the clock, the speed, Restart), then
+//! what changes it (the unit palette, the cheats, and the scenario and its Save), then a menu of
+//! what is needed now and then, and leaving.
+//!
+//! A game started to try its map out has the scenario and its Save in the menu until there is a
+//! scenario to speak of.
 //!
 //! Every control is named where the bar has the room. Where it hasn't, the names go one by one, the
-//! least needed first, then the gaps between them close, and the single step goes last. Which do
-//! differs only between the setup and the rest of the game, where starting from here needs its room
-//! and its name, and never left of Play, which so stays under the pointer that pressed it.
+//! least needed first, then the gaps between them close. Play stands first, so it stays under the
+//! pointer that pressed it whatever comes and goes.
+
+use std::sync::Arc;
 
 use egui::{
-    Align, Area, Color32, Context, Frame, Id, Layout, Margin, Order, Pos2, Rect, Response, Sense,
-    Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2,
+    Align, Area, Color32, Context, Frame, Galley, Id, Layout, Margin, Order, Painter, Pos2, Rect,
+    Response, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
 use super::icons::{Icon, paint_icon};
 use super::scenario_play::{TRY_KEY, clock_of_frames};
 use super::{
     HIDE_KEY, ITEM_GAP, Mode, PANEL_SHADOW, PAUSE_KEY, Page, Panel, SPEED_LABELS, SandboxCommand,
-    SandboxUi, SandboxView, SaveFrom, ScenarioUnavailable, hint, row,
+    SandboxUi, SandboxView, SaveFrom, ScenarioUnavailable, hint, hint_at, row,
 };
 use crate::colors::{BLUE60, BLUE80, BLUE99, GREY_BLUE80};
 use crate::kit::text::{self, BodyWeight};
@@ -54,6 +58,7 @@ const CHIP_PAD: f32 = 12.0;
 const CHIP_GAP: f32 = 6.0;
 
 const SAVE_MENU_WIDTH: f32 = 180.0;
+const MORE_MENU_WIDTH: f32 = 250.0;
 const CHEVRON_WIDTH: f32 = 24.0;
 
 /// The room between Save and its chevron.
@@ -104,6 +109,7 @@ pub(super) struct BarPlaces {
     pub(super) bar: Rect,
     save: Rect,
     speed: Rect,
+    more: Rect,
 }
 
 impl Default for BarPlaces {
@@ -112,6 +118,7 @@ impl Default for BarPlaces {
             bar: Rect::NOTHING,
             save: Rect::NOTHING,
             speed: Rect::NOTHING,
+            more: Rect::NOTHING,
         }
     }
 }
@@ -121,72 +128,57 @@ impl Default for BarPlaces {
 pub(super) enum BarMenu {
     /// The speeds to run at.
     Speed,
+    /// What is needed now and then.
+    More,
     /// Save's other way to save.
     Save,
     /// Which position to save, asked once the game has run on from the setup.
     SaveFrom { as_new: bool },
 }
 
-/// Which of its names the scenario's control has.
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
-enum ScenarioName {
-    Full,
-    /// The one of a game that is a scenario already, where making one has no room for its own.
-    Short,
+/// A row of the menu of what is needed now and then.
+#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
+pub(super) enum MoreRow {
+    Scenario,
+    Save,
+    StartFromHere,
+    Walls,
+    Step,
+    Hide,
 }
 
-/// Which of the bar's controls are named, and what else gives way where they don't all fit.
+/// The id `row` answers to.
+pub(super) fn more_row_id(row: MoreRow) -> Id {
+    Id::new(("sb_sandbox_more_row", row))
+}
+
+/// Which of the bar's controls are named, and the room between them.
 #[derive(Copy, Clone, PartialEq, Debug)]
 struct Fit {
-    settings: bool,
     restart: bool,
-    walls: bool,
-    start_from_here: bool,
-    scenario: Option<ScenarioName>,
-    step: bool,
+    cheats: bool,
+    scenario: bool,
+    units: bool,
     gap: f32,
 }
 
 /// The names of the bar's controls that give way where there is no room for them.
 struct Names {
     restart: String,
-    walls: String,
-    start_from_here: String,
+    cheats: String,
     scenario: String,
-    scenario_short: String,
-    settings: String,
+    units: String,
 }
 
 impl Names {
-    fn new(view: &SandboxView) -> Names {
-        let scenario_short = tr!("sandbox.scenario", "Scenario");
+    fn new() -> Names {
         Names {
             restart: tr!("sandbox.restart", "Restart"),
-            walls: tr!("sandbox.checkWalls", "Check walls"),
-            start_from_here: tr!("sandbox.startFromHere", "Start from here"),
-            scenario: match is_authored(view) {
-                true => scenario_short.clone(),
-                false => tr!("sandbox.makeScenario", "Make a scenario"),
-            },
-            scenario_short,
-            settings: tr!("sandbox.settings", "Settings"),
+            cheats: tr!("sandbox.cheats", "Cheats"),
+            scenario: tr!("sandbox.scenario", "Scenario"),
+            units: tr!("sandbox.addUnits", "Add units"),
         }
     }
-}
-
-/// Which of the names, `named` being how much each adds to controls `unnamed` wide and the least
-/// needed first, there is room for, and how wide the controls are with them.
-fn fit_names<const N: usize>(room: f32, unnamed: f32, named: [f32; N]) -> ([bool; N], f32) {
-    let mut keeps = [true; N];
-    let mut width = unnamed + named.iter().sum::<f32>();
-    for (keep, name) in keeps.iter_mut().zip(named) {
-        if width <= room {
-            break;
-        }
-        *keep = false;
-        width -= name;
-    }
-    (keeps, width)
 }
 
 /// How wide the bar's controls are in all, with none of the ones that can go unnamed named, and
@@ -194,70 +186,37 @@ fn fit_names<const N: usize>(room: f32, unnamed: f32, named: [f32; N]) -> ([bool
 #[derive(Copy, Clone)]
 struct Widths {
     unnamed: f32,
-    settings: f32,
     restart: f32,
-    walls: f32,
+    cheats: f32,
+    /// Nothing where the scenario isn't on the bar.
     scenario: f32,
-    /// The scenario's shorter name.
-    scenario_short: f32,
-    start_from_here: f32,
-    step: f32,
-    /// How much narrower the controls are with the gaps between them tight.
-    tight: f32,
+    units: f32,
 }
 
 impl Widths {
-    /// How the controls of a game that has run on from the setup fit in `room`: the names go
-    /// first, then the gaps between the controls close, and the single step goes last.
-    fn fit_ran_on(&self, room: f32) -> Fit {
-        let named = [
-            self.settings,
-            self.restart,
-            self.walls,
-            self.scenario,
-            self.start_from_here,
-        ];
-        let (keeps, width) = fit_names(room, self.unnamed, named);
-        let [settings, restart, walls, scenario, start_from_here] = keeps;
-        let is_tight = width > room;
+    /// How the controls fit in `room`: the names go first, the least needed one before the others,
+    /// then the gaps between the controls close.
+    fn fit(&self, room: f32) -> Fit {
+        let names = [self.restart, self.cheats, self.scenario, self.units];
+        let mut keeps = [true; 4];
+        let mut width = self.unnamed + names.iter().sum::<f32>();
+        for (keep, name) in keeps.iter_mut().zip(names) {
+            if width <= room {
+                break;
+            }
+            *keep = false;
+            width -= name;
+        }
+        let [restart, cheats, scenario, units] = keeps;
         Fit {
-            settings,
             restart,
-            walls,
-            start_from_here,
-            scenario: scenario.then_some(ScenarioName::Full),
-            step: !is_tight || width - self.tight <= room,
-            gap: match is_tight {
+            cheats,
+            scenario,
+            units,
+            gap: match width > room {
                 true => TIGHT_GAP,
                 false => ITEM_GAP,
             },
-        }
-    }
-
-    /// How the controls fit on the setup, without starting from here, which takes
-    /// `start_from_here`. What stands up to Play is as in `ran_on`.
-    fn fit_setup(&self, room: f32, start_from_here: f32, ran_on: Fit) -> Fit {
-        let mut fixed = self.unnamed - start_from_here;
-        if ran_on.restart {
-            fixed += self.restart;
-        }
-        if !ran_on.step {
-            fixed -= self.step;
-        }
-        if ran_on.gap == TIGHT_GAP {
-            fixed -= self.tight;
-        }
-        let names = |scenario| fit_names(room, fixed, [self.settings, self.walls, scenario]).0;
-        let (keeps, name) = match names(self.scenario) {
-            keeps @ [_, _, true] => (keeps, ScenarioName::Full),
-            _ => (names(self.scenario_short), ScenarioName::Short),
-        };
-        let [settings, walls, scenario] = keeps;
-        Fit {
-            settings,
-            walls,
-            scenario: scenario.then_some(name),
-            ..ran_on
         }
     }
 }
@@ -269,53 +228,48 @@ struct Sizes {
     play: f32,
     clock: f32,
     save: f32,
+    more: f32,
 }
 
 impl Sizes {
-    fn new(ui: &Ui, view: &SandboxView, room: f32) -> Sizes {
-        let names = Names::new(view);
+    /// `has_scenario` is whether the scenario and its Save are on the bar.
+    fn new(ui: &Ui, view: &SandboxView, room: f32, has_scenario: bool) -> Sizes {
+        let names = Names::new();
         let play = play_width(ui);
         let clock = clock_width(ui, &clock_text(view));
         let save = save_width(ui);
+        let more = more_width(ui);
         let name = |name: &str| name_width(ui, name);
-        // Restart, the single step, starting from here, checking walls, the scenario, the settings,
-        // hiding and leaving, between Play, the clock, the speed, Save and the two dividers.
-        const CHIPS: f32 = 8.0;
+        // Restart, the units, the cheats and leaving, between Play, the clock, the speed, the menu
+        // and the two dividers.
+        const CHIPS: f32 = 4.0;
         const CONTROLS: f32 = CHIPS + 6.0;
         // Room for ten minutes from the start, so no name goes as the clock reaches them.
         let clock_room = clock.max(clock_width(ui, "00:00"));
-        let unnamed = CHIPS * theme::HIT_PANEL
-            + play
-            + clock_room
-            + SPEED_WIDTH
-            + save
-            + SAVE_GAP
-            + CHEVRON_WIDTH
-            + 2.0 * DIVIDER_WIDTH
-            + (CONTROLS - 1.0) * ITEM_GAP;
-        let chip = theme::HIT_PANEL + ITEM_GAP;
+        let mut controls = CONTROLS;
+        let mut unnamed =
+            CHIPS * theme::HIT_PANEL + play + clock_room + SPEED_WIDTH + more + 2.0 * DIVIDER_WIDTH;
+        if has_scenario {
+            controls += 2.0;
+            unnamed += theme::HIT_PANEL + save + SAVE_GAP + CHEVRON_WIDTH;
+        }
         let widths = Widths {
-            unnamed,
-            settings: name(&names.settings),
+            unnamed: unnamed + (controls - 1.0) * ITEM_GAP,
             restart: name(&names.restart),
-            walls: name(&names.walls),
-            scenario: name(&names.scenario),
-            scenario_short: name(&names.scenario_short),
-            start_from_here: name(&names.start_from_here),
-            step: chip,
-            tight: (CONTROLS - 1.0) * (ITEM_GAP - TIGHT_GAP),
-        };
-        let ran_on = widths.fit_ran_on(room);
-        let fit = match can_start_from_here(view) {
-            true => ran_on,
-            false => widths.fit_setup(room, chip + clock_room - clock, ran_on),
+            cheats: name(&names.cheats),
+            scenario: match has_scenario {
+                true => name(&names.scenario),
+                false => 0.0,
+            },
+            units: name(&names.units),
         };
         Sizes {
-            fit,
+            fit: widths.fit(room),
             names,
             play,
             clock,
             save,
+            more,
         }
     }
 }
@@ -358,10 +312,24 @@ fn no_scenario_note(view: &SandboxView) -> Option<String> {
             "sandbox.scenarioUnavailableMapSettings",
             "Not available in games played under the map's settings."
         ),
-        ScenarioUnavailable::NotSupported => {
-            tr!("sandbox.stateUnavailable", "Not available in this game.")
-        }
+        ScenarioUnavailable::NotSupported => unavailable_note(),
     })
+}
+
+fn unavailable_note() -> String {
+    tr!("sandbox.stateUnavailable", "Not available in this game.")
+}
+
+/// What a row of the menu of what is needed now and then says besides its name.
+#[derive(Copy, Clone, Default)]
+struct MoreSpec<'a> {
+    enabled: bool,
+    /// Whether what it turns on is on.
+    on: bool,
+    /// What its card says.
+    note: Option<&'a str>,
+    /// The keycap of the key that does the same.
+    key: Option<&'a str>,
 }
 
 /// How long the game has run on from the setup.
@@ -415,34 +383,21 @@ impl SandboxUi {
         asked: &mut Vec<SandboxCommand>,
         places: &mut BarPlaces,
     ) {
-        let sizes = Sizes::new(ui, view, room);
+        let has_scenario = self.scenario_on_bar(view);
+        let sizes = Sizes::new(ui, view, room, has_scenario);
         ui.spacing_mut().item_spacing = vec2(sizes.fit.gap, 0.0);
 
-        let recording = is_recording(view);
         // Looking over the example run, the strip under the bar runs it.
         let previewing = view.session.as_ref().is_some_and(|x| x.preview);
         if !previewing {
             self.run_controls(ui, view, &sizes, asked, places);
             divider(ui);
         }
-        if !recording {
-            self.make_controls(ui, view, &sizes, asked, places);
-            divider(ui);
+        if !is_recording(view) {
+            self.make_controls(ui, view, &sizes, has_scenario, asked, places);
         }
-        let hide = chip(
-            ui,
-            ChipSpec::new(Icon::Hide, &tr!("sandbox.hide", "Hide"), true),
-        );
-        hint(
-            ui,
-            &hide,
-            &tr!("sandbox.hideTitle", "Hide sandbox controls"),
-            None,
-            &[HIDE_KEY],
-        );
-        if hide.clicked() {
-            self.toggle_hidden();
-        }
+        places.more = self.more(ui, view, sizes.more);
+        divider(ui);
         let leave = chip(
             ui,
             ChipSpec::new(Icon::Leave, &tr!("sandbox.leave", "Leave"), true).danger(),
@@ -450,7 +405,7 @@ impl SandboxUi {
         hint(
             ui,
             &leave,
-            &tr!("sandbox.leaveTitle", "Leave sandbox"),
+            &tr!("sandbox.leave", "Leave"),
             Some(&tr!("sandbox.leaveNote", "Closes the game.")),
             &[],
         );
@@ -459,9 +414,14 @@ impl SandboxUi {
         }
     }
 
-    /// What runs the game: Restart, Play or Pause, the clock, the speed, the single step while it
-    /// is paused, and starting from the moment it has reached. A take being recorded has only what
-    /// one run needs.
+    /// Whether the scenario and its Save are on the bar rather than in its menu: in a game started
+    /// to make one, and in any other once it is one or its panel is open.
+    pub(super) fn scenario_on_bar(&self, view: &SandboxView) -> bool {
+        !view.demo || is_authored(view) || matches!(self.panel, Some(Panel::Scenario(_)))
+    }
+
+    /// What runs the game: Play or Pause, the clock, the speed, and Restart. A take being recorded
+    /// is of one run, which has no restarting.
     fn run_controls(
         &mut self,
         ui: &mut Ui,
@@ -471,35 +431,6 @@ impl SandboxUi {
         places: &mut BarPlaces,
     ) {
         let Sizes { names, fit, .. } = sizes;
-        let recording = is_recording(view);
-        if !recording {
-            let restart = chip(
-                ui,
-                ChipSpec::new(Icon::Restart, &names.restart, !fit.restart)
-                    .enabled(can_restart(view)),
-            );
-            let note = match (view.state_unavailable, view.edited) {
-                (Some(_), _) => Some(tr!(
-                    "sandbox.restartNoReturn",
-                    "This map can't go back to 0:00."
-                )),
-                (None, true) => Some(tr!(
-                    "sandbox.restartDropsNote",
-                    "Back to 0:00, without what you changed since."
-                )),
-                (None, false) => Some(tr!("sandbox.restartNote", "Back to 0:00.")),
-            };
-            hint(
-                ui,
-                &restart,
-                &names.restart,
-                note.as_deref(),
-                &[RESTART_KEY],
-            );
-            if restart.clicked() {
-                asked.push(SandboxCommand::Restart);
-            }
-        }
         let (icon, label, plate) = match view.paused {
             true => (
                 Icon::Play,
@@ -519,70 +450,73 @@ impl SandboxUi {
         }
         clock(ui, view, sizes.clock);
         places.speed = self.speed(ui, view);
-        if view.paused && fit.step {
-            let label = tr!("sandbox.stepTitle", "Step one frame");
-            let step = chip(ui, ChipSpec::new(Icon::Step, &label, true));
-            hint(ui, &step, &label, None, &[]);
-            if step.clicked() {
-                asked.push(SandboxCommand::StepFrame);
-            }
+        if is_recording(view) {
+            return;
         }
-        if can_start_from_here(view) {
-            let start = chip(
-                ui,
-                ChipSpec::new(
-                    Icon::StartFromHere,
-                    &names.start_from_here,
-                    !fit.start_from_here,
-                )
-                .lit(view.edited),
-            );
-            let note = tr!("sandbox.startFromHereNote", "Makes this moment 0:00.");
-            hint(ui, &start, &names.start_from_here, Some(&note), &[]);
-            if start.clicked() {
-                asked.push(SandboxCommand::StartFromHere);
-            }
+        let restart = chip(
+            ui,
+            ChipSpec::new(Icon::Restart, &names.restart, !fit.restart).enabled(can_restart(view)),
+        );
+        let note = match (view.state_unavailable, view.edited) {
+            (Some(_), _) => tr!("sandbox.restartNoReturn", "This map can't go back to 0:00."),
+            (None, true) => tr!(
+                "sandbox.restartDropsNote",
+                "Back to 0:00, without what you changed since."
+            ),
+            (None, false) => tr!("sandbox.restartNote", "Back to 0:00."),
+        };
+        hint(ui, &restart, &names.restart, Some(&note), &[RESTART_KEY]);
+        if restart.clicked() {
+            asked.push(SandboxCommand::Restart);
         }
     }
 
-    /// What is made of the game: checking its walls, the scenario, the settings, and saving.
+    /// What changes the game: the unit palette, the cheats, and with `has_scenario` the scenario
+    /// and its Save.
     fn make_controls(
         &mut self,
         ui: &mut Ui,
         view: &SandboxView,
         sizes: &Sizes,
+        has_scenario: bool,
         asked: &mut Vec<SandboxCommand>,
         places: &mut BarPlaces,
     ) {
         let Sizes { names, fit, .. } = sizes;
-        let checking = view.walls.is_some();
-        let walls = chip(
+        let placing = view.can_spawn && self.palette.is_out(view);
+        let units = chip(
             ui,
-            ChipSpec::new(Icon::Walls, &names.walls, !fit.walls)
-                .enabled(view.can_check_walls)
-                .lit(checking),
+            ChipSpec::new(Icon::Units, &names.units, !fit.units)
+                .enabled(view.can_spawn)
+                .lit(placing),
         );
-        let note = match view.can_check_walls {
-            true => tr!(
-                "sandbox.checkWallsNote",
-                "Shows which units fit through the gaps between buildings."
-            ),
-            false => tr!("sandbox.stateUnavailable", "Not available in this game."),
-        };
-        hint(ui, &walls, &names.walls, Some(&note), &[]);
-        if walls.clicked() {
-            asked.push(SandboxCommand::CheckWalls(!checking));
+        let note = (!view.can_spawn).then(unavailable_note);
+        hint(ui, &units, &names.units, note.as_deref(), &[]);
+        if units.clicked() {
+            self.palette.set_out(!placing);
         }
 
+        let cheating = self.panel == Some(Panel::Settings);
+        let cheats = chip(
+            ui,
+            ChipSpec::new(Icon::Cheats, &names.cheats, !fit.cheats).lit(cheating),
+        );
+        hint(ui, &cheats, &names.cheats, None, &[]);
+        if cheats.clicked() {
+            self.show_panel(match cheating {
+                true => None,
+                false => Some(Panel::Settings),
+            });
+        }
+
+        if !has_scenario {
+            return;
+        }
         let no_scenario = no_scenario_note(view);
         let making = matches!(self.panel, Some(Panel::Scenario(_)));
-        let name = match fit.scenario {
-            Some(ScenarioName::Short) => &names.scenario_short,
-            Some(ScenarioName::Full) | None => &names.scenario,
-        };
         let scenario = chip(
             ui,
-            ChipSpec::new(Icon::Scenario, name, fit.scenario.is_none())
+            ChipSpec::new(Icon::Scenario, &names.scenario, !fit.scenario)
                 .enabled(no_scenario.is_none())
                 .lit(making),
         );
@@ -591,19 +525,6 @@ impl SandboxUi {
             self.show_panel(match making {
                 true => None,
                 false => Some(Panel::Scenario(Page::Front)),
-            });
-        }
-
-        let setting = self.panel == Some(Panel::Settings);
-        let settings = chip(
-            ui,
-            ChipSpec::new(Icon::Settings, &names.settings, !fit.settings).lit(setting),
-        );
-        hint(ui, &settings, &names.settings, None, &[]);
-        if settings.clicked() {
-            self.show_panel(match setting {
-                true => None,
-                false => Some(Panel::Settings),
             });
         }
         let size = vec2(sizes.save + SAVE_GAP + CHEVRON_WIDTH, HEIGHT);
@@ -619,43 +540,130 @@ impl SandboxUi {
         places.save = rect;
     }
 
+    /// The menu of what is needed now and then. Returns where what opens it is.
+    fn more(&mut self, ui: &mut Ui, view: &SandboxView, width: f32) -> Rect {
+        let open = self.menu == Some(BarMenu::More);
+        // Lit while something turned on in it is on, which nothing else on the bar says.
+        let lit = open || view.walls.is_some();
+        let label = more_label(ui);
+        let response = menu_control(ui, Id::new("sb_sandbox_more"), label, width, lit, true);
+        if response.clicked() {
+            self.menu = (!open).then_some(BarMenu::More);
+        }
+        response.rect
+    }
+
+    /// The rows of the menu of what is needed now and then. Returns the one picked.
+    fn more_rows(&self, ui: &mut Ui, view: &SandboxView) -> Option<MoreRow> {
+        let recording = is_recording(view);
+        let previewing = view.session.as_ref().is_some_and(|x| x.preview);
+        let mut picked = None;
+        let mut row = |row: MoreRow, icon: Icon, label: &str, spec: MoreSpec<'_>| {
+            let paint = |painter: &Painter, rect: Rect, color: Color32| {
+                paint_icon(painter, rect.center(), rect.width(), icon, color);
+            };
+            let mut shown = widgets::MenuRow::new(label)
+                .id(more_row_id(row))
+                .icon(&paint)
+                .enabled(spec.enabled)
+                .selected(spec.on)
+                .compact();
+            if let Some(key) = spec.key {
+                shown = shown.note(key);
+            }
+            let response = shown.show(ui);
+            if let Some(note) = spec.note {
+                // Beside the menu, clear of the rows under this one.
+                let beside = pos2(response.rect.right(), response.rect.top());
+                hint_at(ui, &response, beside, label, Some(note), &[]);
+            }
+            if response.clicked() {
+                picked = Some(row);
+            }
+        };
+        if !recording {
+            if !self.scenario_on_bar(view) {
+                let why = no_scenario_note(view);
+                let spec = MoreSpec {
+                    enabled: why.is_none() && !view.scenario.saving,
+                    note: why.as_deref(),
+                    ..MoreSpec::default()
+                };
+                let label = tr!("sandbox.makeScenario", "Make a scenario");
+                row(MoreRow::Scenario, Icon::Scenario, &label, spec);
+                let label = tr!("sandbox.scenarioSave", "Save");
+                row(MoreRow::Save, Icon::Save, &label, spec);
+            }
+            let note = tr!("sandbox.startFromHereNote", "Makes this moment 0:00.");
+            let spec = MoreSpec {
+                enabled: can_start_from_here(view),
+                note: Some(&note),
+                ..MoreSpec::default()
+            };
+            let label = tr!("sandbox.startFromHere", "Start from here");
+            row(MoreRow::StartFromHere, Icon::StartFromHere, &label, spec);
+            let note = match view.can_check_walls {
+                true => tr!(
+                    "sandbox.checkWallsNote",
+                    "Shows which units fit through the gaps between buildings."
+                ),
+                false => unavailable_note(),
+            };
+            let spec = MoreSpec {
+                enabled: view.can_check_walls,
+                on: view.walls.is_some(),
+                note: Some(&note),
+                ..MoreSpec::default()
+            };
+            let label = tr!("sandbox.checkWalls", "Check walls");
+            row(MoreRow::Walls, Icon::Walls, &label, spec);
+        }
+        if !previewing {
+            let spec = MoreSpec {
+                enabled: view.paused,
+                ..MoreSpec::default()
+            };
+            let label = tr!("sandbox.stepTitle", "Step one frame");
+            row(MoreRow::Step, Icon::Step, &label, spec);
+        }
+        let spec = MoreSpec {
+            enabled: true,
+            key: Some(HIDE_KEY),
+            ..MoreSpec::default()
+        };
+        let label = tr!("sandbox.hideTitle", "Hide controls");
+        row(MoreRow::Hide, Icon::Hide, &label, spec);
+        picked
+    }
+
+    /// Carries out what a row of the menu does.
+    fn pick_more(&mut self, picked: MoreRow, view: &SandboxView, asked: &mut Vec<SandboxCommand>) {
+        // Stepping is done again and again, so it leaves the menu open.
+        if picked != MoreRow::Step {
+            self.menu = None;
+        }
+        match picked {
+            MoreRow::Scenario => self.show_panel(Some(Panel::Scenario(Page::Front))),
+            MoreRow::Save => self.ask_save(view, false, asked),
+            MoreRow::StartFromHere => asked.push(SandboxCommand::StartFromHere),
+            MoreRow::Walls => asked.push(SandboxCommand::CheckWalls(view.walls.is_none())),
+            MoreRow::Step => asked.push(SandboxCommand::StepFrame),
+            MoreRow::Hide => self.toggle_hidden(),
+        }
+    }
+
     /// The speed the game runs at, with the others in a menu under it. Returns where it is.
     fn speed(&mut self, ui: &mut Ui, view: &SandboxView) -> Rect {
         let open = self.menu == Some(BarMenu::Speed);
-        let sense = match view.can_change_speed {
-            true => Sense::click(),
-            false => Sense::hover(),
-        };
-        // Allocated inside the scope for the reason a chip is.
-        let scope = ui.scope(|ui| {
-            let (rect, _) =
-                ui.allocate_exact_size(vec2(SPEED_WIDTH, theme::HIT_PANEL), Sense::hover());
-            let response = ui.interact(rect, Id::new("sb_sandbox_speed"), sense);
-            if !view.can_change_speed {
-                ui.multiply_opacity(theme::DISABLED_OPACITY);
-            }
-            outline(ui, rect, open);
-            if view.can_change_speed {
-                let corner_radius = theme::radius(theme::RADIUS_CHIP);
-                widgets::state_overlay(ui, &response, rect, corner_radius);
-                widgets::focus_ring(ui, &response, rect, corner_radius);
-            }
-            let spec = text::numeral(15.0);
-            let galley = spec.galley(ui, speed_label(view));
-            let left = rect.center().x - 6.0;
-            text::paint(
-                ui.painter(),
-                pos2(left, rect.center().y) - galley.size() * 0.5,
-                galley,
-            );
-            paint_chevron(
-                ui,
-                pos2(rect.right() - 11.0, rect.center().y),
-                theme::TEXT_SECONDARY,
-            );
-            response
-        });
-        let response = scope.inner;
+        let label = text::numeral(15.0).galley(ui, speed_label(view));
+        let response = menu_control(
+            ui,
+            Id::new("sb_sandbox_speed"),
+            label,
+            SPEED_WIDTH,
+            open,
+            view.can_change_speed,
+        );
         if !open {
             hint(
                 ui,
@@ -767,6 +775,9 @@ impl SandboxUi {
         let menu = self.menu?;
         let anchor = match menu {
             BarMenu::Speed => bar.speed,
+            BarMenu::More => bar.more,
+            // Asked of the menu's Save, it hangs from the menu.
+            BarMenu::SaveFrom { .. } if bar.save == Rect::NOTHING => bar.more,
             BarMenu::Save | BarMenu::SaveFrom { .. } => bar.save,
         };
         // What it hangs from isn't on the bar now.
@@ -797,6 +808,21 @@ impl SandboxUi {
                 if let Some(speed) = menu.inner {
                     asked.push(SandboxCommand::SetSpeed(speed));
                     self.menu = None;
+                }
+                (menu.rect, menu.clicked_outside)
+            }
+            BarMenu::More => {
+                let menu = widgets::popup_menu(
+                    ctx,
+                    Id::new("sb_sandbox_more_menu"),
+                    anchor,
+                    MenuSide::Below,
+                    Align::Min,
+                    MORE_MENU_WIDTH,
+                    |ui| self.more_rows(ui, view),
+                );
+                if let Some(picked) = menu.inner {
+                    self.pick_more(picked, view, asked);
                 }
                 (menu.rect, menu.clicked_outside)
             }
@@ -1026,6 +1052,56 @@ pub(super) fn plate_chip(
         color,
     );
     response
+}
+
+/// A control of the bar that opens a menu under it: `label` and a chevron in an outline `width`
+/// wide, lit in the kit's blue with `lit`.
+fn menu_control(
+    ui: &mut Ui,
+    id: Id,
+    label: Arc<Galley>,
+    width: f32,
+    lit: bool,
+    enabled: bool,
+) -> Response {
+    let sense = match enabled {
+        true => Sense::click(),
+        false => Sense::hover(),
+    };
+    // Allocated inside the scope for the reason a chip is.
+    ui.scope(|ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(width, theme::HIT_PANEL), Sense::hover());
+        let response = ui.interact(rect, id, sense);
+        if !enabled {
+            ui.multiply_opacity(theme::DISABLED_OPACITY);
+        }
+        outline(ui, rect, lit);
+        if enabled {
+            let corner_radius = theme::radius(theme::RADIUS_CHIP);
+            widgets::state_overlay(ui, &response, rect, corner_radius);
+            widgets::focus_ring(ui, &response, rect, corner_radius);
+        }
+        let middle = pos2(rect.center().x - 6.0, rect.center().y);
+        text::paint(ui.painter(), middle - label.size() * 0.5, label);
+        paint_chevron(
+            ui,
+            pos2(rect.right() - 11.0, rect.center().y),
+            theme::TEXT_SECONDARY,
+        );
+        response
+    })
+    .inner
+}
+
+fn more_label(ui: &Ui) -> Arc<Galley> {
+    chip_label_spec()
+        .with_color(theme::TEXT_SECONDARY)
+        .galley(ui, &tr!("sandbox.more", "More"))
+}
+
+/// How wide the control that opens the menu of what is needed now and then is.
+fn more_width(ui: &Ui) -> f32 {
+    more_label(ui).size().x + 2.0 * CHIP_PAD + 12.0
 }
 
 /// The chevron beside Save that opens its menu.
@@ -1319,7 +1395,7 @@ pub(super) fn hidden_bar(ctx: &Context, origin: Pos2, hidden: &mut bool) -> Rect
                         ui.label(
                             text::body(13.0, BodyWeight::Regular)
                                 .with_color(theme::TEXT_SECONDARY)
-                                .job(&tr!("sandbox.hidden", "Sandbox controls hidden")),
+                                .job(&tr!("sandbox.hidden", "Controls hidden")),
                         );
                         widgets::kbd(ui, HIDE_KEY);
                     });
@@ -1346,47 +1422,27 @@ mod test {
     use super::*;
 
     const WIDTHS: Widths = Widths {
-        unnamed: 700.0,
-        settings: 70.0,
+        unnamed: 500.0,
         restart: 65.0,
-        walls: 90.0,
-        scenario: 120.0,
-        scenario_short: 73.0,
-        start_from_here: 110.0,
-        step: 42.0,
-        tight: 39.0,
+        cheats: 60.0,
+        scenario: 73.0,
+        units: 80.0,
     };
 
     #[test]
-    fn names_go_the_least_needed_first_as_the_room_shrinks() {
-        let all = WIDTHS.fit_ran_on(1200.0);
-        assert!(all.settings && all.restart && all.walls && all.start_from_here);
-        assert_eq!(all.scenario, Some(ScenarioName::Full));
-        assert!(all.step);
-        let some = WIDTHS.fit_ran_on(1090.0);
-        assert!(!some.settings && some.restart && some.walls && some.scenario.is_some());
-        let fewer = WIDTHS.fit_ran_on(1000.0);
-        assert!(!fewer.restart && !fewer.walls && fewer.scenario.is_some());
-        let one = WIDTHS.fit_ran_on(830.0);
-        assert!(one.scenario.is_none() && one.start_from_here && one.step);
-        assert_eq!(one.gap, ITEM_GAP);
-    }
-
-    #[test]
-    fn the_gaps_close_after_every_name_and_the_step_goes_last() {
-        let tight = WIDTHS.fit_ran_on(670.0);
-        assert!(!tight.start_from_here && tight.step);
-        assert_eq!(tight.gap, TIGHT_GAP);
-        assert!(!WIDTHS.fit_ran_on(650.0).step);
-    }
-
-    #[test]
-    fn the_setup_has_names_for_the_room_starting_from_here_would_take() {
-        let on_setup = |room| WIDTHS.fit_setup(room, 42.0, WIDTHS.fit_ran_on(room));
-        assert_eq!(on_setup(1000.0).scenario, Some(ScenarioName::Full));
-        let narrow = on_setup(695.0);
-        assert_eq!(narrow.scenario, Some(ScenarioName::Short));
-        assert!(narrow.step && !narrow.walls);
-        assert_eq!(on_setup(640.0).scenario, None);
+    fn names_go_the_least_needed_first_and_then_the_gaps_close() {
+        let named = |room| {
+            let fit = WIDTHS.fit(room);
+            (
+                [fit.restart, fit.cheats, fit.scenario, fit.units],
+                fit.gap == ITEM_GAP,
+            )
+        };
+        assert_eq!(named(778.0), ([true; 4], true));
+        assert_eq!(named(777.0), ([false, true, true, true], true));
+        assert_eq!(named(700.0), ([false, false, true, true], true));
+        assert_eq!(named(600.0), ([false, false, false, true], true));
+        assert_eq!(named(500.0), ([false; 4], true));
+        assert_eq!(named(499.0), ([false; 4], false));
     }
 }

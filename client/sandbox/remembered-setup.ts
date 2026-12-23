@@ -2,7 +2,8 @@ import { ReadonlyDeep } from 'type-fest'
 import { MapInfoJson, SbMapId } from '../../common/maps'
 import { ALL_RACE_CHARS, RaceChar } from '../../common/races'
 import { ALL_SANDBOX_CHEATS, SandboxCheat } from '../../common/sandbox/sandbox-cheats'
-import { useUserLocalStorageValue } from '../react/state-hooks'
+import { SbUserId } from '../../common/users/sb-user-id'
+import { getUserLocalStorageValue, useUserLocalStorageValue } from '../react/state-hooks'
 import { SandboxComputer, SandboxSetup, SandboxTeams } from './action-creators'
 import { nameStartLocations } from './start-locations'
 
@@ -90,6 +91,28 @@ function validateRememberedSetup(value: unknown): RememberedSandboxSetup | undef
 /** Returns the choices of the user's last sandbox setup, and a function that replaces them. */
 export function useRememberedSetup() {
   return useUserLocalStorageValue(REMEMBERED_SETUP_KEY, DEFAULT_SETUP, validateRememberedSetup)
+}
+
+/** Returns the choices of the last sandbox setup of the user `userId`. */
+export function readRememberedSetup(userId: SbUserId): RememberedSandboxSetup {
+  return (
+    validateRememberedSetup(getUserLocalStorageValue(userId, REMEMBERED_SETUP_KEY)) ?? DEFAULT_SETUP
+  )
+}
+
+/** Returns `remembered` with one computer of any race in place of its computers, or with none. */
+export function againstComputer(
+  remembered: ReadonlyDeep<RememberedSandboxSetup>,
+  against: boolean,
+): RememberedSandboxSetup {
+  return {
+    ...remembered,
+    cheats: Array.from(remembered.cheats),
+    computerRaces: against ? ['r'] : [],
+    computerAiOff: undefined,
+    computerAllies: undefined,
+    computerStartLocations: undefined,
+  }
 }
 
 /** Everything chosen for a sandbox game on a map, whichever rules it ends up played under. */

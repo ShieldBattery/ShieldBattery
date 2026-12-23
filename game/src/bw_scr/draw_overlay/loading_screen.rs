@@ -507,7 +507,7 @@ fn add_sandbox_loading_screen(bw: &BwVars, info: &GameSetupInfo, ui: &mut egui::
     egui::CentralPanel::default()
         .frame(Frame::NONE)
         .show(ui, |ui| {
-            overlay_ui::sandbox::loading::loading_screen(ui, backdrop, map_name)
+            overlay_ui::sandbox::loading::loading_screen(ui, backdrop, map_name, info.is_demo())
         });
 }
 

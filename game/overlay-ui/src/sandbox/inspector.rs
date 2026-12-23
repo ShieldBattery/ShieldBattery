@@ -1,8 +1,8 @@
 //! The panel docked at the right edge of the screen, between the resource readout and the command
 //! card, and what the sandbox's panels are built of. It is there only while there is something for
-//! it to show: the scenario being made or the settings, opened from the bar and closed there, by
-//! its own Close or by `Esc`; the group of a side's simple rules open; or else the units selected
-//! (whose they are, their health and their order).
+//! it to show: the scenario being made or the cheats, opened from the bar and closed there, by
+//! its own Close or by `Esc`; the group of a side's simple rules open; or else, while the unit
+//! palette is out, the units selected (whose they are, their health and their order).
 
 use egui::{
     Area, Color32, Context, Frame, Id, Margin, Order, Rect, ScrollArea, Sense, Shape, Stroke,
@@ -68,6 +68,9 @@ fn shown(sandbox: &SandboxUi, view: &SandboxView) -> Option<Shown> {
         Some(Panel::Settings) => Some(Shown::Settings),
         Some(Panel::Scenario(Page::Front | Page::Computers)) | None if group => Some(Shown::Group),
         Some(Panel::Scenario(page)) => Some(Shown::Scenario(page)),
+        // What changes the units selected goes with what places them, so that selecting units puts
+        // nothing up while the game is only played.
+        None if !sandbox.palette.is_out(view) => None,
         None => view.selection.as_ref().map(|_| Shown::Selection),
     }
 }
@@ -113,7 +116,9 @@ pub(super) fn draw(
                     ui.spacing_mut().item_spacing = vec2(0.0, 6.0);
                     match shown {
                         Shown::Settings => {
-                            super::settings::settings(ui, &mut sandbox.settings, view, asked);
+                            let has_scenario = sandbox.scenario_on_bar(view);
+                            let state = &mut sandbox.settings;
+                            super::settings::settings(ui, state, view, has_scenario, asked);
                         }
                         Shown::Scenario(page) => {
                             scenario_page(ui, sandbox, view, preview, page, asked);
@@ -284,8 +289,8 @@ fn header(
     }
     let (lead, title, subtitle) = match shown {
         Shown::Settings => (
-            Lead::Glyph(Icon::Settings),
-            tr!("sandbox.settings", "Settings"),
+            Lead::Glyph(Icon::Cheats),
+            tr!("sandbox.cheats", "Cheats"),
             view.map_name.clone(),
         ),
         Shown::Scenario(Page::Front) => (
