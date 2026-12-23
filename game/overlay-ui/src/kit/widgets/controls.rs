@@ -4,7 +4,8 @@
 use std::ops::RangeInclusive;
 
 use egui::{
-    Color32, Id, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    Color32, Id, PointerButton, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
+    pos2, vec2,
 };
 
 use crate::colors::{
@@ -323,6 +324,10 @@ pub struct ScrubTrack {
     pub hovered_marker: Option<usize>,
     /// Which marker was clicked this frame.
     pub clicked_marker: Option<usize>,
+    /// How far along the track, from 0 to 1, a right click landed this frame, and where that was on
+    /// screen. A press of that button asks for a menu and nothing else: it neither moves the
+    /// playhead nor clicks a marker.
+    pub menu_at: Option<(f32, Pos2)>,
 }
 
 /// One moment called out along a scrub track.
@@ -418,12 +423,21 @@ fn scrub_track_in(
         .or(response.interact_pointer_pos());
     let pressed_marker = pressed_at.and_then(marker_at);
     let clicked_marker = response.clicked().then_some(pressed_marker).flatten();
+    let along =
+        |at: Pos2| ((at.x - bar.left()) / bar.width().max(f32::MIN_POSITIVE)).clamp(0.0, 1.0);
+    // The response is held by a press of any button, and only the primary one scrubs.
+    let primary = ui.input(|input| {
+        input.pointer.primary_down() || input.pointer.button_released(PointerButton::Primary)
+    });
     let pointer = match pressed_marker {
-        Some(_) => None,
-        None => response.interact_pointer_pos().map(|pointer| {
-            ((pointer.x - bar.left()) / bar.width().max(f32::MIN_POSITIVE)).clamp(0.0, 1.0)
-        }),
+        None if primary => response.interact_pointer_pos().map(along),
+        _ => None,
     };
+    let menu_at = response
+        .secondary_clicked()
+        .then(|| response.interact_pointer_pos())
+        .flatten()
+        .map(|at| (along(at), at));
     let target = new_scrub_target(ui, response.id, pointer);
     let drawn = pointer.unwrap_or(fraction).clamp(0.0, 1.0);
     if !ui.is_rect_visible(rect) {
@@ -432,6 +446,7 @@ fn scrub_track_in(
             target,
             hovered_marker,
             clicked_marker,
+            menu_at,
         };
     }
 
@@ -478,6 +493,7 @@ fn scrub_track_in(
         target,
         hovered_marker,
         clicked_marker,
+        menu_at,
     }
 }
 
@@ -779,10 +795,22 @@ mod tests {
     /// button going down (`true`) or up (`false`) there in the order `buttons` gives. Returns the
     /// track's target.
     fn scrub_frame(ctx: &egui::Context, time: f64, pos: Pos2, buttons: &[bool]) -> Option<f32> {
+        track_frame(ctx, time, pos, PointerButton::Primary, buttons).0
+    }
+
+    /// [`scrub_frame`] with `button` pressed and let go. Returns the track's target, and how far
+    /// along it a menu was asked for.
+    fn track_frame(
+        ctx: &egui::Context,
+        time: f64,
+        pos: Pos2,
+        button: PointerButton,
+        buttons: &[bool],
+    ) -> (Option<f32>, Option<f32>) {
         let mut events = vec![egui::Event::PointerMoved(pos)];
         events.extend(buttons.iter().map(|&pressed| egui::Event::PointerButton {
             pos,
-            button: egui::PointerButton::Primary,
+            button,
             pressed,
             modifiers: egui::Modifiers::NONE,
         }));
@@ -792,12 +820,27 @@ mod tests {
             events,
             ..Default::default()
         };
-        let mut target = None;
+        let mut asked = (None, None);
         let mut output = ctx.run_ui(raw, |ui| {
-            target = scrub_track(ui, 0.0, vec2(200.0, 20.0)).target;
+            let track = scrub_track(ui, 0.0, vec2(200.0, 20.0));
+            asked = (track.target, track.menu_at.map(|(along, _)| along));
         });
         output.textures_delta.clear();
-        target
+        asked
+    }
+
+    #[test]
+    fn a_right_click_on_a_scrub_track_asks_for_a_menu_and_never_to_move() {
+        let ctx = egui::Context::default();
+        let at = pos2(100.0, 10.0);
+        let right = PointerButton::Secondary;
+        assert_eq!(track_frame(&ctx, 0.0, at, right, &[]), (None, None));
+        assert_eq!(track_frame(&ctx, 0.1, at, right, &[true]), (None, None));
+        let (target, menu) = track_frame(&ctx, 0.2, at, right, &[false]);
+        assert_eq!(target, None);
+        let menu = menu.expect("letting go asks for the menu");
+        // The menu is of the spot a click there would move to.
+        assert_eq!(scrub_frame(&ctx, 0.3, at, &[true]), Some(menu));
     }
 
     #[test]

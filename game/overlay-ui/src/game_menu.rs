@@ -10,6 +10,8 @@ use egui::{Align, Context, Id, Layout, Ui, Vec2, vec2};
 use crate::kit::text::{self, BodyWeight};
 use crate::kit::widgets::{self, ButtonPlate};
 use crate::kit::{theme, tiers};
+use crate::playback_controls::PracticeState;
+use crate::practice::unavailable_reason;
 use crate::{tr, tr_plural};
 
 /// How wide the menu is, in overlay points.
@@ -42,6 +44,8 @@ pub const ALLIANCES_KEY: &str = "A";
 pub const OBJECTIVES_KEY: &str = "M";
 /// SC:R gives pausing no key of its own; `P` is the one a player reaches for.
 pub const PAUSE_KEY: &str = "P";
+/// The same key practices from the moment a replay shows: a replay's menu has no pausing on it.
+pub const PRACTICE_KEY: &str = "P";
 pub const LEAVE_KEY: &str = "E";
 pub const RETURN_KEY: &str = "Esc";
 
@@ -82,6 +86,8 @@ pub struct GameMenuOutcome {
     pub leave: bool,
     /// Whether the player asked for a sandbox game to go back to its setup.
     pub back_to_setup: bool,
+    /// Whether the player asked to practice from the moment the replay shows.
+    pub practice: bool,
 }
 
 /// What the menu offers in a sandbox game, in place of what only a game with other players in it
@@ -96,19 +102,21 @@ pub struct SandboxMenu {
 ///
 /// `playing` is whether the client is a player in the game rather than watching it, which decides
 /// whether there are alliances to set. `pause` is what the game offers for pausing, if anything.
-/// `sandbox` is what a sandbox game offers, for the menu of one.
+/// `sandbox` is what a sandbox game offers, for the menu of one. `practice` is where practicing
+/// from the moment shown stands, in a replay.
 pub fn render_game_menu(
     ctx: &Context,
     game_seconds: u64,
     playing: bool,
     pause: Option<PauseControl>,
     sandbox: Option<SandboxMenu>,
+    practice: Option<PracticeState>,
 ) -> tiers::DialogResponse<GameMenuOutcome> {
     tiers::tier2_dialog(ctx, Id::new("sb_game_menu"), MENU_WIDTH, |ui| {
         tiers::dialog_header(ui, |ui| draw_header(ui, game_seconds));
         tiers::dialog_body(ui, |ui| match sandbox {
             Some(sandbox) => draw_sandbox_actions(ui, pause, sandbox),
-            None => draw_actions(ui, playing, pause),
+            None => draw_actions(ui, playing, pause, practice),
         })
     })
 }
@@ -149,8 +157,14 @@ fn draw_clock(ui: &mut Ui, game_seconds: u64) {
 
 /// The stack of things that can be done from here, in SC:R's order: Options first, then alliances
 /// and chat, the mission objectives, pausing, then leaving, with the way back to the game at the
-/// bottom where SC:R keeps it.
-fn draw_actions(ui: &mut Ui, playing: bool, pause: Option<PauseControl>) -> GameMenuOutcome {
+/// bottom where SC:R keeps it. A replay's has practicing from the moment it shows where a game's
+/// has what its players can do.
+fn draw_actions(
+    ui: &mut Ui,
+    playing: bool,
+    pause: Option<PauseControl>,
+    practice: Option<PracticeState>,
+) -> GameMenuOutcome {
     let width = ui.available_width();
     let spec = text::button_label(BUTTON_LABEL_SIZE).with_letter_spacing(BUTTON_TRACKING);
     let size = vec2(width, BUTTON_HEIGHT);
@@ -189,6 +203,10 @@ fn draw_actions(ui: &mut Ui, playing: bool, pause: Option<PauseControl>) -> Game
         widgets::paint_button_kbd(ui, objectives.rect, OBJECTIVES_KEY);
         outcome.open_objectives = objectives.clicked();
     }
+    if let Some(practice) = practice {
+        ui.add_space(BUTTON_GAP);
+        outcome.practice = practice_button(ui, practice);
+    }
     if let Some(pause) = pause {
         ui.add_space(BUTTON_GAP);
         let (label, pausing) = match pause {
@@ -215,6 +233,38 @@ fn draw_actions(ui: &mut Ui, playing: bool, pause: Option<PauseControl>) -> Game
     ui.add_space(BUTTON_GAP);
     outcome.return_to_game = return_button(ui);
     outcome
+}
+
+/// The button that practices from the moment a replay shows, dimmed where it can't be, with why on
+/// hover.
+fn practice_button(ui: &mut Ui, state: PracticeState) -> bool {
+    let spec = text::button_label(BUTTON_LABEL_SIZE).with_letter_spacing(BUTTON_TRACKING);
+    let size = vec2(ui.available_width(), BUTTON_HEIGHT);
+    let label = tr!("gameMenu.practice", "Practice from here");
+    if state.askable() {
+        let button = widgets::plate_button(ui, &spec, &label, size, ButtonPlate::standard());
+        widgets::paint_button_kbd(ui, button.rect, PRACTICE_KEY);
+        return button.clicked();
+    }
+    let button = ui
+        .add_enabled_ui(false, |ui| {
+            widgets::plate_button(ui, &spec, &label, size, ButtonPlate::standard())
+        })
+        .inner;
+    if let PracticeState::Unavailable(unavailable) = state
+        && let Some(pointer) = ui
+            .input(|input| input.pointer.hover_pos())
+            .filter(|pointer| button.rect.contains(*pointer))
+    {
+        let reason = unavailable_reason(unavailable);
+        widgets::tooltip_above(
+            ui.ctx(),
+            Id::new("sb_game_menu").with("practice_hint"),
+            pointer,
+            |ui| widgets::hint_card(ui, &label, Some(&reason), &[]),
+        );
+    }
+    false
 }
 
 /// A sandbox game's stack: Options, pausing, back to 0:00, leaving at once, and the way back to the

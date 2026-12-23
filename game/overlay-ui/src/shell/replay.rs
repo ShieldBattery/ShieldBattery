@@ -27,6 +27,8 @@ pub(super) struct ReplayCommands {
     pending_seek: Option<(u32, Option<MapPoint>)>,
     /// When the last seek went out, on the context's own clock.
     last_seek_secs: f64,
+    /// How many seeks have been asked for, whether or not they were sent.
+    seeks_asked: u64,
 }
 
 impl Default for ReplayCommands {
@@ -35,6 +37,7 @@ impl Default for ReplayCommands {
             playback: None,
             pending_seek: None,
             last_seek_secs: f64::NEG_INFINITY,
+            seeks_asked: 0,
         }
     }
 }
@@ -55,6 +58,17 @@ impl ReplayCommands {
     /// before it.
     pub(super) fn queue_seek(&mut self, frame: u32, look_at: Option<MapPoint>) {
         self.pending_seek = Some((frame, look_at));
+        self.seeks_asked += 1;
+    }
+
+    /// How many seeks have been asked for, which tells whether another has been since.
+    pub(super) fn seeks_asked(&self) -> u64 {
+        self.seeks_asked
+    }
+
+    /// Whether a seek asked for has yet to be sent.
+    pub(super) fn seek_queued(&self) -> bool {
+        self.pending_seek.is_some()
     }
 
     /// Lets the queued seek out once the game is ready for one.

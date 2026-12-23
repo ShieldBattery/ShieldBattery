@@ -13,6 +13,7 @@ use crate::game_menu::{SandboxMenu, leave_asks_first, render_game_menu, render_l
 use crate::options::{
     OptionsLists, OptionsOutcome, OptionsSection, OptionsView, SettingChange, render_options_view,
 };
+use crate::playback_controls::PracticeState;
 
 /// Which modal surface is on the stack.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -379,6 +380,8 @@ pub(super) struct ModalOutcome {
     pub(super) open_options: bool,
     /// Whether the player asked for a sandbox game to go back to its setup.
     pub(super) sandbox_back_to_setup: bool,
+    /// Whether the player asked to practice from the moment the replay shows.
+    pub(super) practice: bool,
     /// The page of the options screen they moved to.
     pub(super) options_section: Option<OptionsSection>,
     /// Settings they moved, in the order they moved them.
@@ -398,6 +401,8 @@ pub(super) struct ModalContext<'a> {
     pub(super) alliances_menu: Option<AlliancesMenu>,
     /// The alliance changes made on the alliances screen and not yet applied.
     pub(super) alliances_draft: &'a AlliancesDraft,
+    /// Where practicing from the moment shown stands, in a replay whose players are known.
+    pub(super) practice: Option<PracticeState>,
 }
 
 /// Draws the modal `id` and reports what the player did with it.
@@ -437,6 +442,7 @@ pub(super) fn draw_modal(
                 host.mode == Mode::Playing,
                 host.pause_control,
                 sandbox,
+                shell.practice,
             );
             hit_rects.push(HitRect::new(dialog.response.rect));
             // Nobody else is in a sandbox game for a slip of the hand to walk out on.
@@ -450,6 +456,7 @@ pub(super) fn draw_modal(
                 quit: dialog.inner.leave && !asks_first,
                 ask_to_leave: dialog.inner.leave && asks_first,
                 sandbox_back_to_setup: dialog.inner.back_to_setup,
+                practice: dialog.inner.practice,
                 ..ModalOutcome::default()
             }
         }

@@ -1,22 +1,26 @@
-//! Practicing from a moment of a replay: the card that stands over the playback controls once
-//! Practice from here is pressed. First it offers a way in as each player, the replay paused on
-//! the moment; then, once asked, it says how far the replay has been followed on from the moment and
-//! that the sandbox game is opening, with the one way back while it can be taken; and if it came to
-//! nothing, why.
+//! Practicing from a moment of a replay: the menu a right click on the replay's track opens for the
+//! moment under the pointer, and the card that stands over the playback controls.
+//!
+//! Both offer a way in as each player: the menu from the moment clicked, and the card, which the
+//! in-game menu's Practice from here brings up, from the one shown, the replay paused on it. Once
+//! asked, the card says how far the replay has been followed on from the moment and that the
+//! sandbox game is opening, with the one way back while it can be taken; and if it came to nothing,
+//! why.
 //!
 //! The card sits on the plate's top edge, as wide as the plate, so it covers no more of the game
 //! than it has to and reads as the plate's own.
 
 use egui::{
-    Align, Align2, Area, Color32, Context, Id, Order, Rect, Response, Ui, Vec2, pos2, vec2,
+    Align, Align2, Area, Color32, Context, Id, Order, Pos2, Rect, Response, Ui, Vec2, pos2, vec2,
 };
 
 use crate::colors::BLUE60;
 use crate::kit::text::{self, BodyWeight};
+use crate::kit::widgets::MenuSide;
 use crate::kit::{theme, tiers, widgets};
 use crate::observer::MatchupPlayerView;
 use crate::observer::race_icon::paint_race_icon;
-use crate::playback_controls::{PANEL_WIDTH, PracticeFailure, PracticeState};
+use crate::playback_controls::{PANEL_WIDTH, PracticeFailure, PracticeState, PracticeUnavailable};
 use crate::tr;
 
 /// The gap between the card and the plate under it.
@@ -25,6 +29,107 @@ const GAP: f32 = 8.0;
 const ROW_HEIGHT: f32 = 30.0;
 /// The height of the card's buttons.
 const BUTTON_HEIGHT: f32 = 30.0;
+
+/// How wide the menu of a moment is, and the room its contents keep from its edges.
+const MENU_WIDTH: f32 = 236.0;
+const MENU_INSET: f32 = 8.0;
+
+/// What the person did with the menu of a moment this frame.
+#[derive(Debug, PartialEq, Eq)]
+pub struct MomentMenuOutcome {
+    /// Where the menu is on screen, for the host's hit testing.
+    pub rect: Rect,
+    /// Practice as this player.
+    pub picked: Option<u8>,
+    /// Put the menu away.
+    pub closed: bool,
+}
+
+/// The menu a right click on the track at `at` opens for the moment `clock` reads as: a way in as
+/// each of the `players`, or, where the moment can't be practiced from, why.
+pub fn moment_menu(
+    ctx: &Context,
+    at: Pos2,
+    clock: &str,
+    players: &[MatchupPlayerView],
+    unavailable: Option<PracticeUnavailable>,
+) -> MomentMenuOutcome {
+    let menu = widgets::popup_menu(
+        ctx,
+        Id::new("sb_practice_moment_menu"),
+        Rect::from_center_size(at, Vec2::splat(2.0)),
+        MenuSide::Above,
+        Align::Center,
+        MENU_WIDTH,
+        |ui| {
+            let width = ui.available_width() - MENU_INSET * 2.0;
+            ui.horizontal(|ui| {
+                ui.add_space(MENU_INSET);
+                ui.set_min_height(24.0);
+                let title = tr!(
+                    "practice.fromMoment",
+                    "Practice from {{time}}",
+                    time = clock
+                );
+                ui.label(text::panel_title().job_truncated(&title, width));
+            });
+            if let Some(unavailable) = unavailable {
+                ui.horizontal(|ui| {
+                    ui.add_space(MENU_INSET);
+                    ui.label(
+                        text::body(12.0, BodyWeight::Medium)
+                            .with_color(theme::TEXT_SECONDARY)
+                            .job_wrapped(&unavailable_reason(unavailable), width),
+                    );
+                });
+                ui.add_space(MENU_INSET);
+                return None;
+            }
+            let mut picked = None;
+            for player in players {
+                let label = play_as_label(player);
+                if widgets::MenuRow::new(&label)
+                    .swatch(player.color)
+                    .dense()
+                    .show(ui)
+                    .clicked()
+                {
+                    picked = Some(player.player_id);
+                }
+            }
+            picked
+        },
+    );
+    MomentMenuOutcome {
+        rect: menu.rect,
+        picked: menu.inner,
+        closed: menu.clicked_outside,
+    }
+}
+
+/// Why a moment can't be practiced from.
+pub fn unavailable_reason(unavailable: PracticeUnavailable) -> String {
+    match unavailable {
+        PracticeUnavailable::MapSettings => tr!(
+            "practice.mapSettings",
+            "A game played under its map's own settings can't be practiced from: the sandbox \
+             doesn't run the map's triggers."
+        ),
+        PracticeUnavailable::AtEnd => tr!(
+            "practice.atEnd",
+            "Go back from the end of the replay to practice from a moment of it."
+        ),
+    }
+}
+
+/// What a way in as `player` says.
+fn play_as_label(player: &MatchupPlayerView) -> String {
+    tr!(
+        "practice.playAsPlayer",
+        "Play as {{name}}",
+        name = player.name
+    )
+}
 
 /// What the person did with the card this frame.
 #[derive(Default, Debug, PartialEq, Eq)]
@@ -162,11 +267,7 @@ fn card(ctx: &Context, id: &str, plate: Rect, add: impl FnOnce(&mut Ui, f32)) ->
 /// The picker's button playing as `player`: "Play as" and their name, their color before it and
 /// their race's icon after, filled for the one most likely wanted.
 fn play_as_button(ui: &mut Ui, player: &MatchupPlayerView, primary: bool, width: f32) -> Response {
-    let label = tr!(
-        "practice.playAsPlayer",
-        "Play as {{name}}",
-        name = player.name
-    );
+    let label = play_as_label(player);
     let plate = match primary {
         true => widgets::ButtonPlate::primary(),
         false => widgets::ButtonPlate::standard(),

@@ -23,9 +23,8 @@
 //! Every control on the plate that a key also reaches says which key on hover, so the plate is
 //! where a viewer learns to stop reaching for it.
 //!
-//! The info row also holds **Practice from here**, which takes the moment shown into the sandbox
-//! to be played on from (see [`crate::practice`]): in the slack between the clock and the speed
-//! stepper, with its label where the row has room for it and as its glyph alone where it hasn't.
+//! A right click on the track asks for the menu of the moment under the pointer (see
+//! [`crate::practice::moment_menu`]), and never moves the playhead.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -365,7 +364,7 @@ pub enum PracticeState {
     /// It can be asked for.
     #[default]
     Ready,
-    /// This replay can't be practiced from.
+    /// The moment shown can't be practiced from.
     Unavailable(PracticeUnavailable),
     /// The replay is followed on from the moment, this far along out of 100.
     Preparing { percent: u8 },
@@ -376,6 +375,11 @@ pub enum PracticeState {
 }
 
 impl PracticeState {
+    /// Whether practicing from the moment shown can be asked for: also after it came to nothing.
+    pub fn askable(self) -> bool {
+        matches!(self, PracticeState::Ready | PracticeState::Failed(_))
+    }
+
     /// Whether the replay is taken up by practicing from it, so nothing else may move it.
     pub fn busy(self) -> bool {
         matches!(
@@ -385,7 +389,7 @@ impl PracticeState {
     }
 }
 
-/// Why a replay can't be practiced from.
+/// Why the moment a replay shows can't be practiced from.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum PracticeUnavailable {
     /// It was played under its map's own settings, whose triggers the sandbox doesn't run.
@@ -430,6 +434,18 @@ impl PlaybackView {
     /// `frame` clamped to the replay, which is where the game would clamp it to anyway.
     pub fn frame_at(&self, frame: i64) -> u32 {
         frame.clamp(0, i64::from(self.end_frames)) as u32
+    }
+
+    /// Why the replay can't be practiced from its frame `frame`, if it can't, whichever frame it
+    /// shows: it steps no frame past its last, where the position would be taken.
+    pub fn practice_unavailable_at(&self, frame: u32) -> Option<PracticeUnavailable> {
+        match self.practice.state {
+            PracticeState::Unavailable(PracticeUnavailable::MapSettings) => {
+                Some(PracticeUnavailable::MapSettings)
+            }
+            _ if frame.saturating_add(1) >= self.end_frames => Some(PracticeUnavailable::AtEnd),
+            _ => None,
+        }
     }
 
     /// The frame `secs` of game time in, clamped to the replay.
@@ -499,8 +515,8 @@ pub struct PlaybackControlsOutcome {
     pub paused: Option<bool>,
     /// Whether the length and the track should be withheld.
     pub spoiler_free: Option<bool>,
-    /// Whether Practice from here was pressed.
-    pub practice: bool,
+    /// The frame of the moment a right click on the track landed on, and where the click was.
+    pub moment_menu: Option<(u32, Pos2)>,
 }
 
 impl PlaybackControlsOutcome {
@@ -512,7 +528,7 @@ impl PlaybackControlsOutcome {
             speed: None,
             paused: None,
             spoiler_free: None,
-            practice: false,
+            moment_menu: None,
         }
     }
 }
@@ -612,9 +628,9 @@ fn draw_plate(
 /// and the key that does the same without the pointer.
 struct Hint<'a> {
     hotkeys: &'a Hotkeys,
-    /// Where the pointer is, what the control does, a line more about it, and the keycaps of its
-    /// key, once a control is found under it.
-    shown: Option<(Pos2, String, Option<String>, Vec<&'static str>)>,
+    /// Where the pointer is, what the control does, and the keycaps of its key, once a control is
+    /// found under it.
+    shown: Option<(Pos2, String, Vec<&'static str>)>,
 }
 
 impl<'a> Hint<'a> {
@@ -649,23 +665,11 @@ impl<'a> Hint<'a> {
             return;
         };
         let keycaps = key().map_or_else(Vec::new, |(chord, shift)| chord.keycaps(shift));
-        self.shown = Some((pointer, title(), None, keycaps));
-    }
-
-    /// Puts `title` and the line `note` on the card for `response`, should the pointer be resting on
-    /// it, for a control no key reaches.
-    fn noted(&mut self, response: &Response, title: impl FnOnce() -> String, note: String) {
-        if self.shown.is_some() {
-            return;
-        }
-        let Some(pointer) = response.hover_pos() else {
-            return;
-        };
-        self.shown = Some((pointer, title(), Some(note), Vec::new()));
+        self.shown = Some((pointer, title(), keycaps));
     }
 
     fn draw(self, ui: &Ui) {
-        let Some((pointer, title, note, keycaps)) = self.shown else {
+        let Some((pointer, title, keycaps)) = self.shown else {
             return;
         };
         // Over the control rather than under it: the plate sits on the screen's bottom edge, and a
@@ -674,7 +678,7 @@ impl<'a> Hint<'a> {
             ui.ctx(),
             Id::new("sb_playback_controls").with("hint"),
             pointer,
-            |ui| widgets::hint_card(ui, &title, note.as_deref(), &keycaps),
+            |ui| widgets::hint_card(ui, &title, None, &keycaps),
         );
     }
 }
@@ -726,120 +730,8 @@ fn draw_info_row(
         }
         slack -= ITEM_GAP + PAUSED_TAG_WIDTH;
     }
-    let practice_width = practice_button_width(ui, slack - ITEM_GAP * 2.0);
-    ui.add_space(ITEM_GAP);
-    draw_practice_button(ui, view, practice_width, outcome, hint);
-    ui.add_space(slack - ITEM_GAP - practice_width);
+    ui.add_space(slack);
     draw_speed_stepper(ui, view, outcome, hint);
-}
-
-/// The size of the glyph on Practice from here.
-const PRACTICE_ICON: f32 = 15.0;
-/// The room on either side of what Practice from here holds, and between its glyph and label.
-const PRACTICE_PAD: f32 = 7.0;
-
-/// The label Practice from here carries where it has room for one.
-fn practice_label() -> String {
-    tr!("playbackControls.practice", "Practice")
-}
-
-/// How wide Practice from here is in `room`: its glyph and label, or its glyph alone where the
-/// label doesn't fit.
-fn practice_button_width(ui: &Ui, room: f32) -> f32 {
-    let label = small_label().galley(ui, &practice_label());
-    let labeled = PRACTICE_PAD * 3.0 + PRACTICE_ICON + label.size().x;
-    match labeled <= room {
-        true => labeled.ceil(),
-        false => BOX_SIZE,
-    }
-}
-
-/// Practice from here: an outlined control with the Try glyph, its label beside it where `width`
-/// has room for it. Its hover card says what it does, or why this replay can't be practiced from.
-fn draw_practice_button(
-    ui: &mut Ui,
-    view: &PlaybackView,
-    width: f32,
-    outcome: &mut PlaybackControlsOutcome,
-    hint: &mut Hint,
-) {
-    let available = matches!(
-        view.practice.state,
-        PracticeState::Ready | PracticeState::Failed(_)
-    );
-    let sense = match available {
-        true => Sense::click(),
-        false => Sense::hover(),
-    };
-    let (rect, response) = ui.allocate_exact_size(vec2(width, BOX_SIZE), sense);
-    let note = match view.practice.state {
-        PracticeState::Unavailable(PracticeUnavailable::MapSettings) => tr!(
-            "playbackControls.practiceMapSettings",
-            "A game played under its map's own settings can't be practiced from: the sandbox \
-             doesn't run the map's triggers."
-        ),
-        PracticeState::Unavailable(PracticeUnavailable::AtEnd) => tr!(
-            "playbackControls.practiceAtEnd",
-            "Go back from the end of the replay to practice from a moment of it."
-        ),
-        _ => tr!(
-            "playbackControls.practiceNote",
-            "Plays on from this moment in the sandbox, as one of the players, the others doing \
-             what they did in the game."
-        ),
-    };
-    hint.noted(
-        &response,
-        || tr!("playbackControls.practiceTitle", "Practice from here"),
-        note,
-    );
-    if !ui.is_rect_visible(rect) {
-        return;
-    }
-    ui.scope(|ui| {
-        if !available {
-            ui.multiply_opacity(theme::DISABLED_OPACITY);
-        }
-        let corner_radius = theme::radius(theme::RADIUS_CHIP);
-        ui.painter().add(Shape::rect_stroke(
-            rect,
-            corner_radius,
-            Stroke::new(theme::HAIRLINE, theme::CHIP_STROKE),
-            StrokeKind::Inside,
-        ));
-        if available {
-            widgets::state_overlay(ui, &response, rect, corner_radius);
-            widgets::focus_ring(ui, &response, rect, corner_radius);
-        }
-        let color = match available && response.hovered() {
-            true => theme::TEXT_PRIMARY,
-            false => theme::TEXT_SECONDARY,
-        };
-        let icon_x = match width > BOX_SIZE {
-            true => rect.left() + PRACTICE_PAD + PRACTICE_ICON * 0.5,
-            false => rect.center().x,
-        };
-        crate::sandbox::icons::paint_icon(
-            ui.painter(),
-            pos2(icon_x, rect.center().y),
-            PRACTICE_ICON,
-            crate::sandbox::icons::Icon::Try,
-            color,
-        );
-        if width > BOX_SIZE {
-            let galley = small_label()
-                .with_color(color)
-                .galley(ui, &practice_label());
-            let at = pos2(
-                rect.left() + PRACTICE_PAD * 2.0 + PRACTICE_ICON,
-                rect.center().y - galley.size().y * 0.5,
-            );
-            text::paint(ui.painter(), at, galley);
-        }
-    });
-    if available && response.clicked() {
-        outcome.practice = true;
-    }
 }
 
 /// The speed stepper: one step down, the rung playback is on, one step up.
@@ -909,6 +801,9 @@ fn draw_track_row(
     );
     if let Some(target) = track.target {
         outcome.seek_to = Some(view.seek_fraction(target));
+    }
+    if let Some((fraction, at)) = track.menu_at {
+        outcome.moment_menu = Some((view.seek_fraction(fraction), at));
     }
     if let Some((events, _)) = track.clicked_marker.and_then(|index| marked.get(index)) {
         let event = events[0];
@@ -1230,7 +1125,7 @@ fn small_label() -> text::TextSpec {
 }
 
 /// Seconds as a game clock reads them, growing an hours field only once there is one.
-fn clock_text(seconds: u64) -> String {
+pub(crate) fn clock_text(seconds: u64) -> String {
     let minutes = seconds / 60;
     let seconds = seconds % 60;
     if minutes >= 60 {

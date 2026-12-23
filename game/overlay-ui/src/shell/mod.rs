@@ -48,9 +48,9 @@ use crate::options::{OptionsLists, OptionsSection, OptionsView, SettingChange};
 use crate::playback_controls::{
     PlaybackControlsPlacement, PlaybackView, PracticeState, render_playback_controls,
 };
-use crate::practice;
 use crate::sandbox::{SandboxCommand, SandboxUi, SandboxView};
 use crate::setting_toast::SettingToast;
+use crate::{playback_controls, practice};
 
 pub use capture::{InputCapture, KeyboardCapture, PointerCapture};
 pub use hotkeys::{Action, Chord, Hotkeys};
@@ -335,6 +335,19 @@ pub struct FrameOutput {
     pub selection_tiles: Vec<Rect>,
 }
 
+/// How far the viewer is with picking what to practice of a replay.
+#[derive(Copy, Clone, PartialEq, Debug)]
+enum PracticePick {
+    /// The card on the plate asks which player to practice the moment shown as, `first` offered
+    /// first, or the replay's first player.
+    Player { first: Option<u8> },
+    /// The menu a right click on the track at `at` opened for the moment at `frame` is up.
+    Moment { frame: u32, at: Pos2 },
+    /// Practicing as `side` starts once the replay stands on `frame`, which it was sent to, unless
+    /// it is sent elsewhere first: more seeks than `seeks` are asked for.
+    Heading { side: u8, frame: u32, seeks: u64 },
+}
+
 /// How long, in seconds, practicing from a moment prepares before the card says how far along it
 /// is.
 const PRACTICE_PREPARING_DELAY: f64 = 0.25;
@@ -352,9 +365,8 @@ pub struct Shell {
     host: HostFrame,
     /// The replay commands waiting to go out, and the playback a playback key is relative to.
     replay: ReplayCommands,
-    /// The player the picker Practice from here opened offers first, while it is open: `None`
-    /// inside for the replay's first.
-    practice_picker: Option<Option<u8>>,
+    /// How far the viewer is with picking a moment of the replay and a player to practice it as.
+    practice_pick: Option<PracticePick>,
     /// When, in the context's time, practicing from the moment started preparing, while it is.
     practice_preparing_since: Option<f64>,
     /// Where the observer panels stood and what the watcher had open on them.
@@ -410,7 +422,7 @@ impl Shell {
             modals: ModalStack::default(),
             host: HostFrame::default(),
             replay: ReplayCommands::default(),
-            practice_picker: None,
+            practice_pick: None,
             practice_preparing_since: None,
             observer: ObserverPanels::default(),
             held_button_key: None,
@@ -688,6 +700,15 @@ impl Shell {
             if self.sandbox_keys_active() && self.sandbox.escape() {
                 return true;
             }
+            if self.top_modal().is_none()
+                && matches!(
+                    self.practice_pick,
+                    Some(PracticePick::Player { .. } | PracticePick::Moment { .. })
+                )
+            {
+                self.practice_pick = None;
+                return true;
+            }
             // A modal of the game's own state takes the screen ahead of the list under it, so the
             // list only answers the key while no modal is up.
             if self.top_modal().is_none() && self.observer.close_minimap_popover() {
@@ -883,7 +904,9 @@ impl Shell {
             false => None,
         };
         // The practice card stands on whatever stands on the plate's top edge.
-        if let (Some(view), Some(plate)) = (views.playback, plate) {
+        if let Some(view) = views.playback {
+            // With the plate hidden, the card stands where the plate would have it stand.
+            let plate = plate.unwrap_or_else(|| placement.rect(ctx.viewport_rect()));
             let players = replay_observer.map_or(&[][..], |observer| &observer.matchup.players[..]);
             let mut under = plate;
             let stands_on_plate = |dock: &Rect| {
@@ -895,6 +918,13 @@ impl Shell {
             }
             self.frame_practice(ctx, view, players, under, &mut hit_rects);
         }
+        let practice = views
+            .playback
+            .filter(|_| {
+                self.host.mode == Mode::Replay
+                    && replay_observer.is_some_and(|observer| !observer.matchup.players.is_empty())
+            })
+            .map(|view| view.practice.state);
         // Drawn once every panel is, so its labels can be moved out from under them, and under
         // them all. While Alt holds it up it takes the whole screen's presses, so a drag made with
         // Alt held draws its counting box instead of selecting what is under it, and a press on
@@ -966,6 +996,7 @@ impl Shell {
                     end_card_key,
                     alliances_menu: self.alliances_menu,
                     alliances_draft: &self.alliances_draft,
+                    practice,
                 },
                 &mut hit_rects,
             );
@@ -1053,6 +1084,9 @@ impl Shell {
         if let Some(paused) = outcome.set_paused {
             self.set_paused(paused);
         }
+        if outcome.practice {
+            self.practice_from_menu();
+        }
         if outcome.sandbox_back_to_setup {
             self.sandbox.issue(SandboxCommand::BackToSetup);
             if self.top_modal() == Some(id) {
@@ -1095,17 +1129,19 @@ impl Shell {
             if let Some(spoiler_free) = outcome.spoiler_free {
                 self.prefs.spoiler_free = spoiler_free;
             }
-            if outcome.practice {
-                self.open_practice_picker(view);
+            if let Some((frame, at)) = outcome.moment_menu {
+                self.practice_pick = Some(PracticePick::Moment { frame, at });
+            } else if outcome.seek_to.is_some() {
+                self.practice_pick = None;
             }
         }
         self.replay.send_queued_seek(ctx, view, &mut self.intents);
         outcome.map(|outcome| outcome.rect)
     }
 
-    /// Draws the card practicing from the moment the replay shows stands on the plate `plate` with:
-    /// the side picker Practice from here opened, from the `players` of the replay, or how
-    /// practicing from it is going. Turns what the viewer did with it into intents.
+    /// Draws what practicing from a moment of the replay has on screen: the menu of the moment
+    /// right-clicked or the card on the plate `plate`, each offering the `players` of the replay,
+    /// or how practicing is going. Turns what the viewer did with it into intents.
     fn frame_practice(
         &mut self,
         ctx: &Context,
@@ -1125,8 +1161,12 @@ impl Shell {
                 f64::INFINITY
             }
         };
-        if state.busy() || matches!(state, PracticeState::Failed(_)) {
-            self.practice_picker = None;
+        if state.busy() {
+            self.practice_pick = None;
+        }
+        // Picking again takes the place of the card saying why the last pick came to nothing.
+        let failed = matches!(state, PracticeState::Failed(_)) && self.practice_pick.is_none();
+        if state.busy() || failed {
             // Most moments are ready sooner than the card could be read, so it waits a little
             // before it shows how far along preparing is.
             if preparing_for < PRACTICE_PREPARING_DELAY {
@@ -1140,28 +1180,90 @@ impl Shell {
             }
             return;
         }
-        let Some(first) = self.practice_picker else {
-            return;
-        };
         if players.is_empty() {
+            self.practice_pick = None;
             return;
         }
-        let first = first.filter(|x| players.iter().any(|player| player.player_id == *x));
-        let outcome = practice::picker(ctx, plate, players, first);
-        hit_rects.extend(outcome.rect.map(HitRect::new));
-        if let Some(side) = outcome.picked {
-            self.practice_picker = None;
-            self.intents
-                .push(Intent::Practice(PracticeAsk::Begin { side }));
-        } else if outcome.canceled {
-            self.practice_picker = None;
+        match self.practice_pick {
+            None => {}
+            Some(PracticePick::Player { first }) => {
+                let first = first.filter(|x| players.iter().any(|player| player.player_id == *x));
+                let outcome = practice::picker(ctx, plate, players, first);
+                hit_rects.extend(outcome.rect.map(HitRect::new));
+                if let Some(side) = outcome.picked {
+                    self.begin_practice(side);
+                } else if outcome.canceled {
+                    self.practice_pick = None;
+                }
+            }
+            Some(PracticePick::Moment { frame, at }) => {
+                let unavailable = view.practice_unavailable_at(frame);
+                let clock = playback_controls::clock_text(playback_controls::frames_to_seconds(
+                    frame,
+                    view.game_speed,
+                ));
+                let outcome = practice::moment_menu(ctx, at, &clock, players, unavailable);
+                hit_rects.push(HitRect::new(outcome.rect));
+                if let Some(side) = outcome.picked {
+                    self.pause_replay(view);
+                    if view.elapsed_frames != frame {
+                        self.replay.queue_seek(frame, None);
+                    }
+                    let seeks = self.replay.seeks_asked();
+                    self.practice_pick = Some(PracticePick::Heading { side, frame, seeks });
+                    ctx.request_repaint();
+                } else if outcome.closed {
+                    self.practice_pick = None;
+                }
+            }
+            Some(PracticePick::Heading { side, frame, seeks }) => {
+                if self.replay.seeks_asked() != seeks {
+                    self.practice_pick = None;
+                } else if view.paused
+                    && !view.seek_pending
+                    && !self.replay.seek_queued()
+                    && view.elapsed_frames == frame
+                {
+                    self.begin_practice(side);
+                } else {
+                    ctx.request_repaint();
+                }
+            }
         }
     }
 
-    /// Opens the picker Practice from here opens, on the player `view` starts it on, or the first
-    /// of `players`, the replay paused on the moment.
-    fn open_practice_picker(&mut self, view: &PlaybackView) {
-        self.practice_picker = Some(view.practice.default_side);
+    /// Asks for the moment the replay is paused on to be practiced as the game player `side`.
+    fn begin_practice(&mut self, side: u8) {
+        self.practice_pick = None;
+        self.intents
+            .push(Intent::Practice(PracticeAsk::Begin { side }));
+    }
+
+    /// Puts the game menu away for the card that asks which player to practice the moment the
+    /// replay shows as, the replay paused on it. Returns whether the moment can be practiced.
+    fn practice_from_menu(&mut self) -> bool {
+        let Some(view) = self
+            .replay
+            .seekable(self.host.mode)
+            .filter(|view| view.practice.state.askable())
+        else {
+            return false;
+        };
+        if self.top_modal() == Some(ModalId::GameMenu) {
+            self.dismiss_top_modal();
+        }
+        if matches!(view.practice.state, PracticeState::Failed(_)) {
+            self.intents.push(Intent::Practice(PracticeAsk::Cancel));
+        }
+        self.practice_pick = Some(PracticePick::Player {
+            first: view.practice.default_side,
+        });
+        self.pause_replay(&view);
+        true
+    }
+
+    /// Pauses the replay, playing as `view` says, if it isn't.
+    fn pause_replay(&mut self, view: &PlaybackView) {
         if !view.paused {
             self.replay
                 .request_speed(None, Some(true), &mut self.intents);
@@ -1171,9 +1273,13 @@ impl Shell {
     /// Records a press of the primary button that the game itself received, at `at` in the
     /// overlay's points, for the next frame to answer. Only a press the game took is reported: one
     /// an overlay surface took is the overlay's own input. A watcher's press on the game's view
-    /// lets go of what the on-screen count kept picked after Alt was let go.
+    /// lets go of what the on-screen count kept picked after Alt was let go, and puts away the menu
+    /// of a moment of the replay.
     pub fn game_took_primary_press(&mut self, at: Pos2) {
         self.game_primary_press = Some(at);
+        if matches!(self.practice_pick, Some(PracticePick::Moment { .. })) {
+            self.practice_pick = None;
+        }
     }
 
     /// Lets go of a held button's key once `is_down` says it is no longer down, or once the modal
@@ -1226,6 +1332,7 @@ impl Shell {
                 self.apply_alliances_draft();
                 self.dismiss_top_modal();
             }
+            (Some(ModalId::GameMenu), Key::P) if replay => return self.practice_from_menu(),
             (Some(ModalId::GameMenu), Key::P) if self.host.pause_control.is_some() => {
                 let pausing = matches!(self.host.pause_control, Some(PauseControl::Pause { .. }));
                 self.set_paused(pausing);
@@ -1430,6 +1537,147 @@ impl Shell {
 mod tests {
     use super::test_support::*;
     use super::*;
+    use crate::playback_controls::PracticeUnavailable;
+
+    /// A game watched as a replay, the two players in it known.
+    fn watched_game() -> ObserverView {
+        let mut game = game_with_right_wings();
+        for (index, name) in ["Rhynso", "tec27"].into_iter().enumerate() {
+            game.matchup.players.push(observer::MatchupPlayerView {
+                player_id: index as u8,
+                team: 1,
+                name: name.to_string(),
+                color: crate::kit::theme::player_color(index),
+                race: observer::RaceView::Zerg,
+                random: false,
+                vision: true,
+                minerals: 0,
+                gas: 0,
+                supply_used: 0,
+                supply_max: 0,
+                workers: 0,
+                apm: 0,
+            });
+        }
+        game
+    }
+
+    /// The pointer at `pos`, and `button` pressed and let go there.
+    fn click(pos: Pos2, button: egui::PointerButton) -> Vec<egui::Event> {
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        vec![egui::Event::PointerMoved(pos), press(true), press(false)]
+    }
+
+    #[test]
+    fn a_right_click_on_the_track_practices_the_moment_under_the_pointer() {
+        let screen = egui::vec2(1280.0, 720.0);
+        let ctx = fresh_ctx();
+        let mut shell = spectating_shell();
+        let game = watched_game();
+        let mut view = replay();
+        let mut now = 9.0;
+        let mut frame = |shell: &mut Shell, view: &PlaybackView, events| {
+            now += 0.5;
+            run_watched_frame_with_events(shell, &ctx, view, &game, screen, events, now).intents
+        };
+        for _ in 0..3 {
+            frame(&mut shell, &view, vec![]);
+        }
+        let plate =
+            PlaybackControlsPlacement::default().rect(Rect::from_min_size(Pos2::ZERO, screen));
+        let track = egui::pos2(plate.left() + 60.0, plate.center().y - 5.0);
+        let right = egui::PointerButton::Secondary;
+        assert_eq!(frame(&mut shell, &view, click(track, right)), []);
+        let Some(PracticePick::Moment { frame: moment, .. }) = shell.practice_pick else {
+            panic!("the menu is open");
+        };
+        assert_ne!(moment, view.elapsed_frames);
+        // The menu's last row is the second player's.
+        frame(&mut shell, &view, vec![]);
+        let menu = ctx
+            .memory(|memory| memory.area_rect(egui::Id::new("sb_practice_moment_menu")))
+            .expect("the menu is drawn");
+        let row = egui::pos2(menu.center().x, menu.bottom() - 16.0);
+        let primary = egui::PointerButton::Primary;
+        assert_eq!(
+            frame(&mut shell, &view, click(row, primary)),
+            [Intent::SetSpeed {
+                speed_index: view.speed_index,
+                multiplier: view.multiplier,
+                paused: true,
+            }]
+        );
+        view.paused = true;
+        assert_eq!(frame(&mut shell, &view, vec![]), [Intent::Seek(moment)]);
+        // Nothing is asked for until the replay stands on the moment.
+        view.seek_pending = true;
+        assert_eq!(frame(&mut shell, &view, vec![]), []);
+        view.seek_pending = false;
+        view.elapsed_frames = moment - 1;
+        assert_eq!(frame(&mut shell, &view, vec![]), []);
+        view.elapsed_frames = moment;
+        assert_eq!(
+            frame(&mut shell, &view, vec![]),
+            [Intent::Practice(PracticeAsk::Begin { side: 1 })]
+        );
+        assert_eq!(shell.practice_pick, None);
+    }
+
+    #[test]
+    fn going_elsewhere_in_the_replay_gives_up_on_the_moment_picked() {
+        let ctx = fresh_ctx();
+        let mut shell = spectating_shell();
+        let game = watched_game();
+        let mut view = replay();
+        view.paused = true;
+        let screen = egui::vec2(1280.0, 720.0);
+        run_watched_frame_at(&mut shell, &ctx, &view, &game, screen, 9.0);
+        shell.practice_pick = Some(PracticePick::Heading {
+            side: 0,
+            frame: 30_000,
+            seeks: shell.replay.seeks_asked(),
+        });
+        run_watched_frame_at(&mut shell, &ctx, &view, &game, screen, 9.2);
+        assert!(shell.practice_pick.is_some());
+        assert!(shell.key_pressed(Key::Period, Modifiers::NONE));
+        run_watched_frame_at(&mut shell, &ctx, &view, &game, screen, 9.5);
+        assert_eq!(shell.practice_pick, None);
+    }
+
+    #[test]
+    fn the_menu_of_a_replay_asks_which_player_to_practice_as() {
+        let ctx = fresh_ctx();
+        let mut shell = spectating_shell();
+        let game = watched_game();
+        let view = replay();
+        let screen = egui::vec2(1280.0, 720.0);
+        // With the plate hidden too, the card is what the menu gives way to.
+        shell.prefs.toggle(Panel::PlaybackControls);
+        run_watched_frame_at(&mut shell, &ctx, &view, &game, screen, 9.0);
+        shell.open_modal(ModalId::GameMenu);
+        assert!(shell.key_pressed(Key::P, Modifiers::NONE));
+        assert_eq!(shell.top_modal(), None);
+        run_watched_frame_at(&mut shell, &ctx, &view, &game, screen, 9.5);
+        let card = || {
+            ctx.memory(|memory| memory.area_rect(egui::Id::new("sb_practice_picker")))
+                .is_some()
+        };
+        assert!(card());
+        assert!(shell.key_pressed(Key::Escape, Modifiers::NONE));
+        assert_eq!(shell.practice_pick, None);
+        // At the end of the replay there is no moment to play on from.
+        let mut ended = view;
+        ended.practice.state = PracticeState::Unavailable(PracticeUnavailable::AtEnd);
+        run_watched_frame_at(&mut shell, &ctx, &ended, &game, screen, 10.0);
+        shell.open_modal(ModalId::GameMenu);
+        assert!(!shell.key_pressed(Key::P, Modifiers::NONE));
+        assert_eq!(shell.practice_pick, None);
+    }
 
     #[test]
     fn the_practice_card_waits_a_moment_before_it_shows_preparing() {
