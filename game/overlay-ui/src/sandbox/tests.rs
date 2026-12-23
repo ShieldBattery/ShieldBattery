@@ -791,6 +791,24 @@ fn start_from_here_can_be_picked_once_the_game_has_run_on_from_its_setup() {
 }
 
 #[test]
+fn a_restart_point_is_confirmed_once_the_game_stands_on_it() {
+    let mut ui = SandboxUi::default();
+    let (_, running) = busiest();
+    click_more(&mut ui, &running, MoreRow::StartFromHere);
+    ui.remember(&running);
+    assert!(ui.toast.is_none(), "the game hasn't got there yet");
+    let (_, view) = on_setup();
+    ui.remember(&view);
+    assert_eq!(
+        ui.toast.as_ref().map(|x| x.text.as_str()),
+        Some("Restart now comes back here.")
+    );
+    ui.toast = None;
+    ui.remember(&view);
+    assert!(ui.toast.is_none(), "it is confirmed once");
+}
+
+#[test]
 fn restart_is_a_chip_and_a_key_once_there_is_a_setup_to_go_back_to() {
     let (_, view) = busiest();
     assert_eq!(

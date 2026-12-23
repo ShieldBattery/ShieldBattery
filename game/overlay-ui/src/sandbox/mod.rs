@@ -685,6 +685,9 @@ pub struct SandboxUi {
     can_remove: bool,
     /// Whether the game can't go back to its setup.
     no_return: bool,
+    /// Whether the moment reached was asked to be made the setup, whose notice goes up once the
+    /// game stands on it.
+    restart_point_asked: bool,
     /// The scenario save whose notice has been put up.
     scenario_save_seen: Option<u32>,
     /// What the controls of a scenario being played keep of their own.
@@ -991,6 +994,14 @@ impl SandboxUi {
         self.no_return = view.state_unavailable.is_some();
         if !view.can_spawn {
             self.palette.unit = None;
+        }
+        if self.restart_point_asked && view.mode == Mode::Setup {
+            self.restart_point_asked = false;
+            self.toast = Some(Toast {
+                text: tr!("sandbox.restartPointSet", "Restart now comes back here."),
+                long: false,
+                since: None,
+            });
         }
         if let Some(save) = &view.scenario.last_save
             && self.scenario_save_seen != Some(save.seq)

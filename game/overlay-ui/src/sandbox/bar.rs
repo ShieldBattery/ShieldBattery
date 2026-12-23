@@ -316,6 +316,13 @@ fn no_scenario_note(view: &SandboxView) -> Option<String> {
     })
 }
 
+fn restart_point_note() -> String {
+    tr!(
+        "sandbox.setRestartPointNote",
+        "Restart will come back to this moment."
+    )
+}
+
 fn unavailable_note() -> String {
     tr!("sandbox.stateUnavailable", "Not available in this game.")
 }
@@ -594,13 +601,13 @@ impl SandboxUi {
                 let label = tr!("sandbox.scenarioSave", "Save");
                 row(MoreRow::Save, Icon::Save, &label, spec);
             }
-            let note = tr!("sandbox.startFromHereNote", "Makes this moment 0:00.");
+            let note = restart_point_note();
             let spec = MoreSpec {
                 enabled: can_start_from_here(view),
                 note: Some(&note),
                 ..MoreSpec::default()
             };
-            let label = tr!("sandbox.startFromHere", "Start from here");
+            let label = tr!("sandbox.setRestartPoint", "Set restart point");
             row(MoreRow::StartFromHere, Icon::StartFromHere, &label, spec);
             let note = match view.can_check_walls {
                 true => tr!(
@@ -645,7 +652,10 @@ impl SandboxUi {
         match picked {
             MoreRow::Scenario => self.show_panel(Some(Panel::Scenario(Page::Front))),
             MoreRow::Save => self.ask_save(view, false, asked),
-            MoreRow::StartFromHere => asked.push(SandboxCommand::StartFromHere),
+            MoreRow::StartFromHere => {
+                self.restart_point_asked = true;
+                asked.push(SandboxCommand::StartFromHere);
+            }
             MoreRow::Walls => asked.push(SandboxCommand::CheckWalls(view.walls.is_none())),
             MoreRow::Step => asked.push(SandboxCommand::StepFrame),
             MoreRow::Hide => self.toggle_hidden(),
@@ -893,7 +903,7 @@ fn save_choices(ui: &mut Ui, view: &SandboxView) -> Option<SaveFrom> {
                     SaveFrom::Moment,
                     tr!("sandbox.saveFromMoment", "This moment"),
                     clock_text(view),
-                    Some(tr!("sandbox.startFromHereNote", "Makes this moment 0:00.")),
+                    Some(restart_point_note()),
                 ),
             ] {
                 let (rect, _) = ui.allocate_exact_size(SAVE_CHOICE, Sense::hover());
