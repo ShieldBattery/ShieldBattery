@@ -63,8 +63,6 @@ const RaceOption = styled.button<{ $race: RaceChar; $active: boolean }>`
     position: absolute;
     inset-inline: 4px;
     bottom: 0;
-    /* Center beneath the marine's body rather than its outstretched rifle. */
-    transform: ${props => (props.$race === 't' ? 'translateX(-3px)' : 'none')};
 
     height: 2px;
     border-radius: 1px;

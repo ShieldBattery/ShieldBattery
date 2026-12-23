@@ -73,21 +73,16 @@ const PlayerAssignedRace = styled(RaceIcon)`
 
 const PlayerRandomIcon = styled(RaceIcon)`
   position: absolute;
-  /*
-    NOTE(tec27): For reasons I don't fully understand, 0 positions this at a place where it is
-    clipped by the parent element.
-  */
-  bottom: 2px;
-  right: 0;
+  bottom: -2px;
+  right: -3px;
 
   && {
     width: 12px;
     height: 12px;
   }
 
-  & > * {
-    text-shadow: 0 0 2px rgba(0, 0, 0, 0.7);
-  }
+  /* Keeps the badge apart from the race icon it overlaps, whose color can be close to its own. */
+  filter: drop-shadow(0 0 1px rgb(0 0 0)) drop-shadow(0 0 1px rgb(0 0 0));
 `
 
 interface PlayerRaceProps {

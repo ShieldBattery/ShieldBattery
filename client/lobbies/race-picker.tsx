@@ -55,9 +55,9 @@ export const RaceButton = styled.button<{
 export const StyledRaceIcon = styled(RaceIcon)<{
   $size: RacePickerSize
 }>`
-  display: inline-block;
-  width: ${props => (props.$size === RacePickerSize.Medium ? '32px' : '44px')};
-  height: ${props => (props.$size === RacePickerSize.Medium ? '32px' : '44px')};
+  display: block;
+  width: ${props => (props.$size === RacePickerSize.Medium ? '28px' : '40px')};
+  height: ${props => (props.$size === RacePickerSize.Medium ? '28px' : '40px')};
   margin: auto;
   overflow: hidden;
 

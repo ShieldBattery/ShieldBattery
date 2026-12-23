@@ -313,8 +313,8 @@ pub(crate) fn paint_race_chip(ui: &Ui, rect: Rect, race: RaceView, alpha: f32) {
 }
 
 /// Paints a player's race chip as [`paint_race_chip`] does, for a player who may have left their
-/// race to chance: one who did (`random`) gets the race the pick resolved to with a die hung over
-/// the icon's lower right corner as a badge, which is how the site shows such a pick.
+/// race to chance: one who did (`random`) gets the race the pick resolved to with a badge hung over
+/// the icon's lower right corner, which is how the site shows such a pick.
 pub(crate) fn paint_picked_race_chip(
     ui: &Ui,
     rect: Rect,
@@ -324,13 +324,13 @@ pub(crate) fn paint_picked_race_chip(
 ) {
     paint_race_chip(ui, rect, race, alpha);
     if random {
-        paint_random_die(ui, rect, alpha);
+        paint_random_badge(ui, rect, alpha);
     }
 }
 
 /// Paints a player's race as its icon alone, in the race's color and as large as `rect` holds, with
 /// no disc behind it: for a row whose color square and name already frame it, where a disc would
-/// only soften the icon's edge. A race left to chance gets the die the chip gets.
+/// only soften the icon's edge. A race left to chance gets the badge the chip gets.
 pub(crate) fn paint_picked_race_icon(
     ui: &Ui,
     rect: Rect,
@@ -342,18 +342,18 @@ pub(crate) fn paint_picked_race_icon(
     let icon = race_icon::icon_rect(rect.center(), diameter, ui.ctx().pixels_per_point());
     race_icon::paint_race_icon(ui.painter(), icon, race, race.color().gamma_multiply(alpha));
     if random {
-        paint_random_die(ui, rect, alpha);
+        paint_random_badge(ui, rect, alpha);
     }
 }
 
-/// Paints the die that badges a race picked at random, hung over the lower right of `rect`.
-fn paint_random_die(ui: &Ui, rect: Rect, alpha: f32) {
+/// Paints the badge of a race picked at random, hung over the lower right of `rect`.
+fn paint_random_badge(ui: &Ui, rect: Rect, alpha: f32) {
     let diameter = rect.width().min(rect.height());
-    let center = rect.center() + Vec2::splat(diameter * RANDOM_DIE_OFFSET);
-    race_icon::paint_die(
+    let center = rect.center() + Vec2::splat(diameter * RANDOM_BADGE_OFFSET);
+    race_icon::paint_random_badge(
         ui.painter(),
         center,
-        diameter * RANDOM_DIE_RATIO,
+        diameter * RANDOM_BADGE_RATIO,
         RANDOM.gamma_multiply(alpha),
     );
 }
@@ -361,13 +361,13 @@ fn paint_random_die(ui: &Ui, rect: Rect, alpha: f32) {
 /// How much of a race chip's diameter its icon's square is drawn at.
 const RACE_ICON_RATIO: f32 = 0.84;
 
-/// How much of a race chip's diameter the die badging a random pick spans, not counting its
+/// How much of a race chip's diameter the badge of a random pick spans, not counting its
 /// keyline.
-const RANDOM_DIE_RATIO: f32 = 0.4;
+const RANDOM_BADGE_RATIO: f32 = 0.4;
 
-/// How far right of and below the allocated slot's middle the die badging a random pick sits, as a
+/// How far right of and below the allocated slot's middle the badge of a random pick sits, as a
 /// share of the slot's diameter, so the race icon and its badge both stay readable.
-const RANDOM_DIE_OFFSET: f32 = 1.0 / 3.0;
+const RANDOM_BADGE_OFFSET: f32 = 1.0 / 3.0;
 
 /// Paints the dot that marks whose a row is, where the row is too short for a bar of their color.
 pub(crate) fn paint_player_dot(ui: &Ui, rect: Rect, color: Color32, diameter: f32) {

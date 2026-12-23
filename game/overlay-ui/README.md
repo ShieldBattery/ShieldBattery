@@ -115,7 +115,7 @@ ambient tier's own chrome, since the plate sits in the corner of a live game rat
 and a host builds all of them into one `ObserverView` for every frame it is observing or watching a
 replay — again whether or not any of them is on screen. The **matchup bar** is the tier-1 surface
 hanging off the top edge: two mirrored halves about a middle block holding the clock and a
-`REPLAY`/`LIVE` tag, each half carrying a player's race chip (with a die badge on the race a random
+`REPLAY`/`LIVE` tag, each half carrying a player's race chip (with a question mark badge on the race a random
 pick resolved to), name, bank, supply and APM. A click on
 a half is `Intent::ToggleVision`, which is how a watcher takes a player's vision; a player whose
 vision is off is dimmed rather than dropped.

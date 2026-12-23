@@ -1,6 +1,5 @@
 import * as React from 'react'
 import styled, { css } from 'styled-components'
-import { useObservedDimensions } from '../../dom/dimension-hooks'
 import { standardEasing } from '../../material/curve-constants'
 
 export const materialIconFont = css`
@@ -73,24 +72,5 @@ export function MaterialIcon({
       $invertColor={invertColor}>
       {icon}
     </IconRoot>
-  )
-}
-
-const AutoSizeContainer = styled.div`
-  width: 100%;
-  height: auto;
-`
-
-/**
- * A `MaterialIcon` that will size itself to fit its container (by width).
- *
- * **Note:** `className` will be applied to the container, not the icon itself.
- */
-export function AutoSizeMaterialIcon({ className, ...iconProps }: Omit<MaterialIconProps, 'size'>) {
-  const [containerRef, size] = useObservedDimensions()
-  return (
-    <AutoSizeContainer ref={containerRef} className={className}>
-      {size ? <MaterialIcon {...iconProps} size={Math.floor(size?.width)} /> : undefined}
-    </AutoSizeContainer>
   )
 }

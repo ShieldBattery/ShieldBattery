@@ -1193,17 +1193,16 @@ const StyledRaceIcon = styled(RaceIcon)`
 
 const SelectedRandomIcon = styled(RaceIcon)`
   position: absolute;
-  bottom: 0;
-  right: 0;
+  bottom: -2px;
+  right: -4px;
 
   && {
-    width: 20px;
-    height: 20px;
+    width: 18px;
+    height: 18px;
   }
 
-  & > * {
-    text-shadow: 0 0 2px rgba(0, 0, 0, 0.7);
-  }
+  /* Keeps the badge apart from the race icon it overlaps, whose color can be close to its own. */
+  filter: drop-shadow(0 0 1px rgb(0 0 0)) drop-shadow(0 0 1px rgb(0 0 0));
 `
 
 const PlayerAvatar = styled(Avatar)`
