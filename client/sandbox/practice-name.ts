@@ -30,16 +30,16 @@ export function replayName(replayPath: string | undefined, players: readonly str
 }
 
 /** The name a scenario taken at `frame` of the replay called `replay` on map `map` starts with. */
-export function practiseName(map: string, frame: number, replay: string): string {
+export function practiceName(map: string, frame: number, replay: string): string {
   const time = momentTime(frame)
   return replay
-    ? i18n.t('sandbox.practise.name', {
+    ? i18n.t('sandbox.practice.name', {
         defaultValue: '{{map}} · {{time}} from {{replay}}',
         map,
         time,
         replay,
       })
-    : i18n.t('sandbox.practise.nameNoReplay', {
+    : i18n.t('sandbox.practice.nameNoReplay', {
         defaultValue: '{{map}} · {{time}}',
         map,
         time,

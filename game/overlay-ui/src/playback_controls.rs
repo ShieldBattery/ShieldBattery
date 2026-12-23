@@ -23,8 +23,8 @@
 //! Every control on the plate that a key also reaches says which key on hover, so the plate is
 //! where a viewer learns to stop reaching for it.
 //!
-//! The info row also holds **Practise from here**, which takes the moment shown into the sandbox
-//! to be played on from (see [`crate::practise`]): in the slack between the clock and the speed
+//! The info row also holds **Practice from here**, which takes the moment shown into the sandbox
+//! to be played on from (see [`crate::practice`]): in the slack between the clock and the speed
 //! stepper, with its label where the row has room for it and as its glyph alone where it hasn't.
 
 use std::collections::HashMap;
@@ -346,57 +346,57 @@ pub struct PlaybackView {
     /// Whether a seek has been asked for and has not taken effect yet. The game refuses a second
     /// one while the first is in flight, so a sender waits rather than losing it.
     pub seek_pending: bool,
-    /// Where practising from the moment shown stands.
-    pub practise: PractiseView,
+    /// Where practicing from the moment shown stands.
+    pub practice: PracticeView,
 }
 
-/// What the playback controls know of practising from the moment a replay shows.
+/// What the playback controls know of practicing from the moment a replay shows.
 #[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
-pub struct PractiseView {
-    pub state: PractiseState,
+pub struct PracticeView {
+    pub state: PracticeState,
     /// The game player id the side picker starts on: the viewer's own, if they played in the
     /// game; else the one whose vision alone is shown; else none, for the first player.
     pub default_side: Option<u8>,
 }
 
-/// Where practising from the moment a replay shows stands.
+/// Where practicing from the moment a replay shows stands.
 #[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
-pub enum PractiseState {
+pub enum PracticeState {
     /// It can be asked for.
     #[default]
     Ready,
-    /// This replay can't be practised from.
-    Unavailable(PractiseUnavailable),
+    /// This replay can't be practiced from.
+    Unavailable(PracticeUnavailable),
     /// The replay is followed on from the moment, this far along out of 100.
     Preparing { percent: u8 },
     /// The moment is taken, and the app opens the sandbox game.
     Opening,
     /// It didn't come about.
-    Failed(PractiseFailure),
+    Failed(PracticeFailure),
 }
 
-impl PractiseState {
-    /// Whether the replay is taken up by practising from it, so nothing else may move it.
+impl PracticeState {
+    /// Whether the replay is taken up by practicing from it, so nothing else may move it.
     pub fn busy(self) -> bool {
         matches!(
             self,
-            PractiseState::Preparing { .. } | PractiseState::Opening
+            PracticeState::Preparing { .. } | PracticeState::Opening
         )
     }
 }
 
-/// Why a replay can't be practised from.
+/// Why a replay can't be practiced from.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
-pub enum PractiseUnavailable {
+pub enum PracticeUnavailable {
     /// It was played under its map's own settings, whose triggers the sandbox doesn't run.
     MapSettings,
     /// It is at its end, past the last moment it has to play on from.
     AtEnd,
 }
 
-/// Why practising from a moment didn't come about.
+/// Why practicing from a moment didn't come about.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
-pub enum PractiseFailure {
+pub enum PracticeFailure {
     /// The replay's position couldn't be taken.
     NotTaken,
     /// No map file was found for the replay.
@@ -499,8 +499,8 @@ pub struct PlaybackControlsOutcome {
     pub paused: Option<bool>,
     /// Whether the length and the track should be withheld.
     pub spoiler_free: Option<bool>,
-    /// Whether Practise from here was pressed.
-    pub practise: bool,
+    /// Whether Practice from here was pressed.
+    pub practice: bool,
 }
 
 impl PlaybackControlsOutcome {
@@ -512,7 +512,7 @@ impl PlaybackControlsOutcome {
             speed: None,
             paused: None,
             spoiler_free: None,
-            practise: false,
+            practice: false,
         }
     }
 }
@@ -585,8 +585,8 @@ fn draw_plate(
     ui.spacing_mut().item_spacing = Vec2::ZERO;
     let mut outcome = PlaybackControlsOutcome::new();
     let mut hint = Hint::new(hotkeys);
-    // Nothing moves the replay while it is followed from a moment to practise it.
-    if view.practise.state.busy() {
+    // Nothing moves the replay while it is followed from a moment to practice it.
+    if view.practice.state.busy() {
         ui.disable();
     }
     row(ui, INFO_ROW, |ui| {
@@ -726,37 +726,37 @@ fn draw_info_row(
         }
         slack -= ITEM_GAP + PAUSED_TAG_WIDTH;
     }
-    let practise_width = practise_button_width(ui, slack - ITEM_GAP * 2.0);
+    let practice_width = practice_button_width(ui, slack - ITEM_GAP * 2.0);
     ui.add_space(ITEM_GAP);
-    draw_practise_button(ui, view, practise_width, outcome, hint);
-    ui.add_space(slack - ITEM_GAP - practise_width);
+    draw_practice_button(ui, view, practice_width, outcome, hint);
+    ui.add_space(slack - ITEM_GAP - practice_width);
     draw_speed_stepper(ui, view, outcome, hint);
 }
 
-/// The size of the glyph on Practise from here.
-const PRACTISE_ICON: f32 = 15.0;
-/// The room on either side of what Practise from here holds, and between its glyph and label.
-const PRACTISE_PAD: f32 = 7.0;
+/// The size of the glyph on Practice from here.
+const PRACTICE_ICON: f32 = 15.0;
+/// The room on either side of what Practice from here holds, and between its glyph and label.
+const PRACTICE_PAD: f32 = 7.0;
 
-/// The label Practise from here carries where it has room for one.
-fn practise_label() -> String {
-    tr!("playbackControls.practise", "Practise")
+/// The label Practice from here carries where it has room for one.
+fn practice_label() -> String {
+    tr!("playbackControls.practice", "Practice")
 }
 
-/// How wide Practise from here is in `room`: its glyph and label, or its glyph alone where the
+/// How wide Practice from here is in `room`: its glyph and label, or its glyph alone where the
 /// label doesn't fit.
-fn practise_button_width(ui: &Ui, room: f32) -> f32 {
-    let label = small_label().galley(ui, &practise_label());
-    let labeled = PRACTISE_PAD * 3.0 + PRACTISE_ICON + label.size().x;
+fn practice_button_width(ui: &Ui, room: f32) -> f32 {
+    let label = small_label().galley(ui, &practice_label());
+    let labeled = PRACTICE_PAD * 3.0 + PRACTICE_ICON + label.size().x;
     match labeled <= room {
         true => labeled.ceil(),
         false => BOX_SIZE,
     }
 }
 
-/// Practise from here: an outlined control with the Try glyph, its label beside it where `width`
-/// has room for it. Its hover card says what it does, or why this replay can't be practised from.
-fn draw_practise_button(
+/// Practice from here: an outlined control with the Try glyph, its label beside it where `width`
+/// has room for it. Its hover card says what it does, or why this replay can't be practiced from.
+fn draw_practice_button(
     ui: &mut Ui,
     view: &PlaybackView,
     width: f32,
@@ -764,33 +764,33 @@ fn draw_practise_button(
     hint: &mut Hint,
 ) {
     let available = matches!(
-        view.practise.state,
-        PractiseState::Ready | PractiseState::Failed(_)
+        view.practice.state,
+        PracticeState::Ready | PracticeState::Failed(_)
     );
     let sense = match available {
         true => Sense::click(),
         false => Sense::hover(),
     };
     let (rect, response) = ui.allocate_exact_size(vec2(width, BOX_SIZE), sense);
-    let note = match view.practise.state {
-        PractiseState::Unavailable(PractiseUnavailable::MapSettings) => tr!(
-            "playbackControls.practiseMapSettings",
-            "A game played under its map's own settings can't be practised from: the sandbox \
+    let note = match view.practice.state {
+        PracticeState::Unavailable(PracticeUnavailable::MapSettings) => tr!(
+            "playbackControls.practiceMapSettings",
+            "A game played under its map's own settings can't be practiced from: the sandbox \
              doesn't run the map's triggers."
         ),
-        PractiseState::Unavailable(PractiseUnavailable::AtEnd) => tr!(
-            "playbackControls.practiseAtEnd",
-            "Go back from the end of the replay to practise from a moment of it."
+        PracticeState::Unavailable(PracticeUnavailable::AtEnd) => tr!(
+            "playbackControls.practiceAtEnd",
+            "Go back from the end of the replay to practice from a moment of it."
         ),
         _ => tr!(
-            "playbackControls.practiseNote",
+            "playbackControls.practiceNote",
             "Plays on from this moment in the sandbox, as one of the players, the others doing \
              what they did in the game."
         ),
     };
     hint.noted(
         &response,
-        || tr!("playbackControls.practiseTitle", "Practise from here"),
+        || tr!("playbackControls.practiceTitle", "Practice from here"),
         note,
     );
     if !ui.is_rect_visible(rect) {
@@ -816,29 +816,29 @@ fn draw_practise_button(
             false => theme::TEXT_SECONDARY,
         };
         let icon_x = match width > BOX_SIZE {
-            true => rect.left() + PRACTISE_PAD + PRACTISE_ICON * 0.5,
+            true => rect.left() + PRACTICE_PAD + PRACTICE_ICON * 0.5,
             false => rect.center().x,
         };
         crate::sandbox::icons::paint_icon(
             ui.painter(),
             pos2(icon_x, rect.center().y),
-            PRACTISE_ICON,
+            PRACTICE_ICON,
             crate::sandbox::icons::Icon::Try,
             color,
         );
         if width > BOX_SIZE {
             let galley = small_label()
                 .with_color(color)
-                .galley(ui, &practise_label());
+                .galley(ui, &practice_label());
             let at = pos2(
-                rect.left() + PRACTISE_PAD * 2.0 + PRACTISE_ICON,
+                rect.left() + PRACTICE_PAD * 2.0 + PRACTICE_ICON,
                 rect.center().y - galley.size().y * 0.5,
             );
             text::paint(ui.painter(), at, galley);
         }
     });
     if available && response.clicked() {
-        outcome.practise = true;
+        outcome.practice = true;
     }
 }
 
@@ -1442,7 +1442,7 @@ mod tests {
             multiplier: 1,
             spoiler_free: false,
             seek_pending: false,
-            practise: Default::default(),
+            practice: Default::default(),
         }
     }
 

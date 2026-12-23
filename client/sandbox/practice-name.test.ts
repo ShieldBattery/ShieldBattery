@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
-import { momentTime, replayName } from './practise-name'
+import { momentTime, replayName } from './practice-name'
 
-describe('client/sandbox/practise-name', () => {
+describe('client/sandbox/practice-name', () => {
   test('reads a moment as a game clock does', () => {
     // 12:34 of game time is 754 seconds, 17,953 frames at 42 ms.
     expect(momentTime(17953)).toBe('12:34')

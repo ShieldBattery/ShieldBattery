@@ -5,7 +5,7 @@
 //! straight line from the lower tier's lowest MMR to the next tier's lowest: the MMR the solo
 //! ladder's division bounds give a player whose points settle there (points are about
 //! [`POINTS_FOR_RATING_TARGET_FACTOR`] times rating). Bronze has no lower edge and Champion no upper
-//! one, so each is given one of its neighbour's spans: Bronze runs from MMR 0 one Silver span (in
+//! one, so each is given one of its neighbor's spans: Bronze runs from MMR 0 one Silver span (in
 //! headline values) below the Silver bar, and Champion from its bar to one Diamond span past it, as
 //! many MMR above its lowest as Diamond is wide, and no further.
 //!
@@ -18,7 +18,7 @@ use crate::sandbox_scenario::{AttemptLevel, HeadlineMetric, LevelBars, LevelTier
 pub const POINTS_FOR_RATING_TARGET_FACTOR: u32 = 4;
 
 /// Each level's lowest points in the solo ladder's divisions (version 2 of the bounds): the low
-/// bound of its first division, Bronze's taken as 0. With each level's colour as the ladder shows
+/// bound of its first division, Bronze's taken as 0. With each level's color as the ladder shows
 /// its divisions, which the overlay shows levels in.
 const TIERS: [(LevelTier, u32, u32); 6] = [
     (LevelTier::Bronze, 0, 0xBD7956),
@@ -220,7 +220,7 @@ mod test {
     }
 
     #[test]
-    fn bronze_and_champion_get_a_neighbours_span_and_stop_there() {
+    fn bronze_and_champion_get_a_neighbors_span_and_stop_there() {
         let time = bars([1200, 1100, 1000, 900, 800]);
         assert_eq!(level_of(TIME, &time, 1201).tier, LevelTier::Bronze);
         assert_eq!(level_of(TIME, &time, 1250).mmr, 300);
@@ -300,7 +300,7 @@ mod test {
     }
 
     #[test]
-    fn a_stepped_bar_stays_between_its_neighbours() {
+    fn a_stepped_bar_stays_between_its_neighbors() {
         let time = bars([1200, 1100, 1000, 900, 800]);
         assert_eq!(step_bar(TIME, &time, 2, 1).platinum, 1024);
         assert_eq!(step_bar(TIME, &time, 2, 10).platinum, 1099);
@@ -312,7 +312,7 @@ mod test {
     }
 
     #[test]
-    fn the_overlay_shows_each_level_in_the_ladders_colour() {
+    fn the_overlay_shows_each_level_in_the_ladders_color() {
         for (tier, _, rgb) in TIERS {
             let [_, r, g, b] = rgb.to_be_bytes();
             let shown = overlay_ui::sandbox::LevelTier::ALL[tier.index()];

@@ -137,7 +137,7 @@ pub fn build_view(knobs: &Knobs, clock: &Clock, spoiler_free: bool) -> PlaybackV
         multiplier: clock.multiplier,
         spoiler_free,
         seek_pending: knobs.seek_pending,
-        practise: Default::default(),
+        practice: Default::default(),
     }
 }
 

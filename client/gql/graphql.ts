@@ -3687,11 +3687,11 @@ export type NewsPostQuery = {
   } | null
 }
 
-export type PractiseKnownMapQueryVariables = Exact<{
+export type PracticeKnownMapQueryVariables = Exact<{
   hashes: Array<string> | string
 }>
 
-export type PractiseKnownMapQuery = { mapsByHash: Array<{ id: Types.SbMapId }> }
+export type PracticeKnownMapQuery = { mapsByHash: Array<{ id: Types.SbMapId }> }
 
 export type AccountSettings_CurrentUserFragment = {
   id: Types.SbUserId
@@ -24848,13 +24848,13 @@ export const NewsPostDocument = {
     },
   ],
 } as unknown as DocumentNode<NewsPostQuery, NewsPostQueryVariables>
-export const PractiseKnownMapDocument = {
+export const PracticeKnownMapDocument = {
   kind: 'Document',
   definitions: [
     {
       kind: 'OperationDefinition',
       operation: 'query',
-      name: { kind: 'Name', value: 'PractiseKnownMap' },
+      name: { kind: 'Name', value: 'PracticeKnownMap' },
       variableDefinitions: [
         {
           kind: 'VariableDefinition',
@@ -24893,7 +24893,7 @@ export const PractiseKnownMapDocument = {
       },
     },
   ],
-} as unknown as DocumentNode<PractiseKnownMapQuery, PractiseKnownMapQueryVariables>
+} as unknown as DocumentNode<PracticeKnownMapQuery, PracticeKnownMapQueryVariables>
 export const AccountSettingsDocument = {
   kind: 'Document',
   definitions: [

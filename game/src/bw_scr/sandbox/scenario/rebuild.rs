@@ -763,9 +763,9 @@ fn on_tile_grid(unit_type: UnitId, (x, y): (i32, i32)) -> (i32, i32) {
     (snap(x, placement.width), snap(y, placement.height))
 }
 
-/// Where the view opens centred on a scenario's game, for a view `screen` map pixels big: where it
+/// Where the view opens centered on a scenario's game, for a view `screen` map pixels big: where it
 /// was saved, unless the game plays the scenario and that view leaves out what the person needs
-/// first (see [`play_centre`]). The author's view is kept as it was in a game to edit, which
+/// first (see [`play_center`]). The author's view is kept as it was in a game to edit, which
 /// saves it again.
 fn opening_view(scenario: &Scenario, screen: (i32, i32)) -> (i32, i32) {
     let camera = scenario.camera;
@@ -781,14 +781,14 @@ fn opening_view(scenario: &Scenario, screen: (i32, i32)) -> (i32, i32) {
     else {
         return saved;
     };
-    play_centre(scenario, you, screen).unwrap_or(saved)
+    play_center(scenario, you, screen).unwrap_or(saved)
 }
 
-/// Where a view `screen` map pixels big opens centred for the scenario's player `player` to play
+/// Where a view `screen` map pixels big opens centered for the scenario's player `player` to play
 /// it, where the saved view doesn't show what they need first: their units together with the marks
 /// of the first coaching moment, if they all fit in the part of the view nothing covers; else
 /// their units, if the saved view shows none of them. `None` keeps the saved view.
-fn play_centre(scenario: &Scenario, player: u8, screen: (i32, i32)) -> Option<(i32, i32)> {
+fn play_center(scenario: &Scenario, player: u8, screen: (i32, i32)) -> Option<(i32, i32)> {
     let units: Vec<(i32, i32)> = scenario
         .units
         .iter()
@@ -825,14 +825,14 @@ fn play_centre(scenario: &Scenario, player: u8, screen: (i32, i32)) -> Option<(i
     if all.iter().all(shown) {
         return None;
     }
-    if let Some(centre) = camera::centre_on(&all, screen) {
-        return Some(centre);
+    if let Some(center) = camera::center_on(&all, screen) {
+        return Some(center);
     }
     if units.iter().any(shown) {
         return None;
     }
-    camera::centre_on(&units, screen)
-        .or_else(|| super::super::practise::centre_over(scenario, player))
+    camera::center_on(&units, screen)
+        .or_else(|| super::super::practice::center_over(scenario, player))
 }
 
 #[cfg(test)]
@@ -847,32 +847,32 @@ mod tests {
         serde_json::from_str(MUTA_SAMPLE).expect("the sample reads")
     }
 
-    /// Whether a view centred at `centre` shows `point` clear of the bars and the console.
-    fn clear_at(centre: (i32, i32), point: (i32, i32)) -> bool {
-        let corner = (centre.0 - SCREEN.0 / 2, centre.1 - SCREEN.1 / 2);
+    /// Whether a view centered at `center` shows `point` clear of the bars and the console.
+    fn clear_at(center: (i32, i32), point: (i32, i32)) -> bool {
+        let corner = (center.0 - SCREEN.0 / 2, center.1 - SCREEN.1 / 2);
         camera::uncovered_shows(corner, SCREEN, point)
     }
 
     #[test]
     fn a_play_view_shows_the_units_and_the_first_moments_marks() {
         let scenario = muta();
-        let centre = play_centre(&scenario, 0, SCREEN).expect("the saved view cuts the mark off");
+        let center = play_center(&scenario, 0, SCREEN).expect("the saved view cuts the mark off");
         for unit in scenario.units.iter().filter(|x| x.owner == 0) {
-            assert!(clear_at(centre, (unit.x, unit.y)), "{unit:?} at {centre:?}");
+            assert!(clear_at(center, (unit.x, unit.y)), "{unit:?} at {center:?}");
         }
         assert!(
-            clear_at(centre, (3440, 3600)),
-            "the arrow's end at {centre:?}"
+            clear_at(center, (3440, 3600)),
+            "the arrow's end at {center:?}"
         );
     }
 
     #[test]
     fn a_saved_view_that_shows_it_all_is_kept() {
         let mut scenario = muta();
-        let centre = play_centre(&scenario, 0, SCREEN).expect("moved");
-        scenario.camera.x = centre.0 - SCREEN.0 / 2;
-        scenario.camera.y = centre.1 - SCREEN.1 / 2;
-        assert_eq!(play_centre(&scenario, 0, SCREEN), None);
+        let center = play_center(&scenario, 0, SCREEN).expect("moved");
+        scenario.camera.x = center.0 - SCREEN.0 / 2;
+        scenario.camera.y = center.1 - SCREEN.1 / 2;
+        assert_eq!(play_center(&scenario, 0, SCREEN), None);
     }
 
     #[test]
@@ -881,9 +881,9 @@ mod tests {
         scenario.moments.clear();
         scenario.camera.x = 0;
         scenario.camera.y = 0;
-        let centre = play_centre(&scenario, 0, SCREEN).expect("moved");
+        let center = play_center(&scenario, 0, SCREEN).expect("moved");
         for unit in scenario.units.iter().filter(|x| x.owner == 0) {
-            assert!(clear_at(centre, (unit.x, unit.y)), "{unit:?} at {centre:?}");
+            assert!(clear_at(center, (unit.x, unit.y)), "{unit:?} at {center:?}");
         }
     }
 
@@ -898,6 +898,6 @@ mod tests {
             .expect("a unit");
         scenario.units[far].x = 100;
         scenario.units[far].y = 100;
-        assert_eq!(play_centre(&scenario, 0, SCREEN), None);
+        assert_eq!(play_center(&scenario, 0, SCREEN), None);
     }
 }

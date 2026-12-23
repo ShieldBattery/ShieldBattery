@@ -1,7 +1,7 @@
 //! What the host tells the controls of a scenario's levels: the headline number a passing attempt
 //! is measured by, the bars that place it on one of the ladder's levels, and the levels reached.
 //!
-//! A level is shown as the ladder shows a division: its name in its colour, with the MMR its
+//! A level is shown as the ladder shows a division: its name in its color, with the MMR its
 //! headline value places at beside it ("Diamond level · 2150"). Times are frames of game time,
 //! shown as minutes and seconds; the other headline numbers are minerals and gas.
 
@@ -142,7 +142,7 @@ impl LevelTier {
         tr!("sandbox.levelName", "{{level}} level", level = self.name())
     }
 
-    /// The colour the ladder shows its divisions in.
+    /// The color the ladder shows its divisions in.
     pub fn color(self) -> Color32 {
         let rgb = match self {
             LevelTier::Bronze => 0xBD7956,
@@ -383,7 +383,7 @@ pub(super) fn standing(ui: &mut Ui, levels: &LevelsView, width: f32, tight: bool
     }
 }
 
-/// The level a passing attempt reached and its MMR, in the level's colour, marked when it is a new
+/// The level a passing attempt reached and its MMR, in the level's color, marked when it is a new
 /// best: for the result, in the row of its title.
 pub(super) fn reached_title(ui: &mut Ui, reached: ReachedView, new_best: bool, size: f32) {
     ui.label(
@@ -453,8 +453,8 @@ fn next_line(levels: &LevelsView, tier: LevelTier) -> String {
 /// The height of the strip of bars.
 const STRIP: f32 = 22.0;
 
-/// The bars as a strip, worst at the left: each level's stretch in its colour, a tick at each bar,
-/// and a mark at each of `marks`' headline values, in its colour. A value past the strip's ends
+/// The bars as a strip, worst at the left: each level's stretch in its color, a tick at each bar,
+/// and a mark at each of `marks`' headline values, in its color. A value past the strip's ends
 /// marks its end.
 pub(super) fn strip(ui: &mut Ui, levels: &LevelsView, marks: &[(u32, Color32)], width: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, STRIP), Sense::hover());

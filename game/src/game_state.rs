@@ -115,8 +115,8 @@ pub enum GameStateMessage {
     ReportResult(crate::app_messages::ReportResult),
     /// The app saved (or couldn't save) a sandbox game's scenario.
     SandboxScenarioSaved(crate::app_messages::SandboxScenarioSaved),
-    /// The app couldn't open the sandbox game asked for to practise from the replay.
-    SandboxPractiseFailed(crate::app_messages::SandboxPractiseFailed),
+    /// The app couldn't open the sandbox game asked for to practice from the replay.
+    SandboxPracticeFailed(crate::app_messages::SandboxPracticeFailed),
     SetServerConfig(ServerConfig),
     SetupGame(Box<GameSetupInfo>),
     /// The fully-known joined-player set, built directly from the session roster + slot layout.
@@ -932,13 +932,13 @@ impl GameState {
             SandboxScenarioSaved(saved) => {
                 crate::bw_scr::sandbox_scenario_saved(&saved);
             }
-            SandboxPractiseFailed(failed) => {
-                crate::bw_scr::sandbox_practise::failed(match failed.reason {
-                    crate::app_messages::SandboxPractiseFailure::MapNotFound => {
-                        crate::bw_scr::sandbox_practise::Failure::MapNotFound
+            SandboxPracticeFailed(failed) => {
+                crate::bw_scr::sandbox_practice::failed(match failed.reason {
+                    crate::app_messages::SandboxPracticeFailure::MapNotFound => {
+                        crate::bw_scr::sandbox_practice::Failure::MapNotFound
                     }
-                    crate::app_messages::SandboxPractiseFailure::NotOpened => {
-                        crate::bw_scr::sandbox_practise::Failure::NotOpened
+                    crate::app_messages::SandboxPracticeFailure::NotOpened => {
+                        crate::bw_scr::sandbox_practice::Failure::NotOpened
                     }
                 });
             }
@@ -1234,7 +1234,7 @@ impl GameState {
             | ReportPlayer(..)
             | SandboxScenarioSave(..)
             | SandboxAttempt(..)
-            | SandboxPractise(..) => (),
+            | SandboxPractice(..) => (),
             MinimapSettings {
                 color_mode,
                 terrain_hidden,
@@ -2233,7 +2233,7 @@ mod tests {
     }
 
     #[test]
-    fn a_practise_launch_opens_in_try_unsaved() {
+    fn a_practice_launch_opens_in_try_unsaved() {
         let mut json = v2_setup_info_json();
         json["isSandbox"] = serde_json::json!(true);
         json["sandboxOptions"] = serde_json::json!({

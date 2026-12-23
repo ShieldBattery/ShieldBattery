@@ -259,7 +259,7 @@ export function ScenarioDescriptionDialog({
         <Intro>
           {t(
             'scenarios.description.intro',
-            'Say what the scenario practises and how to approach it. Players see this on its page.',
+            'Say what the scenario practices and how to approach it. Players see this on its page.',
           )}
         </Intro>
         <TextField

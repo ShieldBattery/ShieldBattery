@@ -21,7 +21,7 @@ use parking_lot::Mutex;
 
 use super::super::playback::{player_state, units_named};
 use super::super::scenario;
-use crate::app_messages::SandboxPractise;
+use crate::app_messages::SandboxPractice;
 use crate::bw::players::StormPlayerId;
 use crate::bw::unit::Unit;
 use crate::bw::{self, Bw};
@@ -38,7 +38,7 @@ pub const FOLLOW_SECONDS: i64 = 180;
 /// be fast-forwarded: its fastest.
 const FALLBACK_SPEED: (u32, u32) = (6, 16);
 
-/// Where practising from a moment of the replay stands.
+/// Where practicing from a moment of the replay stands.
 enum Stage {
     /// The replay is followed from the moment.
     Following(Box<Follow>),
@@ -48,7 +48,7 @@ enum Stage {
     Failed(Failure),
 }
 
-/// Why practising from the moment didn't come about.
+/// Why practicing from the moment didn't come about.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum Failure {
     /// The replay's position couldn't be taken as a scenario.
@@ -93,7 +93,7 @@ struct Taken {
 /// moment where the replay can't seek by keyframe: one game process plays one replay.
 static STAGE: Mutex<Option<Stage>> = Mutex::new(None);
 
-/// What the viewer is shown of practising from the moment: how far the replay has been followed,
+/// What the viewer is shown of practicing from the moment: how far the replay has been followed,
 /// as a part of the way to the end of the follow, or what came of it.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum Shown {
@@ -102,7 +102,7 @@ pub enum Shown {
     Failed(Failure),
 }
 
-/// What the viewer is shown of practising from the moment, the replay being at frame `frame`, or
+/// What the viewer is shown of practicing from the moment, the replay being at frame `frame`, or
 /// `None` while nothing is asked.
 pub fn shown(frame: u32) -> Option<Shown> {
     Some(match STAGE.lock().as_ref()? {
@@ -133,7 +133,7 @@ pub fn begin(side: u8, speed: (u32, u32)) -> bool {
     if matches!(*stage, Some(Stage::Following(_) | Stage::Opening)) {
         return false;
     }
-    info!("Practise: player {side} from the next frame stepped asked for");
+    info!("Practice: player {side} from the next frame stepped asked for");
     *stage = Some(Stage::Following(Box::new(Follow {
         side,
         at: None,
@@ -153,7 +153,7 @@ pub fn begin(side: u8, speed: (u32, u32)) -> bool {
 /// [`super::notes::DebugFollow`]). Asked before the replay reaches the frame.
 #[cfg(debug_assertions)]
 pub fn ask_replay_capture(side: u8, at: u32, frames: u32, debug: super::notes::DebugFollow) {
-    info!("Practise: capture of player {side} at frame {at} asked for, {frames} frames followed");
+    info!("Practice: capture of player {side} at frame {at} asked for, {frames} frames followed");
     *STAGE.lock() = Some(Stage::Following(Box::new(Follow {
         side,
         at: Some(at),
@@ -166,14 +166,14 @@ pub fn ask_replay_capture(side: u8, at: u32, frames: u32, debug: super::notes::D
     })));
 }
 
-/// Stops following the replay, or puts away what came of practising from it. Returns the playback
+/// Stops following the replay, or puts away what came of practicing from it. Returns the playback
 /// commands that put the replay back at the moment, paused, for the caller to send.
 pub fn cancel() -> Vec<PlaybackCommand> {
     let mut stage = STAGE.lock();
     match stage.take() {
         Some(Stage::Following(follow)) => {
             info!(
-                "Practise: following from frame {:?} canceled after {:?}",
+                "Practice: following from frame {:?} canceled after {:?}",
                 follow.at,
                 follow.began.elapsed()
             );
@@ -192,7 +192,7 @@ pub fn cancel() -> Vec<PlaybackCommand> {
 pub fn failed(failure: Failure) {
     let mut stage = STAGE.lock();
     if matches!(*stage, Some(Stage::Opening)) {
-        warn!("Practise: the app couldn't open the sandbox game: {failure:?}");
+        warn!("Practice: the app couldn't open the sandbox game: {failure:?}");
         *stage = Some(Stage::Failed(failure));
     }
 }
@@ -226,19 +226,19 @@ pub unsafe fn replay_frame(bw: &BwScr, frame: u32) {
         }
         if follow.taken.is_none() {
             if frame > at {
-                warn!("Practise: the replay was at frame {frame} past {at}; nothing taken");
+                warn!("Practice: the replay was at frame {frame} past {at}; nothing taken");
                 *stage = Some(Stage::Failed(Failure::NotTaken));
                 return;
             }
             let Some(taken) = take(bw, follow.side) else {
-                warn!("Practise: the replay's position couldn't be taken");
+                warn!("Practice: the replay's position couldn't be taken");
                 *stage = Some(Stage::Failed(Failure::NotTaken));
                 return;
             };
             follow.taken = Some(taken);
             let frames = *follow.frames.get_or_insert_with(|| follow_frames(bw, at));
             if frames > 0 && !crate::replay_seek::fast_forward_to(at + frames) {
-                info!("Practise: the replay can't be fast-forwarded; it is played at its fastest");
+                info!("Practice: the replay can't be fast-forwarded; it is played at its fastest");
                 follow.played = true;
                 bw.send_replay_command(PlaybackCommand::Speed {
                     speed_index: FALLBACK_SPEED.0,
@@ -390,7 +390,7 @@ unsafe fn take(bw: &BwScr, side: u8) -> Option<Taken> {
             commands: Vec::new(),
         });
         info!(
-            "Practise: took frame {} as player {side}: {} units, players {:?}, simplified {:?}",
+            "Practice: took frame {} as player {side}: {} units, players {:?}, simplified {:?}",
             (*game).frame_count,
             scenario.units.len(),
             captured.player_ids,
@@ -425,7 +425,7 @@ unsafe fn finish(bw: &BwScr, follow: Follow, followed: u32) {
             source.commands = std::mem::take(&mut taken.commands);
         }
         info!(
-            "Practise: followed {followed} frames from frame {:?} in {:?}{}: {} commands kept",
+            "Practice: followed {followed} frames from frame {:?} in {:?}{}: {} commands kept",
             follow.at,
             follow.began.elapsed(),
             match follow.played {
@@ -444,8 +444,8 @@ unsafe fn finish(bw: &BwScr, follow: Follow, followed: u32) {
             return;
         }
         *STAGE.lock() = Some(Stage::Opening);
-        game_thread::send_game_msg_to_async(GameThreadMessage::SandboxPractise(Box::new(
-            SandboxPractise {
+        game_thread::send_game_msg_to_async(GameThreadMessage::SandboxPractice(Box::new(
+            SandboxPractice {
                 scenario: Box::new(taken.scenario),
             },
         )));
@@ -476,7 +476,7 @@ mod tests {
     }
 
     #[test]
-    fn practising_is_asked_once_and_cancel_puts_the_replay_back_at_the_moment_paused() {
+    fn practicing_is_asked_once_and_cancel_puts_the_replay_back_at_the_moment_paused() {
         *STAGE.lock() = None;
         assert!(begin(1, (6, 2)));
         assert!(!begin(0, (6, 2)), "a second ask while following is refused");
@@ -509,7 +509,7 @@ mod tests {
         assert_eq!(shown(0), Some(Shown::Failed(Failure::MapNotFound)));
         assert!(
             begin(0, (6, 1)),
-            "practising can be asked again after a failure"
+            "practicing can be asked again after a failure"
         );
         assert!(!cancel().is_empty());
         assert_eq!(shown(0), None);

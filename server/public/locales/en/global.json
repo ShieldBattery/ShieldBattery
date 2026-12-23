@@ -3510,7 +3510,7 @@
       "clockLocation": "{{hour}} o'clock",
       "closesForMatch": "Closes by itself when your match starts.",
       "computerAtSlot": "Computer: slot {{slot}}",
-      "computerBehaviour": "What {{name}} does",
+      "computerBehavior": "What {{name}} does",
       "computerName": "Computer {{number}}",
       "computerSide": "{{name}}'s side",
       "enemy": "Enemy",
@@ -3575,7 +3575,7 @@
       "title": "Sandbox",
       "tryAgain": "Try again"
     },
-    "practise": {
+    "practice": {
       "name": "{{map}} · {{time}} from {{replay}}",
       "nameNoReplay": "{{map}} · {{time}}",
       "notOpened": "The sandbox game couldn't be opened."
@@ -3592,7 +3592,7 @@
       "title": "Delete scenario?"
     },
     "description": {
-      "intro": "Say what the scenario practises and how to approach it. Players see this on its page.",
+      "intro": "Say what the scenario practices and how to approach it. Players see this on its page.",
       "label": "Description",
       "title": "Edit description",
       "tooLong": "Keep it under {{max}} characters."

@@ -13,12 +13,12 @@ use overlay_ui::net_quality::NetQualityView;
 use overlay_ui::observer::{MatchupPlayerView, MatchupView};
 use overlay_ui::options::{OptionsLists, OptionsView, SettingChange};
 use overlay_ui::playback_controls::{
-    self, PlaybackView, PractiseFailure, PractiseState, PractiseUnavailable, PractiseView,
+    self, PlaybackView, PracticeFailure, PracticeState, PracticeUnavailable, PracticeView,
 };
 use overlay_ui::sandbox::SandboxCommand;
 use overlay_ui::shell::{
     DisconnectSurface, FrameOutput, HostFrame, InputCapture, Intent, ModalId, Mode, NativeDialog,
-    PanelPrefs, PauseControl, PractiseAsk, Shell, Views, hotkeys,
+    PanelPrefs, PauseControl, PracticeAsk, Shell, Views, hotkeys,
 };
 use parking_lot::Mutex;
 use rally_point_client::proto::ids::SlotId;
@@ -34,7 +34,7 @@ use crate::bw_scr::replay_playback::{PlaybackState, ReplayCommand};
 use crate::bw_scr::scr;
 use crate::bw_scr::stat_txt::StatTxt;
 use crate::bw_scr::{
-    BwCursorType, DialogList, console, dialog_hook, hotkey_presses, sandbox_practise,
+    BwCursorType, DialogList, console, dialog_hook, hotkey_presses, sandbox_practice,
 };
 use crate::first_person::track::MouseButton;
 use crate::game_thread;
@@ -1037,7 +1037,7 @@ impl OverlayState {
             multiplier: replay.playback.multiplier,
             spoiler_free: self.shell.panel_prefs().spoiler_free,
             seek_pending: replay.playback.seek_pending,
-            practise: practise_view(bw, replay, self.out_state.replay_visions),
+            practice: practice_view(bw, replay, self.out_state.replay_visions),
         });
         // A copy for the frame rather than a lock held across the draw: the intents the frame
         // reports back take the lock again to record what the player moved.
@@ -1575,7 +1575,7 @@ impl OverlayState {
             Intent::LeaveGame | Intent::AbandonGame => self.out_state.leave_game = true,
             // A sandbox game has nobody else in it to tell, so leaving one just ends its loop.
             Intent::Sandbox(SandboxCommand::Leave) => self.out_state.leave_game = true,
-            Intent::Practise(PractiseAsk::Begin { side }) => {
+            Intent::Practice(PracticeAsk::Begin { side }) => {
                 let Some(replay) = bw.replay else {
                     return;
                 };
@@ -1583,7 +1583,7 @@ impl OverlayState {
                 let speed = (playback.speed_index, playback.multiplier);
                 // The position is taken as the replay steps the frame it is paused on, so it has to
                 // play for that.
-                if sandbox_practise::begin(side, speed) {
+                if sandbox_practice::begin(side, speed) {
                     replay_commands.push(ReplayCommand::Speed {
                         speed_index: playback.speed_index,
                         multiplier: playback.multiplier,
@@ -1591,8 +1591,8 @@ impl OverlayState {
                     });
                 }
             }
-            Intent::Practise(PractiseAsk::Cancel) => {
-                replay_commands.extend(sandbox_practise::cancel());
+            Intent::Practice(PracticeAsk::Cancel) => {
+                replay_commands.extend(sandbox_practice::cancel());
             }
             Intent::Sandbox(command) => {
                 let screen = self.ctx.viewport_rect();
@@ -2493,29 +2493,29 @@ fn replay_players_by_team(bw: &BwVars) -> impl Iterator<Item = (u8, u8)> + use<>
     ordered.into_iter()
 }
 
-/// Where practising from the moment the replay `replay` shows stands, with the player the side
+/// Where practicing from the moment the replay `replay` shows stands, with the player the side
 /// picker starts on: the viewer's own, if they played in the game, else the one player whose vision
 /// alone is shown in `replay_visions`, a mask of game player ids.
-fn practise_view(bw: &BwVars, replay: ReplayVars, replay_visions: u8) -> PractiseView {
+fn practice_view(bw: &BwVars, replay: ReplayVars, replay_visions: u8) -> PracticeView {
     let frame = bw.game.frame_count();
-    let state = match sandbox_practise::shown(frame) {
-        Some(sandbox_practise::Shown::Preparing(done)) => PractiseState::Preparing {
+    let state = match sandbox_practice::shown(frame) {
+        Some(sandbox_practice::Shown::Preparing(done)) => PracticeState::Preparing {
             percent: (done * 100.0).floor().clamp(0.0, 99.0) as u8,
         },
-        Some(sandbox_practise::Shown::Opening) => PractiseState::Opening,
-        Some(sandbox_practise::Shown::Failed(failure)) => PractiseState::Failed(match failure {
-            sandbox_practise::Failure::NotTaken => PractiseFailure::NotTaken,
-            sandbox_practise::Failure::MapNotFound => PractiseFailure::MapNotFound,
-            sandbox_practise::Failure::NotOpened => PractiseFailure::NotOpened,
+        Some(sandbox_practice::Shown::Opening) => PracticeState::Opening,
+        Some(sandbox_practice::Shown::Failed(failure)) => PracticeState::Failed(match failure {
+            sandbox_practice::Failure::NotTaken => PracticeFailure::NotTaken,
+            sandbox_practice::Failure::MapNotFound => PracticeFailure::MapNotFound,
+            sandbox_practice::Failure::NotOpened => PracticeFailure::NotOpened,
         }),
         None if crate::game_thread::is_ums() => {
-            PractiseState::Unavailable(PractiseUnavailable::MapSettings)
+            PracticeState::Unavailable(PracticeUnavailable::MapSettings)
         }
         // The replay steps no frame past its last, where the position would be taken.
         None if frame.saturating_add(1) >= replay.end_frame => {
-            PractiseState::Unavailable(PractiseUnavailable::AtEnd)
+            PracticeState::Unavailable(PracticeUnavailable::AtEnd)
         }
-        None => PractiseState::Ready,
+        None => PracticeState::Ready,
     };
     let own = crate::game_thread::local_user_id().and_then(|me| {
         let data = crate::game_thread::sbat_replay_data()?;
@@ -2525,7 +2525,7 @@ fn practise_view(bw: &BwVars, replay: ReplayVars, replay_visions: u8) -> Practis
     let watched = (replay_visions.count_ones() == 1)
         .then(|| replay_visions.trailing_zeros() as u8)
         .filter(|&x| is_active_player(bw, usize::from(x)));
-    PractiseView {
+    PracticeView {
         state,
         default_side: own.or(watched),
     }

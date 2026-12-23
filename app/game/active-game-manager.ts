@@ -38,8 +38,8 @@ import {
   GameBlockRequestFailure,
   InGameReportRequest,
   InGameReportResult,
-  SandboxPractiseFailure,
-  SandboxPractiseRequest,
+  SandboxPracticeFailure,
+  SandboxPracticeRequest,
 } from '../../common/ipc'
 import { readSandboxScenario } from '../../common/sandbox/scenario'
 import { DEFAULT_LOCAL_SETTINGS } from '../../common/settings/default-settings'
@@ -266,7 +266,7 @@ export type ActiveGameManagerEvents = {
   replayDiagnosticsRequested: [request: ReplayDiagnosticsRequest]
   setUserBlocked: [gameId: string, userId: SbUserId, blocked: boolean]
   reportPlayer: [gameId: string, request: InGameReportRequest]
-  sandboxPractise: [request: SandboxPractiseRequest]
+  sandboxPractice: [request: SandboxPracticeRequest]
 }
 
 @singleton()
@@ -1394,36 +1394,36 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
   }
 
   /**
-   * Passes on a game's ask to practise from a moment: a scenario taken from the replay it plays, or
+   * Passes on a game's ask to practice from a moment: a scenario taken from the replay it plays, or
    * the scenario of the sandbox game it is with its sides swapped. The renderer launches the sandbox
    * game, which is where the scenario is checked.
    */
-  handleSandboxPractise(gameId: string, scenario: object) {
+  handleSandboxPractice(gameId: string, scenario: object) {
     const game = this.gameFor(gameId)
     const map = game?.config?.setup.map
     if (!map) {
       return
     }
-    log.info(`Game ${gameId} asked to practise from a moment`)
+    log.info(`Game ${gameId} asked to practice from a moment`)
     const creditGameId =
       game?.config && isSandboxLaunchConfig(game.config)
         ? game.config.setup.sandboxOptions?.creditGameId
         : undefined
     this.emit(
-      'sandboxPractise',
+      'sandboxPractice',
       isReplayMapInfo(map)
         ? { gameId, scenario, replayPath: map.path }
         : { gameId, scenario, map, ...(creditGameId ? { creditGameId } : {}) },
     )
   }
 
-  /** Tells the game `gameId` that the sandbox game it asked to practise in couldn't be launched. */
-  sandboxPractiseFailed(gameId: string, reason: SandboxPractiseFailure) {
+  /** Tells the game `gameId` that the sandbox game it asked to practice in couldn't be launched. */
+  sandboxPracticeFailed(gameId: string, reason: SandboxPracticeFailure) {
     if (!this.gameFor(gameId)) {
       return
     }
 
-    this.emit('gameCommand', gameId, 'sandboxPractiseFailed', { reason })
+    this.emit('gameCommand', gameId, 'sandboxPracticeFailed', { reason })
   }
 
   blockRequestFailed(gameId: string, failure: GameBlockRequestFailure) {

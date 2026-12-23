@@ -57,7 +57,7 @@ use super::judge::{GoalPanel, Goals, Judge, Progress, Tally};
 use super::mode::{self, Mode};
 use super::pace::{self, Speed};
 use super::playback::{self, Driver, FrameCommands, Script};
-use super::practise;
+use super::practice;
 use super::rules::{self, Rules};
 use super::scenario::{self, UnitTag};
 use super::state::{self, Kept};
@@ -488,7 +488,7 @@ unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) ->
         };
         let content = authored.content();
         let mut scripts = Vec::new();
-        scripts.extend(practise::side_scripts(bw, &content.replayed));
+        scripts.extend(practice::side_scripts(bw, &content.replayed));
         scripts.extend(content.recorded.iter().cloned());
         let rule_sides = authored.rule_sides(bw);
         let Some(start) = state::capture(bw) else {
@@ -528,8 +528,8 @@ unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) ->
         // A scenario taken from a replay with no reference run of its own has the replay's own
         // run from the moment as one.
         let reference = reference.or_else(|| {
-            let players = practise::all_players()?;
-            let script = practise::replay_script(bw, &players)?;
+            let players = practice::all_players()?;
+            let script = practice::replay_script(bw, &players)?;
             Some(Run {
                 kind: RunKind::Reference,
                 seed: content.seed,
@@ -541,7 +541,7 @@ unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) ->
                 judge: Judge::start(bw, &content.goals, person),
                 coach: Coach::new(&content.moments),
                 progress: Vec::new(),
-                frames: practise::replay_frames(),
+                frames: practice::replay_frames(),
                 ended: None,
                 start_hash: String::new(),
                 camera: Track::default(),
@@ -552,7 +552,7 @@ unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) ->
         let has_reference = reference.is_some();
         let cut = match builder {
             Some(_) => None,
-            None => practise::source().map(|_| {
+            None => practice::source().map(|_| {
                 let others: Vec<(u8, playback::Then)> = scenario::slot_players()
                     .into_iter()
                     .flatten()
@@ -563,7 +563,7 @@ unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) ->
                     })
                     .collect();
                 Cut {
-                    replay_scripts: practise::side_scripts(bw, &others),
+                    replay_scripts: practice::side_scripts(bw, &others),
                     players: scenario::launched_scenario()
                         .map(|launched| {
                             let ids = scenario::slot_players();
@@ -671,7 +671,7 @@ pub(super) unsafe fn open_if_play(bw: &BwScr) {
     if !is_play() {
         return;
     }
-    // A scenario practised from a moment of a game opens straight in an attempt.
+    // A scenario practiced from a moment of a game opens straight in an attempt.
     let then = game_thread::setup_info()
         .is_some_and(|x| x.sandbox_options.try_at_once)
         .then_some(Ask::Try);
@@ -1004,7 +1004,7 @@ unsafe fn begin_run(bw: &BwScr, kind: RunKind, seed: Option<u32>) -> bool {
                     rules,
                 });
                 if let Some(run) = session.attempt.as_mut() {
-                    run.camera.note(0, camera::view_centre(bw));
+                    run.camera.note(0, camera::view_center(bw));
                 }
                 session.hinted = hinted_now(session);
             }
@@ -1027,7 +1027,7 @@ unsafe fn begin_run(bw: &BwScr, kind: RunKind, seed: Option<u32>) -> bool {
         #[cfg(debug_assertions)]
         super::debug::note_run(kind, "start", 0, &start_hash, None);
         #[cfg(debug_assertions)]
-        practise::note_run_frame(bw, run_kind_name(kind), 0);
+        practice::note_run_frame(bw, run_kind_name(kind), 0);
         true
     }
 }
@@ -1289,7 +1289,7 @@ fn swap_sides() {
         true => ControlledBy::Replay,
         false => ControlledBy::HoldStill,
     };
-    let Some(mut swapped) = practise::swapped(launched, 1, opponent) else {
+    let Some(mut swapped) = practice::swapped(launched, 1, opponent) else {
         warn!("Sandbox session: the scenario can't be played as another side");
         return;
     };
@@ -1297,8 +1297,8 @@ fn swap_sides() {
     swapped.id = String::new();
     cut.swapping = true;
     info!("Sandbox session: playing the scenario as its next player asked for");
-    game_thread::send_game_msg_to_async(game_thread::GameThreadMessage::SandboxPractise(Box::new(
-        crate::app_messages::SandboxPractise {
+    game_thread::send_game_msg_to_async(game_thread::GameThreadMessage::SandboxPractice(Box::new(
+        crate::app_messages::SandboxPractice {
             scenario: Box::new(swapped),
         },
     )));
@@ -1336,7 +1336,7 @@ unsafe fn rewind(bw: &BwScr) {
         run.cursor = run.commands.len();
         run.progress.retain(|x| x.0 <= frame);
         run.camera.cut_after(frame);
-        run.camera.note(frame, camera::view_centre(bw));
+        run.camera.note(frame, camera::view_center(bw));
         drop(guard);
         keep_wanted_cheat_flags(bw);
         let state = hash(bw);
@@ -2103,7 +2103,7 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
                 .rollback_frame_count()
                 .unwrap_or(0)
                 .saturating_sub(recording.start_frame);
-            recording.camera.note(frame, camera::view_centre(bw));
+            recording.camera.note(frame, camera::view_center(bw));
             if let Some((judge, goals)) = recording.judge.as_mut() {
                 judge.follow(bw, goals, frame);
             }
@@ -2151,7 +2151,7 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
             }
             run.coach.after_step(&moments, frame);
             if !run.playback && run.ended.is_none() && current == Mode::Try {
-                run.camera.note(frame, camera::view_centre(bw));
+                run.camera.note(frame, camera::view_center(bw));
             }
             let last_keyframe = run.keyframes.last().map_or(0, |x| x.frame);
             if frame.is_multiple_of(run.interval) && frame > last_keyframe {
@@ -2177,7 +2177,7 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
                 super::debug::note_reference_frame(frame, &hash(bw));
             }
             #[cfg(debug_assertions)]
-            practise::note_run_frame(bw, run_kind_name(kind), frame);
+            practice::note_run_frame(bw, run_kind_name(kind), frame);
             let at_end = run.frames.is_some_and(|x| frame >= x);
             match kind {
                 RunKind::Reference if run.frames == Some(frame) => {
@@ -2665,7 +2665,7 @@ unsafe fn start_recording(bw: &BwScr) {
             units: Vec::new(),
             camera: {
                 let mut track = Track::default();
-                track.note(0, camera::view_centre(bw));
+                track.note(0, camera::view_center(bw));
                 track
             },
             start_units,

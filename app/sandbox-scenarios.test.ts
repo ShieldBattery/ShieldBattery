@@ -675,7 +675,7 @@ describe('app/sandbox-scenarios', () => {
       expect((await store.pendingUploads(ALICE)).map(p => p.id)).toEqual([sample.id])
     })
 
-    test('a practise cut saved as new carries the game to credit until its first upload', async () => {
+    test('a practice cut saved as new carries the game to credit until its first upload', async () => {
       store.setAccount(ALICE)
       const cut = await store.save(scenario(replaySample as any), {
         overwrite: false,

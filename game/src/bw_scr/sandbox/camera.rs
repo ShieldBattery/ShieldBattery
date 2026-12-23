@@ -1,6 +1,6 @@
 //! Where the person looks over a scenario's runs.
 //!
-//! Recording the reference run and trying an attempt keep a track of the view's centre: a key at
+//! Recording the reference run and trying an attempt keep a track of the view's center: a key at
 //! each frame of the run the view moved on (see [`Track`]). Watching the reference run and reviewing
 //! an attempt follow the run's own track, moving the view to where the person who made the run
 //! looked. The person moving the view themselves stops following, until they ask for it again
@@ -31,7 +31,7 @@ const MOVED_BY_PERSON: i32 = 3;
 pub struct Track(pub Vec<CameraKey>);
 
 impl Track {
-    /// Notes the view centred on `at` on `frame` of the run, if it moved since the last key.
+    /// Notes the view centered on `at` on `frame` of the run, if it moved since the last key.
     pub fn note(&mut self, frame: u32, (x, y): (i32, i32)) {
         let keys = &mut self.0;
         match keys.last_mut() {
@@ -59,7 +59,7 @@ impl Track {
         self.0.retain(|key| key.frame <= frame);
     }
 
-    /// Where the view was centred on `frame`, moving smoothly between keys a few frames apart.
+    /// Where the view was centered on `frame`, moving smoothly between keys a few frames apart.
     pub fn at(&self, frame: u32) -> Option<(i32, i32)> {
         let keys = &self.0;
         let next = keys.partition_point(|key| key.frame <= frame);
@@ -79,7 +79,7 @@ impl Track {
 struct Follow {
     /// Whether the view follows the run shown.
     on: bool,
-    /// Where following last left the view's centre, which the person moving the view leaves.
+    /// Where following last left the view's center, which the person moving the view leaves.
     set: Option<(i32, i32)>,
 }
 
@@ -104,8 +104,8 @@ pub(super) fn is_following() -> bool {
     FOLLOW.lock().on
 }
 
-/// The centre of the person's view, in map pixels, kept on the map.
-pub(super) unsafe fn view_centre(bw: &BwScr) -> (i32, i32) {
+/// The center of the person's view, in map pixels, kept on the map.
+pub(super) unsafe fn view_center(bw: &BwScr) -> (i32, i32) {
     unsafe {
         let width = bw.game_screen_width_bwpx.resolve() as i32;
         let height = bw.game_screen_height_bwpx.resolve() as i32;
@@ -131,7 +131,7 @@ unsafe fn view_rect(bw: &BwScr) -> (i32, i32, i32, i32) {
     }
 }
 
-/// Centres the view on `at` as far as the map lets it, returning where its centre ends up.
+/// Centers the view on `at` as far as the map lets it, returning where its center ends up.
 unsafe fn move_view(bw: &BwScr, (x, y): (i32, i32)) -> (i32, i32) {
     let clamp = |v: i32| v.clamp(0, i32::from(i16::MAX)) as i16;
     unsafe {
@@ -139,7 +139,7 @@ unsafe fn move_view(bw: &BwScr, (x, y): (i32, i32)) -> (i32, i32) {
             x: clamp(x),
             y: clamp(y),
         });
-        view_centre(bw)
+        view_center(bw)
     }
 }
 
@@ -152,7 +152,7 @@ pub(super) unsafe fn follow(bw: &BwScr, track: &Track, frame: u32, held: bool) {
         return;
     }
     unsafe {
-        let now = view_centre(bw);
+        let now = view_center(bw);
         if let Some(set) = follow.set
             && ((now.0 - set.0).abs() > MOVED_BY_PERSON || (now.1 - set.1).abs() > MOVED_BY_PERSON)
         {
@@ -175,7 +175,7 @@ pub(super) unsafe fn follow(bw: &BwScr, track: &Track, frame: u32, held: bool) {
     }
 }
 
-/// Centres the view on `points` (map pixels) if any of them is off screen or under the overlay's
+/// Centers the view on `points` (map pixels) if any of them is off screen or under the overlay's
 /// bars or the game's console, where following, if on, carries on from.
 pub(super) unsafe fn bring_into_view(bw: &BwScr, points: &[(i32, i32)]) {
     if points.is_empty() {
@@ -190,17 +190,17 @@ pub(super) unsafe fn bring_into_view(bw: &BwScr, points: &[(i32, i32)]) {
         {
             return;
         }
-        let at = centre_on(points, screen).unwrap_or_else(|| {
+        let at = center_on(points, screen).unwrap_or_else(|| {
             let min_x = points.iter().map(|x| x.0).min().unwrap_or(0);
             let max_x = points.iter().map(|x| x.0).max().unwrap_or(0);
             let min_y = points.iter().map(|x| x.1).min().unwrap_or(0);
             let max_y = points.iter().map(|x| x.1).max().unwrap_or(0);
             ((min_x + max_x) / 2, (min_y + max_y) / 2)
         });
-        let centre = move_view(bw, at);
+        let center = move_view(bw, at);
         let mut follow = FOLLOW.lock();
         if follow.on {
-            follow.set = Some(centre);
+            follow.set = Some(center);
         }
     }
 }
@@ -230,9 +230,9 @@ pub(super) fn uncovered_shows(corner: (i32, i32), screen: (i32, i32), point: (i3
     (left..=left + size.0).contains(&point.0) && (top..=top + size.1).contains(&point.1)
 }
 
-/// The centre of a view `screen` map pixels big with the part of it nothing covers centred on
+/// The center of a view `screen` map pixels big with the part of it nothing covers centered on
 /// `points`, if they fit in that part.
-pub(super) fn centre_on(points: &[(i32, i32)], screen: (i32, i32)) -> Option<(i32, i32)> {
+pub(super) fn center_on(points: &[(i32, i32)], screen: (i32, i32)) -> Option<(i32, i32)> {
     let left = points.iter().map(|x| x.0).min()?;
     let right = points.iter().map(|x| x.0).max()?;
     let top = points.iter().map(|x| x.1).min()?;

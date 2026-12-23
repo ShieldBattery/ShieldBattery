@@ -496,21 +496,21 @@ pub struct SandboxAttemptRecord {
 /// are empty.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SandboxPractise {
+pub struct SandboxPractice {
     pub scenario: Box<crate::sandbox_scenario::Scenario>,
 }
 
-/// Sent by the app when it couldn't open the sandbox game a [`SandboxPractise`] asked for.
+/// Sent by the app when it couldn't open the sandbox game a [`SandboxPractice`] asked for.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SandboxPractiseFailed {
-    pub reason: SandboxPractiseFailure,
+pub struct SandboxPracticeFailed {
+    pub reason: SandboxPracticeFailure,
 }
 
-/// Why the app couldn't open a sandbox game to practise in.
+/// Why the app couldn't open a sandbox game to practice in.
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum SandboxPractiseFailure {
+pub enum SandboxPracticeFailure {
     /// It found no map file for the replay the scenario was cut from.
     MapNotFound,
     /// It couldn't launch the game.

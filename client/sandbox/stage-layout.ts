@@ -94,7 +94,7 @@ interface Unit {
 const clampValue = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
 
 /**
- * The angle between neighbours on the spiral that items sharing one point are first spread along,
+ * The angle between neighbors on the spiral that items sharing one point are first spread along,
  * which keeps any number of them from lining up.
  */
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5))

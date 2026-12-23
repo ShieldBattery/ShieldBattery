@@ -404,17 +404,17 @@
     "pause": "Pause",
     "paused": "Paused",
     "play": "Play",
-    "practise": "Practise",
-    "practiseAtEnd": "Go back from the end of the replay to practise from a moment of it.",
-    "practiseMapSettings": "A game played under its map's own settings can't be practised from: the sandbox doesn't run the map's triggers.",
-    "practiseNote": "Plays on from this moment in the sandbox, as one of the players, the others doing what they did in the game.",
-    "practiseTitle": "Practise from here",
+    "practice": "Practice",
+    "practiceAtEnd": "Go back from the end of the replay to practice from a moment of it.",
+    "practiceMapSettings": "A game played under its map's own settings can't be practiced from: the sandbox doesn't run the map's triggers.",
+    "practiceNote": "Plays on from this moment in the sandbox, as one of the players, the others doing what they did in the game.",
+    "practiceTitle": "Practice from here",
     "reveal": "Reveal",
     "showLength": "Show length",
     "slower": "Slower",
     "speed": "×{{rate}}"
   },
-  "practise": {
+  "practice": {
     "cancel": "Cancel",
     "close": "Close",
     "mapNotFound": "The map this game was played on couldn't be found, on ShieldBattery or in your map folders.",
@@ -423,7 +423,7 @@
     "opening": "Opening the sandbox…",
     "playAsPlayer": "Play as {{name}}",
     "preparing": "Getting the moment ready… {{percent}}%",
-    "title": "Practise from here"
+    "title": "Practice from here"
   },
   "sandbox": {
     "aimFaster": "{{value}} or faster",

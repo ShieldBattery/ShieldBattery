@@ -1,4 +1,4 @@
-//! Practising from a moment of a replay: the replay's position at that moment taken as a scenario,
+//! Practicing from a moment of a replay: the replay's position at that moment taken as a scenario,
 //! and its players' commands from there on played back in the game rebuilt from it.
 //!
 //! In the replay, the position is captured at the frame the viewer asks at (see
@@ -223,7 +223,7 @@ pub(super) fn swapped(
 /// The size of the view a scenario's camera is placed for, in map pixels: the game's at 640x480.
 const VIEW: (i32, i32) = (640, 400);
 
-/// Moves the camera of a scenario taken from a replay over the units of the player practising, its
+/// Moves the camera of a scenario taken from a replay over the units of the player practicing, its
 /// first, where the replay's view shows none of them: the replay may have been watched from any
 /// player's side, and the moment opens as this one's.
 pub(super) fn view_own_side(scenario: &mut Scenario) {
@@ -245,12 +245,12 @@ const TOWN_HALLS: [u16; 5] = [0x6a, 0x83, 0x84, 0x85, 0x9a];
 /// How far from a town hall a unit of its owner counts as at its base, in map pixels.
 const BASE_REACH: i64 = 384;
 
-/// Where the view starts over the units of the scenario's player `player`: centred on their main
+/// Where the view starts over the units of the scenario's player `player`: centered on their main
 /// building, the town hall with the most of their units at its base (the first listed of those
 /// with as many), or on the middle of their units where they have no town hall; kept on the map.
 /// `None` where they have no units.
 fn view_over(scenario: &Scenario, player: u8) -> Option<Point> {
-    let (x, y) = centre_over(scenario, player)?;
+    let (x, y) = center_over(scenario, player)?;
     let width = i32::from(scenario.map.width) * 32;
     let height = i32::from(scenario.map.height) * 32;
     Some(Point {
@@ -259,9 +259,9 @@ fn view_over(scenario: &Scenario, player: u8) -> Option<Point> {
     })
 }
 
-/// The map pixel the view over the units of the scenario's player `player` is centred on (see
+/// The map pixel the view over the units of the scenario's player `player` is centered on (see
 /// [`view_over`]), or `None` where they have no units.
-pub(super) fn centre_over(scenario: &Scenario, player: u8) -> Option<(i32, i32)> {
+pub(super) fn center_over(scenario: &Scenario, player: u8) -> Option<(i32, i32)> {
     let units: Vec<_> = scenario
         .units
         .iter()
@@ -306,7 +306,7 @@ mod tests {
     const REPLAY_SAMPLE: &str =
         include_str!("../../../../common/sandbox/scenario-replay-sample.json");
 
-    /// The replay sample as a scenario practised from the moment: no goals, coaching or run of
+    /// The replay sample as a scenario practiced from the moment: no goals, coaching or run of
     /// its own.
     fn cut() -> Scenario {
         let mut scenario: Scenario = serde_json::from_str(REPLAY_SAMPLE).expect("The sample reads");

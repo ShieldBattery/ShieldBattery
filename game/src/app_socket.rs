@@ -255,11 +255,11 @@ fn handle_app_message(text: String) -> Result<MessageResult, HandleMessageError>
                 saved,
             )))
         }
-        "sandboxPractiseFailed" => {
+        "sandboxPracticeFailed" => {
             let failed = serde_json::from_value(payload)
-                .context(("Invalid sandbox practise failure", &*text))?;
+                .context(("Invalid sandbox practice failure", &*text))?;
             Ok(MessageResult::Game(
-                GameStateMessage::SandboxPractiseFailed(failed),
+                GameStateMessage::SandboxPracticeFailed(failed),
             ))
         }
         "serverConfig" => {

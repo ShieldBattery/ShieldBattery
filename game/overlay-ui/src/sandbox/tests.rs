@@ -2141,7 +2141,7 @@ fn ruled() -> ScenarioDraftView {
             DraftGroupView {
                 name: "Zerglings holding the natural ramp".into(),
                 units: 12,
-                centre: Some(pos2(900.0, 420.0)),
+                center: Some(pos2(900.0, 420.0)),
                 orders: vec![
                     order(0, GroupOrderKind::Move, Some(pos2(700.0, 380.0))),
                     order(240, GroupOrderKind::AttackMove, Some(pos2(600.0, 300.0))),
@@ -2155,7 +2155,7 @@ fn ruled() -> ScenarioDraftView {
             DraftGroupView {
                 name: "Hydralisks".into(),
                 units: 4,
-                centre: Some(pos2(1000.0, 460.0)),
+                center: Some(pos2(1000.0, 460.0)),
                 orders: vec![order(360, GroupOrderKind::Patrol, Some(pos2(800.0, 300.0)))],
                 ..DraftGroupView::default()
             },

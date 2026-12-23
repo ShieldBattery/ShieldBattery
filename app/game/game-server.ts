@@ -190,14 +190,14 @@ export class GameServer {
           }
         }
         break
-      case '/game/sandboxPractise':
+      case '/game/sandboxPractice':
         {
           const { scenario } = payload ?? {}
           // The scenario itself is checked against the format as its game launches.
           if (typeof scenario === 'object' && scenario !== null) {
-            this.activeGameManager.handleSandboxPractise(gameId, scenario)
+            this.activeGameManager.handleSandboxPractice(gameId, scenario)
           } else {
-            log.error(`Invalid sandboxPractise payload from game ${gameId}`)
+            log.error(`Invalid sandboxPractice payload from game ${gameId}`)
           }
         }
         break

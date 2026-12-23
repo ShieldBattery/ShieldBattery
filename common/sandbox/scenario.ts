@@ -356,8 +356,8 @@ export interface ScenarioRun {
 }
 
 /**
- * Where the person's view was centred from `frame` of a run on, counted from the run's start as
- * commands' frames are. `x` and `y` are in map pixels, the centre of the view.
+ * Where the person's view was centered from `frame` of a run on, counted from the run's start as
+ * commands' frames are. `x` and `y` are in map pixels, the center of the view.
  */
 export interface CameraKey {
   frame: number
@@ -2274,7 +2274,7 @@ function convertV1Goals(drill: V1Drill): ScenarioGoals {
   const pass: PassGoal[] = []
   const failing: FailGoal[] = []
   for (const goal of drill.goals) {
-    const labelled = goal.label !== undefined ? { label: goal.label } : {}
+    const labeled = goal.label !== undefined ? { label: goal.label } : {}
     switch (goal.kind) {
       case 'kill':
         pass.push({
@@ -2282,7 +2282,7 @@ function convertV1Goals(drill: V1Drill): ScenarioGoals {
           owner: goal.owner,
           ...(goal.unitType !== undefined ? { unitType: goal.unitType } : {}),
           count: goal.count,
-          ...labelled,
+          ...labeled,
         })
         break
       case 'loseAtMost':
@@ -2290,15 +2290,15 @@ function convertV1Goals(drill: V1Drill): ScenarioGoals {
           kind: 'loseMoreThan',
           ...(goal.unitType !== undefined ? { unitType: goal.unitType } : {}),
           count: goal.count,
-          ...labelled,
+          ...labeled,
         })
         break
       case 'within': {
         const frame = Math.round((goal.seconds * 1000) / FRAME_MILLISECONDS)
         if (hasKill) {
-          failing.push({ kind: 'timeRunsOut', frame, ...labelled })
+          failing.push({ kind: 'timeRunsOut', frame, ...labeled })
         } else {
-          pass.push({ kind: 'survive', untilFrame: frame, ...labelled })
+          pass.push({ kind: 'survive', untilFrame: frame, ...labeled })
         }
         break
       }
@@ -2666,7 +2666,7 @@ function unitOrder(units: ReadonlyArray<ScenarioUnit>, labels: ReadonlyArray<str
       referrers[target].push([field, i])
     }
   })
-  // Each round tells apart the units whose neighbours were told apart in the round before, until
+  // Each round tells apart the units whose neighbors were told apart in the round before, until
   // a round tells none more apart.
   const rank = (keys: string[]): number[] => {
     const ranks = new Map([...new Set(keys)].sort(compareText).map((key, i) => [key, i]))

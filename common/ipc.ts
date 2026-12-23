@@ -120,11 +120,11 @@ export interface InGameReportResult {
 }
 
 /**
- * A moment of a game a game process asked to practise from: a scenario taken from a replay, or the
+ * A moment of a game a game process asked to practice from: a scenario taken from a replay, or the
  * scenario of a sandbox game it came from with its sides swapped, for the renderer to launch a
  * sandbox game of, never saved unless the user saves it in the game.
  */
-export interface SandboxPractiseRequest {
+export interface SandboxPracticeRequest {
   /** The game the request came from: the replay it was taken from, or the sandbox game. */
   gameId: string
   /** The scenario, unchecked: it is checked against the format as its game launches. */
@@ -135,13 +135,13 @@ export interface SandboxPractiseRequest {
   map?: MapInfoJson
   /**
    * The ShieldBattery game the scenario's position was taken from, for a request from a sandbox
-   * game that was itself practised from a replay of one.
+   * game that was itself practiced from a replay of one.
    */
   creditGameId?: string
 }
 
-/** Why a sandbox game couldn't be launched to practise from a moment of a replay. */
-export type SandboxPractiseFailure = 'mapNotFound' | 'notOpened'
+/** Why a sandbox game couldn't be launched to practice from a moment of a replay. */
+export type SandboxPracticeFailure = 'mapNotFound' | 'notOpened'
 
 /** RPCs that can be invoked by the renderer process to run code in the main process. */
 interface IpcInvokeables {
@@ -161,10 +161,10 @@ interface IpcInvokeables {
    */
   activeGameClearConfig: (gameId: string) => void
   /**
-   * Tells the game `gameId` that the sandbox game it asked for with `activeGameSandboxPractise`
+   * Tells the game `gameId` that the sandbox game it asked for with `activeGameSandboxPractice`
    * couldn't be launched, and why.
    */
-  activeGameSandboxPractiseFailed: (gameId: string, reason: SandboxPractiseFailure) => void
+  activeGameSandboxPracticeFailed: (gameId: string, reason: SandboxPracticeFailure) => void
   /**
    * Queries the active game process's debug state (debug game builds only). Only registered in
    * development (`isDev`); on a build that doesn't support it the query is never acknowledged, so
@@ -667,10 +667,10 @@ interface IpcMainSendables {
    */
   activeGameReportPlayer: (gameId: string, request: InGameReportRequest) => void
   /**
-   * A game asked to practise from a moment: the renderer launches a sandbox game of the scenario,
-   * or answers with `activeGameSandboxPractiseFailed`.
+   * A game asked to practice from a moment: the renderer launches a sandbox game of the scenario,
+   * or answers with `activeGameSandboxPracticeFailed`.
    */
-  activeGameSandboxPractise: (request: SandboxPractiseRequest) => void
+  activeGameSandboxPractice: (request: SandboxPracticeRequest) => void
   activeGameStatus: (status: ReportedGameStatus) => void
 
   /** Sent after each region latency sweep completes, with the full region -> latency table. */

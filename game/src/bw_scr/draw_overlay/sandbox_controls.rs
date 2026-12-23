@@ -284,7 +284,7 @@ fn group_view(bw: &BwVars, group: &sandbox::GroupPanel, screen: Rect) -> DraftGr
     DraftGroupView {
         name: group.name.clone(),
         units: group.units,
-        centre: group.centre.map(point),
+        center: group.center.map(point),
         orders: group
             .orders
             .iter()

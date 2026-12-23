@@ -278,7 +278,7 @@ class Game {
   }
 
   /**
-   * Starts a sandbox game of `scenario`, never saved, straight in Try, as one practised from a
+   * Starts a sandbox game of `scenario`, never saved, straight in Try, as one practiced from a
    * moment of a replay is launched, resolving once it is playing.
    */
   async startCut(scenario) {
@@ -1454,7 +1454,7 @@ async function longCase(game, runId) {
 const REFINERY = 110
 /** The units.dat ids of the Refinery, the Extractor and the Assimilator. */
 const GAS_BUILDINGS = [REFINERY, 149, 157]
-/** A geyser of The Gardens no fixture has a gas building on, by the map pixel it is centred on. */
+/** A geyser of The Gardens no fixture has a gas building on, by the map pixel it is centered on. */
 const FREE_GEYSER = { x: 1120, y: 3680 }
 
 /**
@@ -1859,7 +1859,7 @@ const rightClickOn = (x, y, tag) => [
  * in its main for the computer: a Zerg rush on a Terran mineral line. A pass goal to last 45
  * seconds lets it be tried.
  */
-function lingDefence(id, name) {
+function lingDefense(id, name) {
   const muta = readJsonFile(MUTA_SAMPLE)
   const [zerg, terran] = muta.players
   const players = [
@@ -2017,7 +2017,7 @@ async function take(game, frames, give) {
  */
 async function clockCase(game, runId) {
   const id = randomUUID()
-  const file = writeScenario(lingDefence(id, `zz round trip clock ${runId}`))
+  const file = writeScenario(lingDefense(id, `zz round trip clock ${runId}`))
   const marines = scenario => scenario.units.filter(u => u.unitType === MARINE).length
   const zerglings = scenario => scenario.units.filter(u => u.unitType === ZERGLING)
   /** Runs the game until its clock is past `frames`, paused there. */
@@ -2295,7 +2295,7 @@ async function wallsCase(game, runId) {
  */
 async function layeredCase(game, runId) {
   const id = randomUUID()
-  const file = writeScenario(lingDefence(id, `zz round trip layered ${runId}`))
+  const file = writeScenario(lingDefense(id, `zz round trip layered ${runId}`))
   let lingsTaken
   await check('layered', '17a the Zerg side recorded', async () => {
     await openOnSetup(game, id)
@@ -2397,7 +2397,7 @@ async function layeredCase(game, runId) {
  * hunting or to an area, the same in another launch.
  */
 async function fallbackCase(game, runId) {
-  const base = lingDefence(randomUUID(), '')
+  const base = lingDefense(randomUUID(), '')
   const target = base.units.find(u => u.unitType === SCV)
   const atScv = withZergRecording(base, {
     frames: 48,
@@ -2459,13 +2459,13 @@ const CUT_FRAMES = 480
 const CUT_AT = 240
 
 /**
- * The Zerg rush of `lingDefence` as a scenario practised from a moment of a replay would be: no
+ * The Zerg rush of `lingDefense` as a scenario practiced from a moment of a replay would be: no
  * goals, the Zerg side controlled by the replay, and the replay's commands of both sides from
  * the moment on. In the replay, the Zerglings attack-move into the mineral line at frame 24 and
  * the Marines attack-move to where the Zerglings stood at frame 30.
  */
 function cutFromReplay(id, name) {
-  const base = lingDefence(id, name)
+  const base = lingDefense(id, name)
   const tagOf = u => 5000 + u.index
   const named = u => [tagOf(u), u.owner, u.unitType, u.x, u.y]
   const lings = base.units.filter(u => u.unitType === ZERGLING)
@@ -2506,7 +2506,7 @@ async function stopAt(game, frames, before) {
 }
 
 /**
- * A scenario practised from a moment of a replay: launched never saved and straight in Try, its
+ * A scenario practiced from a moment of a replay: launched never saved and straight in Try, its
  * attempts the same every time, a rewind and Try again back at the moment, watching the replay's
  * own run, the other side held still from the next attempt, saved as a scenario of its own and
  * reopened to the same attempt, and played as the other side.
@@ -2765,7 +2765,7 @@ const LING_RETREAT = { x: 2544, y: 3400 }
  * past the spot and on, faster than the Hydralisks.
  */
 function rulesRush(id, name) {
-  const base = lingDefence(id, name)
+  const base = lingDefense(id, name)
   const hydras = HYDRA_SPOTS.map(([x, y]) => ({
     index: 0,
     unitType: HYDRALISK,
@@ -2990,7 +2990,7 @@ async function rulesCase(game, runId) {
  * scenario whose attempts pass on their own, its pass goal to kill both.
  */
 function lingsByMarines(id, name) {
-  const base = lingDefence(id, name)
+  const base = lingDefense(id, name)
   const marine = base.units.find(u => u.unitType === MARINE)
   let lings = 0
   const units = base.units

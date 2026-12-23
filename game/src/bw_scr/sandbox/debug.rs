@@ -377,7 +377,7 @@ pub fn act(action: DebugSandboxAction) {
     // A replay is captured from outside any sandbox game.
     let in_any_game = matches!(
         action,
-        DebugSandboxAction::PractiseCapture { .. } | DebugSandboxAction::Practise { .. }
+        DebugSandboxAction::PracticeCapture { .. } | DebugSandboxAction::Practice { .. }
     );
     if !in_any_game && !game_thread::is_sandbox() {
         warn!("debugControl: sandbox {action:?} dropped, this is no sandbox game");
@@ -476,23 +476,23 @@ pub fn act(action: DebugSandboxAction) {
         }
         DebugSandboxAction::SwapSides => session(SessionAsk::SwapSides),
         DebugSandboxAction::SaveLaunched => session(SessionAsk::SaveLaunched),
-        DebugSandboxAction::PractiseCapture {
+        DebugSandboxAction::PracticeCapture {
             side,
             at_frame,
             frames,
             path,
             drop_side,
         } => {
-            let debug = super::practise::DebugFollow::new(path, drop_side);
-            super::practise::ask_replay_capture(side, at_frame, frames, debug);
+            let debug = super::practice::DebugFollow::new(path, drop_side);
+            super::practice::ask_replay_capture(side, at_frame, frames, debug);
             return;
         }
-        DebugSandboxAction::Practise { side } => {
-            super::practise::begin(side, (6, 1));
+        DebugSandboxAction::Practice { side } => {
+            super::practice::begin(side, (6, 1));
             return;
         }
-        DebugSandboxAction::PractiseNoteRuns { path } => {
-            super::practise::note_runs_to(path);
+        DebugSandboxAction::PracticeNoteRuns { path } => {
+            super::practice::note_runs_to(path);
             return;
         }
         DebugSandboxAction::SetVaryLuck { on } => authoring(AuthoringChange::SetVaryLuck(on)),

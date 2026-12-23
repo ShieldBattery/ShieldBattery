@@ -18,7 +18,7 @@ export interface ScenarioImageCrop {
 
 /**
  * The square part of a `mapWidth` x `mapHeight` (in tiles) map that shows the units of a scenario,
- * which stand in `bounds`: centred on them with a margin around them, and kept on the map. A map
+ * which stand in `bounds`: centered on them with a margin around them, and kept on the map. A map
  * too small to need a crop, or units spread wider than the map's shorter side, are shown as wide
  * as that side allows. Returns `undefined` where nothing is known of where the units stand.
  */

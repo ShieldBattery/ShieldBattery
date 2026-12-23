@@ -121,9 +121,9 @@ pub enum DebugSandboxAction {
     /// In a replay: take its position at frame `at_frame` as a scenario played as the game player
     /// `side`, follow the replay `frames` frames on, and write the scenario, with the commands its
     /// players gave over those frames, and the units every second to `path` (see
-    /// `bw_scr::sandbox::practise`). With `drop_side`, `side`'s commands from that frame on are left
+    /// `bw_scr::sandbox::practice`). With `drop_side`, `side`'s commands from that frame on are left
     /// out of the replay. Asked before the replay reaches the frame.
-    PractiseCapture {
+    PracticeCapture {
         side: u8,
         at_frame: u32,
         frames: u32,
@@ -131,15 +131,15 @@ pub enum DebugSandboxAction {
         #[serde(default)]
         drop_side: bool,
     },
-    /// In a replay: practise from the frame it steps to next as the game player `side`, as the
-    /// replay viewer's Practise from here does: the position taken, the replay followed on, and a
+    /// In a replay: practice from the frame it steps to next as the game player `side`, as the
+    /// replay viewer's Practice from here does: the position taken, the replay followed on, and a
     /// sandbox game of it opened by the app. The replay has to be playing.
-    Practise {
+    Practice {
         side: u8,
     },
     /// In a game of a scenario taken from a replay: note the units of every run every second, as
     /// lines of JSON appended to `path`.
-    PractiseNoteRuns {
+    PracticeNoteRuns {
         path: String,
     },
     /// Save the game over the scenario it was started from or last saved as (a game started without

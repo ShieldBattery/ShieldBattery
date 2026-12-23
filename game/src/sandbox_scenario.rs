@@ -439,14 +439,14 @@ pub struct ScenarioRun {
     pub opponents_hash: Option<String>,
 }
 
-/// Where the person's view was centred from `frame` of a run on, until the next key: a key at each
+/// Where the person's view was centered from `frame` of a run on, until the next key: a key at each
 /// frame the view moved, by frame.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CameraKey {
     /// Counted from the run's start, as its commands' frames are.
     pub frame: u32,
-    /// The centre of the view, in map pixels.
+    /// The center of the view, in map pixels.
     pub x: i32,
     pub y: i32,
 }

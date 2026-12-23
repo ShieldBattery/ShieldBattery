@@ -755,7 +755,7 @@ fn current_identity() -> Option<Identity> {
 }
 
 /// Whether the game is of a scenario the person never saved, and hasn't saved since it started:
-/// one practised from a moment of a game, which only Save keeps.
+/// one practiced from a moment of a game, which only Save keeps.
 pub(super) fn is_unsaved() -> bool {
     launched_unsaved() && SAVED_AS.lock().is_none()
 }

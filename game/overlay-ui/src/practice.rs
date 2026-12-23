@@ -1,5 +1,5 @@
-//! Practising from a moment of a replay: the card that stands over the playback controls once
-//! Practise from here is pressed. First it offers a way in as each player, the replay paused on
+//! Practicing from a moment of a replay: the card that stands over the playback controls once
+//! Practice from here is pressed. First it offers a way in as each player, the replay paused on
 //! the moment; then, once asked, it says how far the replay has been followed on from the moment and
 //! that the sandbox game is opening, with the one way back while it can be taken; and if it came to
 //! nothing, why.
@@ -16,7 +16,7 @@ use crate::kit::text::{self, BodyWeight};
 use crate::kit::{theme, tiers, widgets};
 use crate::observer::MatchupPlayerView;
 use crate::observer::race_icon::paint_race_icon;
-use crate::playback_controls::{PANEL_WIDTH, PractiseFailure, PractiseState};
+use crate::playback_controls::{PANEL_WIDTH, PracticeFailure, PracticeState};
 use crate::tr;
 
 /// The gap between the card and the plate under it.
@@ -28,12 +28,12 @@ const BUTTON_HEIGHT: f32 = 30.0;
 
 /// What the person did with the card this frame.
 #[derive(Default, Debug, PartialEq, Eq)]
-pub struct PractiseCardOutcome {
+pub struct PracticeCardOutcome {
     /// Where the card is on screen, for the host's hit testing.
     pub rect: Option<Rect>,
-    /// Practise as this player.
+    /// Practice as this player.
     pub picked: Option<u8>,
-    /// Put the card away without practising, or stop following the replay.
+    /// Put the card away without practicing, or stop following the replay.
     pub canceled: bool,
 }
 
@@ -44,9 +44,9 @@ pub fn picker(
     plate: Rect,
     players: &[MatchupPlayerView],
     first: Option<u8>,
-) -> PractiseCardOutcome {
-    let mut outcome = PractiseCardOutcome::default();
-    let rect = card(ctx, "sb_practise_picker", plate, |ui, width| {
+) -> PracticeCardOutcome {
+    let mut outcome = PracticeCardOutcome::default();
+    let rect = card(ctx, "sb_practice_picker", plate, |ui, width| {
         title(ui);
         for player in players {
             let primary = first.unwrap_or(players[0].player_id) == player.player_id;
@@ -55,7 +55,7 @@ pub fn picker(
             }
         }
         ui.add_space(2.0);
-        if button(ui, &tr!("practise.cancel", "Cancel"), width, false).clicked() {
+        if button(ui, &tr!("practice.cancel", "Cancel"), width, false).clicked() {
             outcome.canceled = true;
         }
     });
@@ -65,21 +65,21 @@ pub fn picker(
 
 /// The card while the replay is followed from the moment, the sandbox game opens, or once it
 /// came to nothing. Nothing in the other states.
-pub fn progress(ctx: &Context, plate: Rect, state: PractiseState) -> PractiseCardOutcome {
-    let mut outcome = PractiseCardOutcome::default();
+pub fn progress(ctx: &Context, plate: Rect, state: PracticeState) -> PracticeCardOutcome {
+    let mut outcome = PracticeCardOutcome::default();
     if !matches!(
         state,
-        PractiseState::Preparing { .. } | PractiseState::Opening | PractiseState::Failed(_)
+        PracticeState::Preparing { .. } | PracticeState::Opening | PracticeState::Failed(_)
     ) {
         return outcome;
     }
-    let rect = card(ctx, "sb_practise_progress", plate, |ui, width| {
+    let rect = card(ctx, "sb_practice_progress", plate, |ui, width| {
         title(ui);
         match state {
-            PractiseState::Preparing { percent } => {
+            PracticeState::Preparing { percent } => {
                 ui.label(text::body(14.0, BodyWeight::Medium).job_wrapped(
                     &tr!(
-                        "practise.preparing",
+                        "practice.preparing",
                         "Getting the moment ready… {{percent}}%",
                         percent = percent
                     ),
@@ -88,29 +88,29 @@ pub fn progress(ctx: &Context, plate: Rect, state: PractiseState) -> PractiseCar
                 ui.add_space(2.0);
                 widgets::progress_bar(ui, f32::from(percent) / 100.0, BLUE60);
                 ui.add_space(8.0);
-                if button(ui, &tr!("practise.cancel", "Cancel"), width, false).clicked() {
+                if button(ui, &tr!("practice.cancel", "Cancel"), width, false).clicked() {
                     outcome.canceled = true;
                 }
             }
-            PractiseState::Opening => {
+            PracticeState::Opening => {
                 ui.label(
                     text::body(14.0, BodyWeight::Medium)
-                        .job_wrapped(&tr!("practise.opening", "Opening the sandbox…"), width),
+                        .job_wrapped(&tr!("practice.opening", "Opening the sandbox…"), width),
                 );
             }
-            PractiseState::Failed(failure) => {
+            PracticeState::Failed(failure) => {
                 let reason = match failure {
-                    PractiseFailure::NotTaken => tr!(
-                        "practise.notTaken",
+                    PracticeFailure::NotTaken => tr!(
+                        "practice.notTaken",
                         "The moment couldn't be taken from the replay."
                     ),
-                    PractiseFailure::MapNotFound => tr!(
-                        "practise.mapNotFound",
+                    PracticeFailure::MapNotFound => tr!(
+                        "practice.mapNotFound",
                         "The map this game was played on couldn't be found, on ShieldBattery \
                          or in your map folders."
                     ),
-                    PractiseFailure::NotOpened => {
-                        tr!("practise.notOpened", "The sandbox couldn't be opened.")
+                    PracticeFailure::NotOpened => {
+                        tr!("practice.notOpened", "The sandbox couldn't be opened.")
                     }
                 };
                 ui.label(
@@ -119,11 +119,11 @@ pub fn progress(ctx: &Context, plate: Rect, state: PractiseState) -> PractiseCar
                         .job_wrapped(&reason, width),
                 );
                 ui.add_space(8.0);
-                if button(ui, &tr!("practise.close", "Close"), width, false).clicked() {
+                if button(ui, &tr!("practice.close", "Close"), width, false).clicked() {
                     outcome.canceled = true;
                 }
             }
-            PractiseState::Ready | PractiseState::Unavailable(_) => {}
+            PracticeState::Ready | PracticeState::Unavailable(_) => {}
         }
     });
     outcome.rect = Some(rect);
@@ -132,7 +132,7 @@ pub fn progress(ctx: &Context, plate: Rect, state: PractiseState) -> PractiseCar
 
 /// The card's overline.
 fn title(ui: &mut Ui) {
-    ui.label(text::panel_title().job(&tr!("practise.title", "Practise from here")));
+    ui.label(text::panel_title().job(&tr!("practice.title", "Practice from here")));
 }
 
 /// A card as wide as the plate, standing on its top edge, holding what `add` puts in it, given the
@@ -163,7 +163,7 @@ fn card(ctx: &Context, id: &str, plate: Rect, add: impl FnOnce(&mut Ui, f32)) ->
 /// their race's icon after, filled for the one most likely wanted.
 fn play_as_button(ui: &mut Ui, player: &MatchupPlayerView, primary: bool, width: f32) -> Response {
     let label = tr!(
-        "practise.playAsPlayer",
+        "practice.playAsPlayer",
         "Play as {{name}}",
         name = player.name
     );

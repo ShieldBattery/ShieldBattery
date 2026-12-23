@@ -123,12 +123,12 @@ impl DebugFollow {
             .and_then(|bytes| std::fs::write(&self.path, bytes));
         match result {
             Ok(()) => info!(
-                "Practise: wrote the capture to {}: {} notes",
+                "Practice: wrote the capture to {}: {} notes",
                 self.path.display(),
                 self.notes.len(),
             ),
             Err(e) => error!(
-                "Practise: couldn't write the capture to {}: {e}",
+                "Practice: couldn't write the capture to {}: {e}",
                 self.path.display()
             ),
         }
@@ -179,7 +179,7 @@ pub(in crate::bw_scr::sandbox) unsafe fn note_run_frame(bw: &BwScr, kind: &str, 
             .open(&path)
             .and_then(|mut file| writeln!(file, "{line}"));
         if let Err(e) = written {
-            warn!("Practise: couldn't note the run in {}: {e}", path.display());
+            warn!("Practice: couldn't note the run in {}: {e}", path.display());
         }
     }
 }

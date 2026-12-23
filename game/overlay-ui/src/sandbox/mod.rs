@@ -1182,7 +1182,7 @@ const PANEL_SHADOW: Shadow = Shadow {
     color: Color32::from_black_alpha(89),
 };
 
-/// A small warning mark centred on `center`: an exclamation mark on a disc in the warning colour.
+/// A small warning mark centered on `center`: an exclamation mark on a disc in the warning color.
 pub(super) fn paint_warning_badge(painter: &egui::Painter, center: Pos2) {
     let radius = 7.0;
     painter.circle_filled(center, radius + 1.5, theme::TIER0_FILL);

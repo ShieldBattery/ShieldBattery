@@ -117,7 +117,7 @@ describe('client/sandbox/scenario-sync', () => {
     expect(report.uploaded).toEqual([ID])
   })
 
-  test('the first upload of a practise cut carries the game to credit', async () => {
+  test('the first upload of a practice cut carries the game to credit', async () => {
     const { local, setUploads } = fakeLocal()
     setUploads([pending({ fromGameId: GAME_ID })])
     const server = fakeServer()

@@ -1,5 +1,5 @@
 //! Playing back, in a run of a scenario, commands some of its players gave elsewhere: those of a
-//! replay's players after the moment the scenario was taken from it (see [`super::practise`]), and
+//! replay's players after the moment the scenario was taken from it (see [`super::practice`]), and
 //! the orders the author recorded for a computer player in the builder (see [`super::session`]).
 //!
 //! Each set of commands is a [`Script`]. A command names units by the tags they had where it was

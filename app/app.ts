@@ -1065,8 +1065,8 @@ function setupIpc(localSettings: LocalSettingsManager, scrSettings: ScrSettingsM
     .on('reportPlayer', (gameId, request) => {
       TypedIpcSender.from(mainWindow?.webContents).send('activeGameReportPlayer', gameId, request)
     })
-    .on('sandboxPractise', request => {
-      TypedIpcSender.from(mainWindow?.webContents).send('activeGameSandboxPractise', request)
+    .on('sandboxPractice', request => {
+      TypedIpcSender.from(mainWindow?.webContents).send('activeGameSandboxPractice', request)
     })
 
   app.on('will-quit', () => activeGameManager.quitWatchOnlyGamesOnAppExit())
@@ -1074,8 +1074,8 @@ function setupIpc(localSettings: LocalSettingsManager, scrSettings: ScrSettingsM
   ipcMain.handle('activeGameClearConfig', (event, gameId) =>
     activeGameManager.clearGameConfig(gameId),
   )
-  ipcMain.handle('activeGameSandboxPractiseFailed', (event, gameId, reason) =>
-    activeGameManager.sandboxPractiseFailed(gameId, reason),
+  ipcMain.handle('activeGameSandboxPracticeFailed', (event, gameId, reason) =>
+    activeGameManager.sandboxPracticeFailed(gameId, reason),
   )
   ipcMain.handle('activeGameSetConfig', (event, config) => {
     try {

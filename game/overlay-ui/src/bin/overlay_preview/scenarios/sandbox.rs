@@ -870,7 +870,7 @@ fn rules_side(screen: Rect) -> DraftSideView {
             DraftGroupView {
                 name: "Raiders at the natural".into(),
                 units: 6,
-                centre: Some(at(0.30, 0.55)),
+                center: Some(at(0.30, 0.55)),
                 orders: vec![
                     order(0, GroupOrderKind::Move, Some(at(0.40, 0.45))),
                     order(240, GroupOrderKind::AttackMove, Some(at(0.55, 0.35))),
@@ -884,14 +884,14 @@ fn rules_side(screen: Rect) -> DraftSideView {
             DraftGroupView {
                 name: "Main army".into(),
                 units: 12,
-                centre: Some(at(0.60, 0.40)),
+                center: Some(at(0.60, 0.40)),
                 orders: vec![order(480, GroupOrderKind::AttackMove, Some(at(0.35, 0.50)))],
                 ..DraftGroupView::default()
             },
             DraftGroupView {
                 name: "Ramp guard".into(),
                 units: 4,
-                centre: Some(at(0.45, 0.40)),
+                center: Some(at(0.45, 0.40)),
                 orders: vec![order(0, GroupOrderKind::Hold, None)],
                 fight_back: true,
                 ..DraftGroupView::default()

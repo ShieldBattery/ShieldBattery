@@ -2,7 +2,7 @@ import { ReadonlyDeep } from 'type-fest'
 import swallowNonBuiltins from '../../common/async/swallow-non-builtins'
 import { getErrorStack } from '../../common/errors'
 import { GetGameResponse } from '../../common/games/games'
-import { SandboxPractiseRequest, TypedIpcRenderer } from '../../common/ipc'
+import { SandboxPracticeRequest, TypedIpcRenderer } from '../../common/ipc'
 import { MapInfoJson, SbMapId } from '../../common/maps'
 import { SandboxScenario } from '../../common/sandbox/scenario'
 import { apiUrl } from '../../common/urls'
@@ -17,7 +17,7 @@ import { createGraphqlClient } from '../network/graphql-client'
 import { getServerConfig } from '../server-config-storage'
 import { externalShowSnackbar } from '../snackbars/snackbar-controller-registry'
 import { startSandboxGame } from './action-creators'
-import { practiseName, replayName } from './practise-name'
+import { practiceName, replayName } from './practice-name'
 
 const ipcRenderer = new TypedIpcRenderer()
 
@@ -26,19 +26,19 @@ const ipcRenderer = new TypedIpcRenderer()
 // runs this module again, so the listener it replaces goes by channel (nothing else listens on it);
 // otherwise one request would launch a game per run, each quitting the one before.
 import.meta.hot?.dispose(() => {
-  ipcRenderer.removeAllListeners('activeGameSandboxPractise')
+  ipcRenderer.removeAllListeners('activeGameSandboxPractice')
 })
-ipcRenderer.on('activeGameSandboxPractise', (_event, request) => {
-  launchPractise(request).catch(swallowNonBuiltins)
+ipcRenderer.on('activeGameSandboxPractice', (_event, request) => {
+  launchPractice(request).catch(swallowNonBuiltins)
 })
 
 /**
- * Launches the sandbox game a game asked to practise in: the scenario it took from the replay it
+ * Launches the sandbox game a game asked to practice in: the scenario it took from the replay it
  * plays, on the map the replay's game was played on, or the scenario of the sandbox game it is with
  * its sides swapped. The game asking is told if the map can't be found; once the sandbox game is
  * launching, it replaces the game that asked.
  */
-async function launchPractise(request: SandboxPractiseRequest) {
+async function launchPractice(request: SandboxPracticeRequest) {
   let map: ReadonlyDeep<MapInfoJson> | undefined = request.map
   let replay = ''
   let creditGameId = request.creditGameId
@@ -56,7 +56,7 @@ async function launchPractise(request: SandboxPractiseRequest) {
     }
   }
   if (!map) {
-    await ipcRenderer.invoke('activeGameSandboxPractiseFailed', request.gameId, 'mapNotFound')
+    await ipcRenderer.invoke('activeGameSandboxPracticeFailed', request.gameId, 'mapNotFound')
     return
   }
 
@@ -80,9 +80,9 @@ async function launchPractise(request: SandboxPractiseRequest) {
       {
         onSuccess: () => {},
         onError: err => {
-          logger.error(`Couldn't open the sandbox game to practise in: ${getErrorStack(err)}`)
+          logger.error(`Couldn't open the sandbox game to practice in: ${getErrorStack(err)}`)
           externalShowSnackbar(
-            i18n.t('sandbox.practise.notOpened', "The sandbox game couldn't be opened."),
+            i18n.t('sandbox.practice.notOpened', "The sandbox game couldn't be opened."),
           )
         },
       },
@@ -102,7 +102,7 @@ async function replayMap(
 }
 
 const KnownMapQuery = graphql(/* GraphQL */ `
-  query PractiseKnownMap($hashes: [String!]!) {
+  query PracticeKnownMap($hashes: [String!]!) {
     mapsByHash(hashes: $hashes) {
       id
     }
@@ -149,7 +149,7 @@ async function localReplayMap(replayPath: string): Promise<ReadonlyDeep<MapInfoJ
  * name for one taken from the replay called `replay`, its map's hash, and when it was made.
  */
 function completeScenario(
-  request: SandboxPractiseRequest,
+  request: SandboxPracticeRequest,
   map: ReadonlyDeep<MapInfoJson>,
   replay: string,
 ): SandboxScenario {
@@ -161,7 +161,7 @@ function completeScenario(
   scenario.updatedAt ||= now
   scenario.map = { ...scenario.map, hash: scenario.map?.hash || map.hash }
   if (!scenario.name) {
-    scenario.name = practiseName(map.name, scenario.fromReplay?.frame ?? 0, replay)
+    scenario.name = practiceName(map.name, scenario.fromReplay?.frame ?? 0, replay)
   }
   return scenario
 }

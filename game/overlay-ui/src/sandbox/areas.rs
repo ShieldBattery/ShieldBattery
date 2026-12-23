@@ -1,6 +1,6 @@
 //! The Areas tool: rectangles of the map, drawn by dragging over it and named in the inspector,
 //! which goals refer to (a unit reaching one, an enemy entering one). The areas are drawn outlined
-//! and labelled over the map while the tool is in use, and while the goals that use them are made.
+//! and labeled over the map while the tool is in use, and while the goals that use them are made.
 
 use egui::{
     Area, Context, Id, LayerId, Order, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2,
@@ -81,7 +81,7 @@ pub(super) fn map_layer(
     Some(field)
 }
 
-/// Draws the scenario's areas over the map, outlined and labelled, `lit` brighter than the rest.
+/// Draws the scenario's areas over the map, outlined and labeled, `lit` brighter than the rest.
 pub(super) fn paint(ctx: &Context, view: &SandboxView, lit: Option<usize>) {
     let Some(draft) = &view.scenario_draft else {
         return;

@@ -1302,7 +1302,7 @@ function SandboxSetupPage({
           </RowMain>
           <RowChoices>
             <SegmentedButtonGroup
-              ariaLabel={t('sandbox.page.computerBehaviour', 'What {{name}} does', { name })}
+              ariaLabel={t('sandbox.page.computerBehavior', 'What {{name}} does', { name })}
               segments={[
                 { value: false, label: t('sandbox.page.plays', 'Plays') },
                 {

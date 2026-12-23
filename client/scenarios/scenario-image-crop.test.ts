@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest'
 import { scenarioImageCrop } from './scenario-image-crop'
 
 describe('client/scenarios/scenario-image-crop/scenarioImageCrop', () => {
-  test('centres a square with a margin on the units', () => {
+  test('centers a square with a margin on the units', () => {
     // A 128x128 map is 4096 pixels on a side; the units span 640x320 pixels
     expect(
       scenarioImageCrop({ left: 1000, top: 2000, right: 1640, bottom: 2320 }, 128, 128),

@@ -397,8 +397,8 @@ pub(super) fn frame(
     }
     let world = coaching::world(screen);
     let mut room = Rect::from_min_max(pos2(world.left(), top), world.max);
-    // On a screen too narrow for a card centred on it to keep off the goals panel, the cards are
-    // centred in the room left of the panel instead.
+    // On a screen too narrow for a card centered on it to keep off the goals panel, the cards are
+    // centered in the room left of the panel instead.
     if let Some(goals) = goals
         && room.center().x + cards::WIDEST * 0.5 > goals.left() - CARD_GAP
     {

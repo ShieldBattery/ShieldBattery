@@ -1828,7 +1828,7 @@ pub(super) unsafe fn apply(bw: &BwScr, change: Change) {
                     .and_then(|x| x.group(group))
                     .filter(|x| x.retreat.is_none())
                     .map(|x| x.units.clone());
-                group_units.and_then(|units| unsafe { centre(bw, &units) })
+                group_units.and_then(|units| unsafe { center(bw, &units) })
             };
             Change::SetRetreat {
                 group,
@@ -1895,7 +1895,7 @@ unsafe fn units_of(bw: &BwScr, player: u8, units: Units) -> Units {
 }
 
 /// Where the units tagged `units` that are on the map stand in the middle of, if any is.
-unsafe fn centre(bw: &BwScr, units: &[u32]) -> Option<(i32, i32)> {
+unsafe fn center(bw: &BwScr, units: &[u32]) -> Option<(i32, i32)> {
     let points: Vec<(i32, i32)> = units
         .iter()
         .filter_map(|&x| unsafe { UnitTag(x).unit(bw) })
@@ -2017,7 +2017,7 @@ unsafe fn group_order_of(
                 match order {
                     bw_dat::order::MOVE => ScenarioOrder::Move { x, y },
                     bw_dat::order::PATROL => {
-                        let (return_x, return_y) = centre(bw, units).unwrap_or((x, y));
+                        let (return_x, return_y) = center(bw, units).unwrap_or((x, y));
                         ScenarioOrder::Patrol {
                             x,
                             y,
@@ -2792,7 +2792,7 @@ pub struct GroupPanel {
     pub name: String,
     /// How many of its units are on the map, and where they stand in the middle of.
     pub units: u32,
-    pub centre: Option<(i32, i32)>,
+    pub center: Option<(i32, i32)>,
     pub orders: Vec<OrderPanel>,
     pub fight_back: bool,
     /// Below what share of health, in percent, its units retreat, and to where.
@@ -2995,7 +2995,7 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<DraftPanel> {
                 .reference
                 .as_ref()
                 .is_some_and(|x| x.opponents_hash != authored.opponents_hash()),
-            can_replay: super::practise::source().is_some(),
+            can_replay: super::practice::source().is_some(),
             recording_sides: super::session::recording_sides(),
             editing,
             selected_in_group,
@@ -3019,7 +3019,7 @@ unsafe fn group_panel(bw: &BwScr, group: &RuleGroup) -> GroupPanel {
         GroupPanel {
             name: group.name.clone(),
             units: group.units.iter().filter(|&&x| place(x).is_some()).count() as u32,
-            centre: centre(bw, &group.units),
+            center: center(bw, &group.units),
             orders: group
                 .orders
                 .iter()

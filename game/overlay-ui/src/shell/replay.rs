@@ -71,8 +71,8 @@ impl ReplayCommands {
         let Some((frame, look_at)) = self.pending_seek else {
             return;
         };
-        // Nothing moves the replay while it is followed from a moment to practise it.
-        if view.practise.state.busy() {
+        // Nothing moves the replay while it is followed from a moment to practice it.
+        if view.practice.state.busy() {
             self.pending_seek = None;
             return;
         }
@@ -132,7 +132,7 @@ impl ReplayCommands {
         let Some(view) = self.playback else {
             return false;
         };
-        if view.practise.state.busy() {
+        if view.practice.state.busy() {
             return matches!(
                 action,
                 Action::PauseResume

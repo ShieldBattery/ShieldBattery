@@ -511,7 +511,7 @@ mod test {
     }
 
     #[test]
-    fn speeds_are_labelled_by_their_multiple() {
+    fn speeds_are_labeled_by_their_multiple() {
         let labels: Vec<&str> = SPEEDS.iter().map(|x| x.label()).collect();
         assert_eq!(labels, ["0.25x", "0.5x", "1x", "2x", "4x", "8x"]);
     }

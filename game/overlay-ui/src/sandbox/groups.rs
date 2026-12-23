@@ -39,7 +39,7 @@ pub struct DraftGroupView {
     /// How many of its units are on the map.
     pub units: u32,
     /// Where its units stand in the middle of, while any are on the map.
-    pub centre: Option<Pos2>,
+    pub center: Option<Pos2>,
     /// By frame.
     pub orders: Vec<DraftOrderView>,
     /// Whether its units fight back when attacked.
@@ -1294,16 +1294,16 @@ fn paint_orders(
         return;
     };
     let ink = BLUE80;
-    match (order.target, group.centre) {
-        (Some(target), centre) => {
-            if let Some(centre) = centre.filter(|x| x.distance(target) > radius) {
-                let to = target + (centre - target).normalized() * radius;
+    match (order.target, group.center) {
+        (Some(target), center) => {
+            if let Some(center) = center.filter(|x| x.distance(target) > radius) {
+                let to = target + (center - target).normalized() * radius;
                 let path = MomentView {
                     frame: order.frame,
                     window: 0,
                     caption: None,
                     marks: vec![MarkView::Path {
-                        points: vec![centre, to],
+                        points: vec![center, to],
                     }],
                     up: true,
                     hinted: true,
@@ -1315,8 +1315,8 @@ fn paint_orders(
             painter.circle_stroke(target, radius, Stroke::new(2.5, ink));
             painter.circle_filled(target, 4.0, ink);
         }
-        (None, Some(centre)) => {
-            painter.circle_stroke(centre, radius * 1.5, Stroke::new(2.5, ink));
+        (None, Some(center)) => {
+            painter.circle_stroke(center, radius * 1.5, Stroke::new(2.5, ink));
         }
         (None, None) => (),
     }

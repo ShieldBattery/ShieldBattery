@@ -54,7 +54,7 @@ mod mode;
 mod orders;
 mod pace;
 mod playback;
-pub(crate) mod practise;
+pub(crate) mod practice;
 mod reveal;
 mod rules;
 mod scenario;

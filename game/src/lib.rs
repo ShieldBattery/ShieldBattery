@@ -616,8 +616,8 @@ async fn handle_messages_from_game_thread(
                             let _ = ws_send.send(msg).await;
                         }
                     }
-                    GameThreadMessage::SandboxPractise(practise) => {
-                        let msg = app_socket::encode_message("/game/sandboxPractise", practise);
+                    GameThreadMessage::SandboxPractice(practice) => {
+                        let msg = app_socket::encode_message("/game/sandboxPractice", practice);
                         if let Some(msg) = msg {
                             let _ = ws_send.send(msg).await;
                         }

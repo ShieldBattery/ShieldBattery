@@ -75,7 +75,7 @@ pub(super) fn action_button(
     response
 }
 
-/// A card `width` wide centred in `room`, the part of the world clear of the bar and its timeline,
+/// A card `width` wide centered in `room`, the part of the world clear of the bar and its timeline,
 /// holding what `add` puts in it. Returns where it is.
 fn card(ctx: &Context, id: &str, room: Rect, width: f32, add: impl FnOnce(&mut Ui, f32)) -> Rect {
     let id = Id::new(id);

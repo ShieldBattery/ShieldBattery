@@ -2,7 +2,7 @@ import { ReadonlyDeep } from 'type-fest'
 import { MapStartLocation } from '../../common/maps'
 
 /**
- * How far from the map's centre (as a fraction of the distance to its edge) a start location counts
+ * How far from the map's center (as a fraction of the distance to its edge) a start location counts
  * as central, where no clock hour describes it.
  */
 const CENTRAL_RADIUS = 0.15
