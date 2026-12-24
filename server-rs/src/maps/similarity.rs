@@ -45,7 +45,7 @@ pub fn trigger_similarity(a: &TriggerProfile, b: &TriggerProfile) -> Option<f32>
             total += u64::from(y);
         }
     }
-    (total > 0).then(|| (shared as f64 / total as f64) as f32)
+    (total > 0).then_some((shared as f64 / total as f64) as f32)
 }
 
 /// Terrain similarity of two fingerprints of the same dimensions: of the build tiles walkable in
@@ -69,7 +69,7 @@ pub fn terrain_similarity(a: &[u8], b: &[u8], tiles: usize) -> Option<f32> {
             same += 1;
         }
     }
-    (counted > 0).then(|| same as f32 / counted as f32)
+    (counted > 0).then_some(same as f32 / counted as f32)
 }
 
 /// A file whose terrain is similar to another file's.
