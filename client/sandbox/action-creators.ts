@@ -10,7 +10,7 @@ import { MapForce, MapInfoJson } from '../../common/maps'
 import { RaceChar } from '../../common/races'
 import { SandboxCheat } from '../../common/sandbox/sandbox-cheats'
 import { SbUserId } from '../../common/users/sb-user-id'
-import { GameClientState, isInParticipatingGame } from '../active-game/game-client-reducer'
+import { isInNonSandboxGame } from '../active-game/game-client-reducer'
 import { waitForActiveGame } from '../active-game/wait-for-active-game'
 import { openDialog } from '../dialogs/action-creators'
 import { DialogType } from '../dialogs/dialog-type'
@@ -90,14 +90,6 @@ export type SandboxSetup = SandboxConditions &
         umsPlayerId?: number
       }
   )
-
-/**
- * Returns whether the user takes part in a game other than a sandbox game. A sandbox game can't be
- * started then, while one that replaces a running sandbox game can.
- */
-export function isInNonSandboxGame(gameClient: ReadonlyDeep<GameClientState>): boolean {
-  return isInParticipatingGame(gameClient) && !gameClient.status?.isSandbox
-}
 
 /**
  * Runs `start`, which starts a sandbox game, once the user agreed to lose the one that's open. With

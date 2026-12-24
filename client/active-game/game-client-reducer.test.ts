@@ -4,6 +4,7 @@ import { ActiveGameActions } from './actions'
 import gameClientReducerImport, {
   GameClientState,
   isInActiveGame,
+  isInNonSandboxGame,
   isInParticipatingGame,
 } from './game-client-reducer'
 
@@ -39,6 +40,22 @@ describe('isInActiveGame', () => {
     }
 
     expect(isInActiveGame(gameClientState)).toBe(expected)
+  })
+})
+
+describe('isInNonSandboxGame', () => {
+  test.each<[string, GameStatusString, boolean, boolean]>([
+    ['a match being played', 'playing', false, true],
+    ['a match that finished', 'finished', false, false],
+    ['a sandbox game being played', 'playing', true, false],
+  ])('%s', (_name, state, isSandbox, expected) => {
+    const gameClientState: GameClientState = {
+      gameId: 'game-1',
+      status: { id: 'game-1', state, isReplay: false, isSandbox },
+      watchOnly: {},
+    }
+
+    expect(isInNonSandboxGame(gameClientState)).toBe(expected)
   })
 })
 

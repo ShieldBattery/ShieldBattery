@@ -535,6 +535,11 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
       // A previous participating game was left hanging somehow; quit it. The server only lets a
       // user hold one queue or lobby at a time, so it already considers that game over.
       this.sendQuit(current.id, current.processConnected === true)
+      if (isGameConfig(config) && current.config && isSandboxLaunchConfig(current.config)) {
+        // A replaced game is no longer tracked, so its exit goes unreported. Whoever started a
+        // sandbox game may still be waiting for it to start playing, and learns here that it won't.
+        this.setStatus(current, GameStatus.Unknown)
+      }
     }
     if (!isGameConfig(config)) {
       if (current) {
