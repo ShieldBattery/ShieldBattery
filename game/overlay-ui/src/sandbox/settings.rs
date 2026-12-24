@@ -8,7 +8,7 @@ use egui::{
 
 use super::inspector::{CHIP_ROW, chip_rows, choice_chip};
 use super::palette::{SpawnRace, TILE_CODE_SIZE, Tiles, race_buttons};
-use super::{PlayerView, RESOURCE_STEPS, SandboxCommand, SandboxView, hint, row, thousands};
+use super::{PlayerView, RESOURCE_AMOUNTS, SandboxCommand, SandboxView, hint, row, thousands};
 use crate::colors::{BLUE10, BLUE60, BLUE80};
 use crate::kit::text::{self, BodyWeight};
 use crate::kit::widgets::ResourceGlyph;
@@ -237,29 +237,7 @@ fn player_settings(
             }
         });
     });
-    let half = (ui.available_width() - 6.0) / 2.0;
-    row(ui, CHIP_ROW, |ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        let size = vec2(half, CHIP_ROW);
-        let minerals = tr!("sandbox.minerals", "Minerals");
-        let minerals = resource_stepper(
-            ui,
-            size,
-            &minerals,
-            ResourceGlyph::Minerals,
-            player.race,
-            player.minerals,
-        );
-        let gas = tr!("sandbox.gas", "Gas");
-        let gas = resource_stepper(ui, size, &gas, ResourceGlyph::Gas, player.race, player.gas);
-        if minerals != 0 || gas != 0 {
-            asked.push(SandboxCommand::SetResources {
-                player: player.id,
-                minerals: step_resource(player.minerals, minerals),
-                gas: step_resource(player.gas, gas),
-            });
-        }
-    });
+    resources_row(ui, player, asked);
     let race = player.race.unwrap_or(SpawnRace::Terran);
     let open = state.research.filter(|x| x.0 == player.id).map(|x| x.1);
     if upgrades_row(ui, player, open.is_some()).clicked() {
@@ -277,32 +255,46 @@ fn player_settings(
     research_grid(ui, view, player, asked);
 }
 
-/// A stepper of how much of a resource a player has, marked with the resource's icon. Returns the
-/// steps taken.
-fn resource_stepper(
-    ui: &mut Ui,
-    size: Vec2,
-    name: &str,
-    glyph: ResourceGlyph,
-    race: Option<SpawnRace>,
-    amount: u32,
-) -> i32 {
-    const GLYPH: f32 = 18.0;
-    const GAP: f32 = 5.0;
-    let stepper = ui.scope(|ui| widgets::stepper(ui, "", size));
-    let rect = stepper.response.rect;
-    let galley = text::numeral(17.0).galley(ui, &thousands(amount));
-    let left = rect.center().x - (GLYPH + GAP + galley.size().x) * 0.5;
-    let y = rect.center().y;
-    let icon = Rect::from_center_size(pos2(left + GLYPH * 0.5, y), Vec2::splat(GLYPH));
+/// The minerals and gas a player has, and the amounts both can be set to.
+fn resources_row(ui: &mut Ui, player: &PlayerView, asked: &mut Vec<SandboxCommand>) {
+    /// How wide what the player has is, with room for six digits.
+    const HELD_WIDTH: f32 = 72.0;
+    const GAP: f32 = 6.0;
+    row(ui, CHIP_ROW, |ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        let (held, _) = ui.allocate_exact_size(vec2(HELD_WIDTH, CHIP_ROW), Sense::hover());
+        let (minerals, gas) = held.split_top_bottom_at_fraction(0.5);
+        let race = player.race;
+        paint_resource(ui, minerals, ResourceGlyph::Minerals, race, player.minerals);
+        paint_resource(ui, gas, ResourceGlyph::Gas, race, player.gas);
+        let count = RESOURCE_AMOUNTS.len() as f32;
+        let width = (ui.available_width() - GAP * (count - 1.0)) / count;
+        for amount in RESOURCE_AMOUNTS {
+            let spec = text::numeral(14.0).with_color(theme::TEXT_SECONDARY);
+            let size = vec2(width, CHIP_ROW);
+            let response = widgets::chip_button(ui, &spec, &thousands(amount), size);
+            let title = tr!("sandbox.setResources", "Set minerals and gas");
+            hint(ui, &response, &title, None, &[]);
+            if response.clicked() {
+                asked.push(SandboxCommand::SetResources {
+                    player: player.id,
+                    minerals: amount,
+                    gas: amount,
+                });
+            }
+        }
+    });
+}
+
+/// Paints how much of a resource a player has along the left of `rect`, marked with its icon.
+fn paint_resource(ui: &Ui, rect: Rect, glyph: ResourceGlyph, race: Option<SpawnRace>, amount: u32) {
+    let side = rect.height();
+    let icon = Rect::from_min_size(rect.min, Vec2::splat(side));
     let race = race.map(SpawnRace::resource_race);
     widgets::paint_resource_icon(ui.painter(), icon, glyph, race, 1.0);
-    let at = pos2(icon.right() + GAP, y - galley.size().y * 0.5);
+    let galley = text::numeral(14.0).galley(ui, &thousands(amount));
+    let at = pos2(icon.right() + 5.0, rect.center().y - galley.size().y * 0.5);
     text::paint(ui.painter(), at, galley);
-    let value = rect.shrink2(vec2(36.0, 0.0));
-    let hovered = ui.interact(value, stepper.response.id.with("value"), Sense::hover());
-    hint(ui, &hovered, name, None, &[]);
-    stepper.inner
 }
 
 /// The row that opens a player's upgrades, saying how many they have.
@@ -459,38 +451,9 @@ fn cheats(ui: &mut Ui, view: &SandboxView, asked: &mut Vec<SandboxCommand>) {
     });
 }
 
-/// The amount a step of `delta` from `amount` reaches on [`RESOURCE_STEPS`].
-pub(super) fn step_resource(amount: u32, delta: i32) -> u32 {
-    match delta.signum() {
-        1 => RESOURCE_STEPS
-            .iter()
-            .copied()
-            .find(|&x| x > amount)
-            .unwrap_or(amount),
-        -1 => RESOURCE_STEPS
-            .iter()
-            .rev()
-            .copied()
-            .find(|&x| x < amount)
-            .unwrap_or(0),
-        _ => amount,
-    }
-}
-
 #[cfg(test)]
 mod test {
     use super::*;
-
-    #[test]
-    fn resources_step_along_the_ladder_from_any_amount() {
-        assert_eq!(step_resource(50, 1), 100);
-        assert_eq!(step_resource(50, -1), 0);
-        assert_eq!(step_resource(0, -1), 0);
-        assert_eq!(step_resource(737, 1), 1_000);
-        assert_eq!(step_resource(737, -1), 500);
-        assert_eq!(step_resource(50_000, 1), 50_000);
-        assert_eq!(step_resource(80_000, -1), 50_000);
-    }
 
     #[test]
     fn a_players_research_reads_as_levels() {
