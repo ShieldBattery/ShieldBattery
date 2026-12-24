@@ -20,6 +20,7 @@ use crate::game_thread::{self, GameThreadMessage, send_game_msg_to_async};
 
 mod cursor_jumps;
 pub mod gamma;
+mod input_wait;
 pub mod mouse_speed;
 mod raw_mouse;
 mod window_placement;
@@ -697,6 +698,9 @@ fn peek_message_w(
         if count_removed && result != 0 {
             crate::frame_timing::pumped_message();
         }
+        if removing && result != 0 {
+            crate::companion::message_removed(unsafe { &*msg });
+        }
         result
     };
     let peek_start = Instant::now();
@@ -713,6 +717,9 @@ fn peek_message_w(
         return result;
     }
     let removed = (result != 0).then(|| unsafe { *msg });
+    if count_removed && let Some(removed) = &removed {
+        input_wait::message_taken(removed);
+    }
     if let Some(removed) = removed
         && (WM_MOUSEFIRST..=WM_MOUSELAST).contains(&removed.message)
     {
@@ -1485,10 +1492,12 @@ pub fn move_cursor(x: i32, y: i32) {
     });
 }
 
-/// Logs what moved the cursor over the game. Call on the window's thread once the game loop ends.
-pub fn log_cursor_moves() {
+/// Logs what moved the cursor over the game and how promptly input was taken. Call on the window's
+/// thread once the game loop ends.
+pub fn log_game_input() {
     raw_mouse::game_loop_ended();
     cursor_jumps::log_game_moves();
+    input_wait::log_waits();
 }
 
 pub fn hide_window() {

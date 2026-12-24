@@ -1,3 +1,5 @@
+use winapi::um::winuser::MSG;
+
 use crate::app_messages::GameServerAuth;
 
 pub struct Response {
@@ -39,6 +41,10 @@ mod implementation {
     ) {
         // TODO(tec27): implement
     }
+
+    pub fn message_removed(_message: &super::MSG) {
+        // TODO(tec27): implement
+    }
 }
 
 /// Called on the main thread during injection, before game hooks or async tasks start.
@@ -69,4 +75,10 @@ pub fn session_established(server_auth: &GameServerAuth) {
         server_auth.user_id.0,
         &server_auth.result_code,
     )
+}
+
+/// Called for each window message the game removes from its queue, before it's handled.
+/// Returns right away.
+pub fn message_removed(message: &MSG) {
+    implementation::message_removed(message)
 }
