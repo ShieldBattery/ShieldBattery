@@ -1,5 +1,50 @@
 //! Where a group of units placed at once goes, which the game makes them at and the placement's
-//! ghost draws before the click.
+//! ghost draws before the click, and the tiles that keep a building from going there.
+
+/// The tiles of a building's footprint that keep it from being placed, of the first
+/// [`BlockedTiles::SIDE`] either way.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct BlockedTiles([u8; BlockedTiles::SIDE]);
+
+impl BlockedTiles {
+    pub const SIDE: usize = 8;
+
+    /// Every tile of a footprint `width` tiles by `height`.
+    pub fn all(width: usize, height: usize) -> BlockedTiles {
+        let mut blocked = BlockedTiles::default();
+        for row in 0..height {
+            for column in 0..width {
+                blocked.block(column, row);
+            }
+        }
+        blocked
+    }
+
+    pub fn block(&mut self, column: usize, row: usize) {
+        if column < BlockedTiles::SIDE
+            && let Some(tiles) = self.0.get_mut(row)
+        {
+            *tiles |= 1 << column;
+        }
+    }
+
+    pub fn is_blocked(&self, column: usize, row: usize) -> bool {
+        column < BlockedTiles::SIDE && self.0.get(row).is_some_and(|x| x & (1 << column) != 0)
+    }
+
+    /// Whether any tile is, which is when the building can't go there.
+    pub fn any(&self) -> bool {
+        self.0.iter().any(|&x| x != 0)
+    }
+}
+
+/// The game's rules for where a building can go: the tiles that keep building `unit_id` from being
+/// placed for player `owner` with its middle at a map pixel. Only to be asked while the controls
+/// are drawn.
+pub type BuildingRules = fn(unit_id: u16, owner: u8, at: (i32, i32)) -> BlockedTiles;
+
+/// Map pixels across and down a map tile.
+pub(super) const TILE: i32 = 32;
 
 /// Where `count` units with a placement box of `footprint` go around the map pixel `center`: on a
 /// grid as near to square as it can be, its cells one footprint apart plus a gap so that no unit is
@@ -12,7 +57,6 @@ pub fn spawn_positions(
     is_building: bool,
     map_size: (u32, u32),
 ) -> Vec<(i32, i32)> {
-    const TILE: i32 = 32;
     const GAP: i32 = 8;
     let (width, height) = (i32::from(footprint.0).max(1), i32::from(footprint.1).max(1));
     let (step_x, step_y) = if is_building {
@@ -54,7 +98,7 @@ fn snap_to_tiles(value: i32, tile: i32) -> i32 {
 
 #[cfg(test)]
 mod test {
-    use super::spawn_positions;
+    use super::{BlockedTiles, spawn_positions};
 
     const MAP: (u32, u32) = (4096, 4096);
 
@@ -86,6 +130,20 @@ mod test {
             assert_eq!((x - 32) % 32, 0, "{x}");
             assert_eq!((y - 32) % 32, 0, "{y}");
         }
+    }
+
+    #[test]
+    fn a_blocked_tile_is_the_one_blocked() {
+        let mut blocked = BlockedTiles::default();
+        assert!(!blocked.any());
+        blocked.block(3, 2);
+        assert!(blocked.any());
+        assert!(blocked.is_blocked(3, 2));
+        assert!(!blocked.is_blocked(2, 3));
+        // Past the tiles kept, where nothing is.
+        blocked.block(8, 0);
+        blocked.block(0, 8);
+        assert!(!blocked.is_blocked(8, 0) && !blocked.is_blocked(0, 8));
     }
 
     #[test]

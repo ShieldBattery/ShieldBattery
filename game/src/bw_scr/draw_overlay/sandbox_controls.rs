@@ -5,8 +5,8 @@
 use bw_dat::{TechId, UnitId, UpgradeId};
 use egui::{Pos2, Rect};
 use overlay_ui::sandbox::{
-    Cheat, Mode, NEUTRAL_PLAYER, PlayerView, Research, ResearchState, SandboxCommand, SandboxView,
-    SelectionView, SpawnRace, StateUnavailable, research_views, spawn_units,
+    Cheat, MapWindow, Mode, NEUTRAL_PLAYER, PlayerView, Research, ResearchState, SandboxCommand,
+    SandboxView, SelectionView, SpawnRace, StateUnavailable, research_views, spawn_units,
 };
 
 use super::{BwVars, MapView, production, stats};
@@ -95,7 +95,9 @@ pub(super) fn build_view(
         units,
         selection: selection(bw, state),
         map_name,
-        points_per_pixel: points_per_pixel(bw.map_view, screen),
+        map_window: map_window(bw.map_view, screen),
+        map_size: bw.map_size,
+        building_rules: state.has_building_rules.then_some(sandbox::blocked_tiles),
         research,
     }
 }
@@ -175,20 +177,14 @@ fn cheat_switches(state: &PanelState) -> Vec<(Cheat, bool)> {
         .collect()
 }
 
-/// How many of the overlay's points one map pixel of `view` takes on `screen`. The game's view is
-/// as wide as the screen and drawn at one scale both ways; it is only as tall as the part of the
-/// screen above the console, so its height says nothing of the scale.
-fn points_per_pixel(view: MapView, screen: Rect) -> f32 {
-    screen.width() / view.width.max(1) as f32
-}
-
-/// The map pixel drawn at the screen point `point`.
-fn to_map(view: MapView, screen: Rect, point: Pos2) -> (i32, i32) {
-    let scale = points_per_pixel(view, screen);
-    (
-        (view.left as f32 + (point.x - screen.left()) / scale).round() as i32,
-        (view.top as f32 + (point.y - screen.top()) / scale).round() as i32,
-    )
+/// Where `view` of the map is on `screen`. The game's view is as wide as the screen and drawn at
+/// one scale both ways; it is only as tall as the part of the screen above the console, so its
+/// height says nothing of the scale.
+fn map_window(view: MapView, screen: Rect) -> MapWindow {
+    MapWindow {
+        origin: (view.left as i32, view.top as i32),
+        points_per_pixel: screen.width() / view.width.max(1) as f32,
+    }
 }
 
 /// How far a press has to move before its release to have drawn a box, in the overlay's points.
@@ -196,8 +192,9 @@ const BOX_MIN: f32 = 4.0;
 
 /// The part of the map `rect` of `screen` shows.
 fn map_area(view: MapView, screen: Rect, rect: Rect) -> MapArea {
-    let (left, top) = to_map(view, screen, rect.min);
-    let (right, bottom) = to_map(view, screen, rect.max);
+    let window = map_window(view, screen);
+    let (left, top) = window.to_map(screen, rect.min);
+    let (right, bottom) = window.to_map(screen, rect.max);
     MapArea {
         left,
         top,
@@ -221,13 +218,9 @@ pub(super) fn game_released(view: MapView, screen: Rect, from: Pos2, to: Pos2) {
     }
 }
 
-/// What the sandbox's powers are asked to do for `command`, with the screen the overlay is drawn
-/// on being `screen`. `None` for a command that isn't one of theirs.
-pub(super) fn action_for(
-    command: SandboxCommand,
-    bw: &BwVars,
-    screen: Rect,
-) -> Option<SandboxAction> {
+/// What the sandbox's powers are asked to do for `command`. `None` for a command that isn't one of
+/// theirs.
+pub(super) fn action_for(command: SandboxCommand) -> Option<SandboxAction> {
     Some(match command {
         SandboxCommand::BackToSetup => SandboxAction::BackToSetup,
         SandboxCommand::Restart => SandboxAction::Restart,
@@ -268,17 +261,16 @@ pub(super) fn action_for(
             unit_id,
             owner,
             count,
-            at,
-        } => {
-            let (x, y) = to_map(bw.map_view, screen, at);
-            SandboxAction::SpawnUnits {
-                unit_id: UnitId(unit_id),
-                owner,
-                count: u32::from(count),
-                x,
-                y,
-            }
-        }
+            at: (x, y),
+            anywhere,
+        } => SandboxAction::SpawnUnits {
+            unit_id: UnitId(unit_id),
+            owner,
+            count: u32::from(count),
+            x,
+            y,
+            anywhere,
+        },
         SandboxCommand::RemoveSelection => SandboxAction::KillSelection,
         SandboxCommand::SetSelectionHealth(percent) => {
             SandboxAction::SetSelectionHealth { percent }
@@ -303,6 +295,7 @@ mod tests {
             has_cheat_flags,
             wanted_cheat_flags: conditions.cheats.flags,
             can_spawn: true,
+            has_building_rules: true,
             can_kill: true,
             state: StatePanel::default(),
             map_revealed: conditions.cheats.reveal_map,
@@ -368,7 +361,8 @@ mod tests {
             height: 383,
         };
         let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1920.0, 1080.0));
-        assert_eq!(to_map(view, screen, pos2(0.0, 0.0)), (3136, 96));
-        assert_eq!(to_map(view, screen, pos2(650.0, 480.0)), (3425, 309));
+        let window = map_window(view, screen);
+        assert_eq!(window.to_map(screen, pos2(0.0, 0.0)), (3136, 96));
+        assert_eq!(window.to_map(screen, pos2(650.0, 480.0)), (3425, 309));
     }
 }

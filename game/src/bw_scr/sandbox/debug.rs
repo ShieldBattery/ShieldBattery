@@ -77,12 +77,14 @@ pub fn act(action: DebugSandboxAction) {
             count,
             x,
             y,
+            anywhere,
         } => SandboxAction::SpawnUnits {
             unit_id: UnitId(unit_type),
             owner: player,
             count,
             x,
             y,
+            anywhere,
         },
     });
 }

@@ -1551,8 +1551,7 @@ impl OverlayState {
             // A sandbox game has nobody else in it to tell, so leaving one just ends its loop.
             Intent::Sandbox(SandboxCommand::Leave) => self.out_state.leave_game = true,
             Intent::Sandbox(command) => {
-                let screen = self.ctx.viewport_rect();
-                if let Some(action) = sandbox_controls::action_for(command, bw, screen) {
+                if let Some(action) = sandbox_controls::action_for(command) {
                     crate::bw_scr::sandbox::queue(action);
                 }
             }

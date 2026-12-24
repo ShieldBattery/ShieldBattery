@@ -449,6 +449,8 @@
     "ownerPlayer": "Player {{id}}",
     "paletteHide": "Hide units",
     "pause": "Pause",
+    "placeAnywhere": "Place buildings anywhere",
+    "placeAnywhereNote": "They can overlap and don't need creep or a Pylon.",
     "play": "Play",
     "raceProtoss": "Protoss",
     "raceTerran": "Terran",

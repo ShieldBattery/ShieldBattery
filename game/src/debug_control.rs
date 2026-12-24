@@ -134,6 +134,9 @@ pub enum DebugSandboxAction {
         count: u32,
         x: i32,
         y: i32,
+        /// Whether buildings are made where the game's rules allow none too.
+        #[serde(default)]
+        anywhere: bool,
     },
 }
 
@@ -822,6 +825,7 @@ mod tests {
                     count: 8,
                     x: 640,
                     y: 480,
+                    anywhere: false,
                 }
             }
         );

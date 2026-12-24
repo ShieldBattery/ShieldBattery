@@ -4,8 +4,9 @@
 use egui::{Color32, Rect};
 use overlay_ui::observer::ProductionIcon;
 use overlay_ui::sandbox::{
-    Cheat, Mode, OrderView, PlayerView, Research, ResearchState, SandboxUi, SandboxView,
-    SelectionView, SpawnRace, StateUnavailable, research_views, spawn_units,
+    BlockedTiles, Cheat, MapWindow, Mode, OrderView, PlayerView, Research, ResearchState,
+    SandboxUi, SandboxView, SelectionView, SpawnRace, StateUnavailable, research_views,
+    spawn_units,
 };
 use serde::{Deserialize, Serialize};
 
@@ -48,17 +49,31 @@ pub enum OpenKnob {
     Palette,
     /// Twelve Zerglings in hand to place.
     Unit,
+    /// Two Barracks in hand to place.
+    Building,
     Cheats,
     /// The cheats with the person's upgrades listed.
     Upgrades,
 }
 
 impl OpenKnob {
+    /// Whether the unit palette is out with it.
+    fn has_palette(self) -> bool {
+        matches!(
+            self,
+            OpenKnob::Palette | OpenKnob::Unit | OpenKnob::Building
+        )
+    }
+
     /// Opens it in a sandbox game's controls, closing whatever else was open.
     pub fn apply(self, sandbox: &mut SandboxUi) {
         sandbox.show_cheats(self == OpenKnob::Cheats);
-        sandbox.set_palette_out(matches!(self, OpenKnob::Palette | OpenKnob::Unit));
-        sandbox.take_in_hand((self == OpenKnob::Unit).then_some((ZERGLING, 12)));
+        sandbox.set_palette_out(self.has_palette());
+        sandbox.take_in_hand(match self {
+            OpenKnob::Unit => Some((ZERGLING, 12)),
+            OpenKnob::Building => Some((BARRACKS, 2)),
+            _ => None,
+        });
         match self {
             OpenKnob::More => sandbox.open_more(),
             OpenKnob::Upgrades => sandbox.show_research(0, SpawnRace::Terran),
@@ -68,6 +83,19 @@ impl OpenKnob {
 }
 
 const ZERGLING: u16 = 37;
+const BARRACKS: u16 = 111;
+
+/// Rules that keep buildings off the tiles right of the 13th.
+fn uneven_ground(_: u16, _: u8, at: (i32, i32)) -> BlockedTiles {
+    let mut blocked = BlockedTiles::default();
+    let (left, columns) = (at.0 / 32 - 2, 4);
+    for column in (0..columns).filter(|&x| left + x > 12) {
+        for row in 0..3 {
+            blocked.block(column as usize, row);
+        }
+    }
+    blocked
+}
 
 /// A one-click state of the sandbox controls.
 #[derive(Clone, Copy)]
@@ -78,6 +106,8 @@ pub enum Preset {
     More,
     /// Placing Zerglings, the pointer over the map.
     Units,
+    /// Placing Barracks where one of them can't go.
+    Buildings,
     /// The unit palette out, a computer's Zerglings selected.
     Selection,
     Cheats,
@@ -92,10 +122,11 @@ pub enum Preset {
 }
 
 impl Preset {
-    pub const ALL: [Preset; 9] = [
+    pub const ALL: [Preset; 10] = [
         Preset::Running,
         Preset::More,
         Preset::Units,
+        Preset::Buildings,
         Preset::Selection,
         Preset::Cheats,
         Preset::Upgrades,
@@ -109,6 +140,7 @@ impl Preset {
             Preset::Running => "running",
             Preset::More => "more",
             Preset::Units => "units",
+            Preset::Buildings => "buildings",
             Preset::Selection => "selection",
             Preset::Cheats => "cheats",
             Preset::Upgrades => "upgrades",
@@ -128,6 +160,10 @@ impl Preset {
             Preset::More => sandbox.open = OpenKnob::More,
             Preset::Units => {
                 sandbox.open = OpenKnob::Unit;
+                knobs.host.pointer = Some((760.0, 330.0));
+            }
+            Preset::Buildings => {
+                sandbox.open = OpenKnob::Building;
                 knobs.host.pointer = Some((760.0, 330.0));
             }
             Preset::Selection => {
@@ -199,7 +235,6 @@ pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
         };
         (name.to_string(), None, footprint, unit_id >= 106)
     });
-    let points_per_pixel = screen.width() / 853.0;
     SandboxView {
         mode: match knobs.run {
             true => Mode::Run,
@@ -258,7 +293,11 @@ pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
             order: Some(OrderView::AttackMove { x: 3200, y: 3600 }),
         }),
         map_name: "The Gardens".into(),
-        points_per_pixel,
+        map_window: MapWindow {
+            origin: (0, 0),
+            points_per_pixel: screen.width() / 853.0,
+        },
+        building_rules: Some(uneven_ground),
         ..SandboxView::default()
     }
 }
@@ -288,6 +327,7 @@ pub fn knobs_ui(knobs: &mut crate::knobs::Knobs, ui: &mut egui::Ui) -> bool {
             (OpenKnob::More, "more"),
             (OpenKnob::Palette, "palette"),
             (OpenKnob::Unit, "unit in hand"),
+            (OpenKnob::Building, "building in hand"),
             (OpenKnob::Cheats, "cheats"),
             (OpenKnob::Upgrades, "upgrades"),
         ] {

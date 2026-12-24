@@ -42,7 +42,7 @@ pub use bar::RESTART_KEY;
 use bar::{BarLayout, BarMenu};
 use palette::Palette;
 pub use palette::{SpawnRace, spawn_units};
-pub use placement::spawn_positions;
+pub use placement::{BlockedTiles, BuildingRules, spawn_positions};
 pub use settings::{Research, ResearchState, ResearchView, research_views};
 
 /// The speeds the game can run at, slowest first, as the bar's stepper names them.
@@ -179,13 +179,14 @@ pub enum SandboxCommand {
         research: Research,
         level: u8,
     },
-    /// Make `count` units of `unit_id` for player `owner` around the screen point `at`, in the
-    /// overlay's points.
+    /// Make `count` units of `unit_id` for player `owner` around the map pixel `at`. Buildings are
+    /// left out where the game's own rules allow none, unless they go `anywhere`.
     Spawn {
         unit_id: u16,
         owner: u8,
         count: u8,
-        at: Pos2,
+        at: (i32, i32),
+        anywhere: bool,
     },
     /// Remove the units the local player has selected.
     RemoveSelection,
@@ -291,6 +292,35 @@ pub struct SelectionView {
     pub order: Option<OrderView>,
 }
 
+/// The part of the map the overlay is drawn over.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct MapWindow {
+    /// The map pixel at the screen's top-left corner.
+    pub origin: (i32, i32),
+    /// How many of the overlay's points one map pixel takes.
+    pub points_per_pixel: f32,
+}
+
+impl MapWindow {
+    /// The map pixel drawn at the point `at` of `screen`.
+    pub fn to_map(self, screen: Rect, at: Pos2) -> (i32, i32) {
+        let along = |origin: i32, points: f32| {
+            (origin as f32 + points / self.points_per_pixel).round() as i32
+        };
+        (
+            along(self.origin.0, at.x - screen.left()),
+            along(self.origin.1, at.y - screen.top()),
+        )
+    }
+
+    /// The point of `screen` the map pixel `at` is drawn at.
+    pub fn to_screen(self, screen: Rect, at: (i32, i32)) -> Pos2 {
+        screen.min
+            + vec2((at.0 - self.origin.0) as f32, (at.1 - self.origin.1) as f32)
+                * self.points_per_pixel
+    }
+}
+
 /// What the host knows of the sandbox game this frame.
 #[derive(Clone)]
 pub struct SandboxView {
@@ -315,8 +345,12 @@ pub struct SandboxView {
     pub units: Vec<SpawnUnitView>,
     pub selection: Option<SelectionView>,
     pub map_name: String,
-    /// How many of the overlay's points one map pixel takes.
-    pub points_per_pixel: f32,
+    pub map_window: MapWindow,
+    /// The map's size, in map pixels.
+    pub map_size: (u32, u32),
+    /// The game's rules for where a building can go, or `None` where the host has none to ask and
+    /// they go anywhere.
+    pub building_rules: Option<BuildingRules>,
     /// What the race whose upgrades are listed can research (see [`SandboxUi::research_race`]).
     pub research: Vec<ResearchView>,
 }
@@ -338,7 +372,12 @@ impl Default for SandboxView {
             units: Vec::new(),
             selection: None,
             map_name: String::new(),
-            points_per_pixel: 2.25,
+            map_window: MapWindow {
+                origin: (0, 0),
+                points_per_pixel: 2.25,
+            },
+            map_size: (4096, 4096),
+            building_rules: None,
             research: Vec::new(),
         }
     }

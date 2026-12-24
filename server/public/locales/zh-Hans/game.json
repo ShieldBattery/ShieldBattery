@@ -434,6 +434,8 @@
     "ownerPlayer": "玩家 {{id}}",
     "paletteHide": "隐藏单位",
     "pause": "暂停",
+    "placeAnywhere": "建筑可放在任意位置",
+    "placeAnywhereNote": "可以互相重叠，不需要菌毯或水晶塔。",
     "play": "继续",
     "raceProtoss": "星灵",
     "raceTerran": "人类",

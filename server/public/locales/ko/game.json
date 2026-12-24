@@ -434,6 +434,8 @@
     "ownerPlayer": "플레이어 {{id}}",
     "paletteHide": "유닛 숨기기",
     "pause": "일시정지",
+    "placeAnywhere": "건물을 아무 데나 배치",
+    "placeAnywhereNote": "서로 겹칠 수 있고 점막이나 파일론이 없어도 됩니다.",
     "play": "재개",
     "raceProtoss": "프로토스",
     "raceTerran": "테란",
