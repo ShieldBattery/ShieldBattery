@@ -588,7 +588,7 @@ fn make_lparam(low: i32, high: i32) -> isize {
 }
 
 /// The mouse part of a `WM_INPUT`'s report, if it is a mouse report, and the handle of the device
-/// it came from (0 for input another program injected).
+/// it came from (0 for input another program injected, and for some touchpads).
 fn read_raw_mouse(handle: HRAWINPUT) -> Option<(usize, RAWMOUSE)> {
     // Comfortably larger than a mouse report on either architecture, and aligned for one.
     let mut buffer = [0u64; 8];

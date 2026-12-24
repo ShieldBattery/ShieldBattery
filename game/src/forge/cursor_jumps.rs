@@ -1,6 +1,6 @@
 //! Logs cursor movement the player's mouse doesn't account for, to tell apart what can be behind a
 //! cursor that moves "on its own": SC:R moving it, a mouse reporting motion that didn't happen,
-//! another device, input another program injects, or something outside the game moving it.
+//! another device, input with no device behind it, or something outside the game moving it.
 //!
 //! SC:R's own cursor moves are seen as it makes them ([`game_moved_cursor`]). A few are expected
 //! (a display mode change, say); a run of them is SC:R pushing the cursor around.
@@ -18,8 +18,8 @@
 //! What the log then shows for each case: a jump between reports with little motion in them was
 //! made by something that isn't a mouse (another program moving the cursor, a touch screen); a
 //! long move with counts to match came from the device named, however implausible the motion; a
-//! second device handle is a second pointing device; and a device of 0 is input another program
-//! injected.
+//! second device handle is a second pointing device; and a device of 0 is input Windows names no
+//! device for, which is what another program injects but also what a precision touchpad can send.
 //!
 //! A jump the way both reports around it moved, from the same device, is the mouse's own motion
 //! that the game got no reports for in between. Those are only counted, apart from the jumps.
@@ -74,7 +74,7 @@ pub struct Report {
     pub point: (i32, i32),
     /// When the report was made, in the milliseconds of `MSG::time`.
     pub time: u32,
-    /// The handle of the device it came from, or 0 for injected input.
+    /// The handle of the device it came from, or 0 if Windows names none (see the module docs).
     pub device: usize,
     /// The motion it reported: counts for a relative report, a position for an absolute one.
     pub counts: (i32, i32),
@@ -330,7 +330,7 @@ fn hardware_id(name: &str) -> &str {
 
 fn describe_device(handle: usize) -> String {
     if handle == 0 {
-        return "injected input".into();
+        return "no device (another program or a touchpad)".into();
     }
     let mut name = [0u16; 256];
     let mut len = name.len() as u32;
