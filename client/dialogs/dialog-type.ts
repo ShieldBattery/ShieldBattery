@@ -103,6 +103,7 @@ export enum DialogType {
   ReportGame = 'reportGame',
   ResolveGameResults = 'resolveGameResults',
   Rules = 'rules',
+  SandboxReplaceConfirmation = 'sandboxReplaceConfirmation',
   Simple = 'simple',
   ShieldBatteryHealth = 'shieldBatteryHealth',
   StaffNoteDeleteConfirmation = 'staffNoteDeleteConfirmation',
@@ -743,6 +744,13 @@ type RenamePlaylistDialogPayload = BaseDialogPayload<
     currentName: string
   }
 >
+type SandboxReplaceConfirmationDialogPayload = BaseDialogPayload<
+  typeof DialogType.SandboxReplaceConfirmation,
+  {
+    /** Starts the sandbox game that replaces the open one. */
+    onConfirm: () => void
+  }
+>
 type ReplayInfoDialogPayload = BaseDialogPayload<
   typeof DialogType.ReplayInfo,
   {
@@ -894,6 +902,7 @@ export type DialogPayload =
   | RefundGamePointsDialogPayload
   | RemoveUserAvatarDialogPayload
   | RenamePlaylistDialogPayload
+  | SandboxReplaceConfirmationDialogPayload
   | ReplayInfoDialogPayload
   | ReplayLoadDialogPayload
   | ReportGameDialogPayload

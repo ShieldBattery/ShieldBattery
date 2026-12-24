@@ -33,6 +33,7 @@ import {
   openMapPublishDialog,
   removeFromMyMaps,
 } from './action-creators'
+import { MapTileDemoButton } from './demo-map-button'
 import { useLocalMapImage } from './local-map-images'
 import { LocalMapUpload } from './local-maps'
 import { urlForMapFile } from './map-family-files'
@@ -493,7 +494,10 @@ export function MapTile({
           {contents}
         </TilePickButton>
       ) : (
-        <TileLink href={urlForMapFile(map.family, map.id)}>{contents}</TileLink>
+        <>
+          <TileLink href={urlForMapFile(map.family, map.id)}>{contents}</TileLink>
+          <MapTileDemoButton mapId={map.id} aboveChips={poolTypes.length > 0} />
+        </>
       )}
       {onRemovedFromLibrary ? (
         <LibraryFooter>

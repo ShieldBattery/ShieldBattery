@@ -144,11 +144,21 @@ export default function ({
       }
 
       if (status.state === 'playing') {
-        jotaiStore.set(lastGameAtom, { id: status.id })
+        if (!status.isSandbox) {
+          // The last game is what a matchmaking result is matched against, so a game the server has
+          // no record of must not replace it.
+          jotaiStore.set(lastGameAtom, { id: status.id })
+        }
         const game = jotaiStore.get(participatingGameAtom)
         if (game?.gameId === status.id && game.playingSince === undefined) {
           jotaiStore.set(participatingGameAtom, { ...game, playingSince: Date.now() })
         }
+      }
+
+      if (status.isSandbox) {
+        // The server has no record of a sandbox game, so reporting its status would only fail (and
+        // a failed report quits the game).
+        return
       }
 
       // A networked game's load completion reaches the server over the relay path, from the

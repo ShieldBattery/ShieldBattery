@@ -15,6 +15,8 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 /** Sub-pages of a map page, as the path segment after the slug. */
 export enum MapPageSubPage {
   Games = 'games',
+  /** Sets up a game that tries out the file the map page shows (desktop app only). */
+  Demo = 'demo',
 }
 
 export const ALL_MAP_PAGE_SUB_PAGES: ReadonlyArray<MapPageSubPage> = Object.values(MapPageSubPage)

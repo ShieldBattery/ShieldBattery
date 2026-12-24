@@ -1122,6 +1122,9 @@ function setupIpc(localSettings: LocalSettingsManager, scrSettings: ScrSettingsM
     ipcMain.handle('activeGameDebugInput', (event, gameId, events) =>
       activeGameManager.debugInput(gameId, events),
     )
+    ipcMain.handle('activeGameDebugSandbox', (event, gameId, action) =>
+      activeGameManager.debugSandbox(gameId, action),
+    )
     ipcMain.handle('activeGameSetRollback', (event, gameId, depth, delays) =>
       activeGameManager.setGameRollback(gameId, depth, delays),
     )

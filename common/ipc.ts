@@ -11,7 +11,12 @@ import { GameDeepLink } from './deep-links'
 import { DiscordActivity } from './discord-presence'
 import { GameServerRegion, GameServerRegionLatencies } from './game-server-regions'
 import { BattleNetLaunchFailure } from './games/battle-net-launch'
-import { GameDebugInputEvent, GameDebugScreenshot, GameDebugState } from './games/game-debug'
+import {
+  GameDebugInputEvent,
+  GameDebugSandboxAction,
+  GameDebugScreenshot,
+  GameDebugState,
+} from './games/game-debug'
 import { GameLaunchConfig } from './games/game-launch-config'
 import { GraphicsDeviceLostInfo, ReportedGameStatus } from './games/game-status'
 import { NetcodeV2ServerSetup } from './games/netcode-v2'
@@ -191,6 +196,13 @@ interface IpcInvokeables {
    * game's key state.
    */
   activeGameDebugInput: (gameId: string, events: GameDebugInputEvent[]) => void
+  /**
+   * Asks the active sandbox game for what one of its overlay controls asks (debug game builds
+   * only), queued the way that control queues it. Only registered in development (`isDev`).
+   * Fire-and-forget: there's no reply; verify via
+   * {@link IpcInvokeables.activeGameDebugQueryState}'s `sandbox`.
+   */
+  activeGameDebugSandbox: (gameId: string, action: GameDebugSandboxAction) => void
   /**
    * Changes the active game process's rollback harness depth and per-player command delays
    * mid-replay (debug game builds only, in a replay launched with `SB_ROLLBACK_HARNESS` set). Only
