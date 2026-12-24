@@ -161,7 +161,6 @@ const AdminGameReportQuery = graphql(/* GraphQL */ `
         hash
         url
         uploadedByUserId
-        frames
       }
       draftMessages {
         id
@@ -1374,7 +1373,6 @@ function ReportedGameChat({
           uploadedByUserId: r.uploadedByUserId,
           url: r.url,
           hash: r.hash,
-          frames: r.frames ?? null,
         }))}
         draftMessages={report.draftMessages.map(m => ({
           userId: m.userId,

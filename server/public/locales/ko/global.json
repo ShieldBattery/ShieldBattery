@@ -1344,13 +1344,15 @@
       "noReplays": "이 게임에 업로드된 리플레이가 없습니다.",
       "reportedAt": "{{time}}에 신고됨",
       "scopeAll": "(전체)",
+      "scopeDirect": "({{names}}님에게)",
       "scopeTeam": "(팀)",
       "scopeUnknown": "(?)",
-      "scopeUnknownTooltip": "이 메시지를 보낼 때 상대편 리플레이가 녹화되고 있지 않아 누가 받았는지 알 수 없습니다",
+      "scopeUnknownTooltip": "업로드된 리플레이로는 이 메시지를 누가 받았는지 알 수 없습니다",
       "sources": "다음 사용자가 업로드한 리플레이를 합쳤습니다:",
       "title": "채팅 기록",
       "unknownSender": "슬롯 {{slot}}",
       "unknownUser": "사용자 {{id}}",
+      "unreadableReplays": "일부 리플레이를 읽지 못해 메시지가 누락되거나 받는 사람이 잘못 표시될 수 있습니다. 다음 사용자가 업로드한 리플레이를 제외했습니다:",
       "view": "채팅 기록 보기"
     },
     "debugInfo": {
