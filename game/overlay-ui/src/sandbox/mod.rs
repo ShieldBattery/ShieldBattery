@@ -51,10 +51,8 @@ pub const SPEED_LABELS: [&str; 6] = ["×0.25", "×0.5", "×1", "×2", "×4", "×
 /// How many units one placement can make, as the palette's count steps through them.
 pub const PLACE_COUNTS: [u8; 11] = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24];
 
-/// The amounts a player's minerals or gas step through.
-pub const RESOURCE_STEPS: [u32; 12] = [
-    0, 50, 100, 200, 300, 500, 1_000, 2_000, 5_000, 10_000, 20_000, 50_000,
-];
+/// The amounts a player's minerals and gas can be set to.
+pub const RESOURCE_AMOUNTS: [u32; 3] = [1_000, 10_000, 100_000];
 
 /// The health a selection can be set to, in percent of its most.
 pub const HEALTH_STEPS: [u8; 4] = [10, 25, 50, 100];

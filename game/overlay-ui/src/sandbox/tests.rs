@@ -832,7 +832,31 @@ fn the_cheats_fit_their_panel_at_every_size() {
 }
 
 #[test]
-fn the_settings_step_a_players_minerals_and_give_them_upgrades() {
+fn a_press_sets_a_players_minerals_and_gas_to_the_amount_it_names() {
+    let size = vec2(1920.0, 1440.0);
+    let (mut ui, view) = on_setup();
+    ui.show_cheats(true);
+    // The last amount's button ends where the row of upgrades under it does.
+    let commands = click(&view, &mut ui, size, |ctx| {
+        let upgrades = ctx
+            .read_response(Id::new(("sb_sandbox_upgrades", 1u8)))
+            .expect("the player's upgrades")
+            .rect;
+        pos2(upgrades.right() - 20.0, upgrades.top() - 20.0)
+    });
+    let most = *RESOURCE_AMOUNTS.last().expect("an amount");
+    assert_eq!(
+        commands,
+        [SandboxCommand::SetResources {
+            player: 1,
+            minerals: most,
+            gas: most,
+        }]
+    );
+}
+
+#[test]
+fn the_settings_give_a_player_upgrades() {
     // Tall enough that nothing is scrolled away.
     let size = vec2(1920.0, 1440.0);
     let (mut ui, mut view) = on_setup();
