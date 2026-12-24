@@ -1,0 +1,98 @@
+//! Where a group of units placed at once goes, which the game makes them at and the placement's
+//! ghost draws before the click.
+
+/// Where `count` units with a placement box of `footprint` go around the map pixel `center`: on a
+/// grid as near to square as it can be, its cells one footprint apart plus a gap so that no unit is
+/// made on top of another, each kept on the map. A building is put on the tile grid the way the
+/// game places one, its box's top-left corner on a tile corner.
+pub fn spawn_positions(
+    center: (i32, i32),
+    count: u32,
+    footprint: (u16, u16),
+    is_building: bool,
+    map_size: (u32, u32),
+) -> Vec<(i32, i32)> {
+    const TILE: i32 = 32;
+    const GAP: i32 = 8;
+    let (width, height) = (i32::from(footprint.0).max(1), i32::from(footprint.1).max(1));
+    let (step_x, step_y) = if is_building {
+        (round_up(width, TILE), round_up(height, TILE))
+    } else {
+        (width + GAP, height + GAP)
+    };
+    let columns = (1..=count).find(|c| c * c >= count).unwrap_or(1) as i32;
+    let rows = (count as i32 + columns - 1) / columns.max(1);
+    let map_width = i32::try_from(map_size.0).unwrap_or(i32::MAX);
+    let map_height = i32::try_from(map_size.1).unwrap_or(i32::MAX);
+    (0..count as i32)
+        .map(|i| {
+            let x = center.0 - (columns - 1) * step_x / 2 + (i % columns) * step_x;
+            let y = center.1 - (rows - 1) * step_y / 2 + (i / columns) * step_y;
+            let (x, y) = if is_building {
+                (
+                    snap_to_tiles(x - width / 2, TILE) + width / 2,
+                    snap_to_tiles(y - height / 2, TILE) + height / 2,
+                )
+            } else {
+                (x, y)
+            };
+            (
+                x.clamp(width / 2, (map_width - (width + 1) / 2).max(width / 2)),
+                y.clamp(height / 2, (map_height - (height + 1) / 2).max(height / 2)),
+            )
+        })
+        .collect()
+}
+
+fn round_up(value: i32, multiple: i32) -> i32 {
+    (value + multiple - 1) / multiple * multiple
+}
+
+fn snap_to_tiles(value: i32, tile: i32) -> i32 {
+    (value + tile / 2).div_euclid(tile) * tile
+}
+
+#[cfg(test)]
+mod test {
+    use super::spawn_positions;
+
+    const MAP: (u32, u32) = (4096, 4096);
+
+    #[test]
+    fn one_unit_is_made_at_the_center() {
+        assert_eq!(
+            spawn_positions((1000, 900), 1, (17, 20), false, MAP),
+            vec![(1000, 900)]
+        );
+    }
+
+    #[test]
+    fn several_units_are_made_apart_from_each_other() {
+        let positions = spawn_positions((1000, 900), 12, (17, 20), false, MAP);
+        assert_eq!(positions.len(), 12);
+        for (i, a) in positions.iter().enumerate() {
+            for b in &positions[i + 1..] {
+                assert!(
+                    (a.0 - b.0).abs() >= 17 || (a.1 - b.1).abs() >= 20,
+                    "{a:?} {b:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_building_has_its_box_on_the_tile_grid() {
+        for (x, y) in spawn_positions((1013, 901), 5, (64, 64), true, MAP) {
+            assert_eq!((x - 32) % 32, 0, "{x}");
+            assert_eq!((y - 32) % 32, 0, "{y}");
+        }
+    }
+
+    #[test]
+    fn units_are_kept_on_the_map() {
+        for (x, y) in spawn_positions((2, 4090), 12, (17, 20), false, MAP) {
+            assert!((8..=4096 - 9).contains(&x), "{x}");
+            assert!((10..=4096 - 10).contains(&y), "{y}");
+        }
+    }
+}

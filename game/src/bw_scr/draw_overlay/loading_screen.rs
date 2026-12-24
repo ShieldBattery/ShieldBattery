@@ -80,6 +80,13 @@ impl OverlayState {
         loading_connectivity: Option<&LoadingConnectivity>,
         ui: &mut egui::Ui,
     ) {
+        if let Some(info) = setup_info
+            && info.is_sandbox()
+        {
+            add_sandbox_loading_screen(bw, info, ui);
+            return;
+        }
+
         // `CentralPanel::show` draws into `ui`, but image loading and the floating countdown Area
         // want the context.
         let ctx = ui.ctx().clone();
@@ -474,6 +481,34 @@ impl OverlayState {
 
 fn background_image() -> egui::Image<'static> {
     egui::Image::new(egui::include_image!("images/loading-screen.webp"))
+}
+
+/// A sandbox game's loading screen: the backdrop with the map's name over it (see
+/// [`overlay_ui::sandbox::loading`]), which needs nothing fetched. Until SC:R starts loading its
+/// images and the backdrop has decoded, the screen is black, as every other game's is.
+fn add_sandbox_loading_screen(bw: &BwVars, info: &GameSetupInfo, ui: &mut egui::Ui) {
+    let backdrop = background_image().load_for_size(ui.ctx(), BACKGROUND_SIZE);
+    let started = bw.has_init_bw || bw.image_load_progress.is_some();
+    if !started || matches!(backdrop, Ok(TexturePoll::Pending { .. })) {
+        egui::CentralPanel::default()
+            .frame(Frame::default().fill(Color32::BLACK))
+            .show(ui, |_ui| {});
+        return;
+    }
+    // A backdrop that failed to decode is left out rather than holding the screen black.
+    let backdrop = match backdrop {
+        Ok(TexturePoll::Ready { texture }) => Some(texture),
+        _ => None,
+    };
+    let map_name = match &info.map {
+        MapInfo::Game(map) => map.name.as_str(),
+        MapInfo::Replay(_) => "",
+    };
+    egui::CentralPanel::default()
+        .frame(Frame::NONE)
+        .show(ui, |ui| {
+            overlay_ui::sandbox::loading::loading_screen(ui, backdrop, map_name)
+        });
 }
 
 /// A thin bar along the top of the screen showing how far SC:R's image load has gotten, in the

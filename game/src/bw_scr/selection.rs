@@ -1136,13 +1136,21 @@ impl BwScr {
     /// no selection there.
     pub(crate) unsafe fn rollback_simulated_selection(&self) -> Vec<SelectedUnit> {
         unsafe {
-            let Some(selections) = &self.selection.simulated_selections else {
-                return Vec::new();
-            };
             let player = self.local_unique_player_id.resolve() as usize;
             // Replay playback has no local player; the harness's stand-in is the person there.
             #[cfg(debug_assertions)]
             let player = crate::rollback_harness::local_stand_in().map_or(player, usize::from);
+            self.simulated_selection_of(player)
+        }
+    }
+
+    /// What the simulation has `player` selecting: nothing for a player id past the eight
+    /// players, or where analysis could not find the simulation's selections.
+    pub(crate) unsafe fn simulated_selection_of(&self, player: usize) -> Vec<SelectedUnit> {
+        unsafe {
+            let Some(selections) = &self.selection.simulated_selections else {
+                return Vec::new();
+            };
             if player >= 8 {
                 return Vec::new();
             }

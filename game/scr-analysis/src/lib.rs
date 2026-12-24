@@ -381,6 +381,10 @@ impl<'e> Analysis<'e> {
         self.0.init_units()
     }
 
+    pub fn create_starting_units(&mut self) -> Option<VirtualAddress> {
+        self.0.create_starting_units()
+    }
+
     pub fn file_hook(&mut self) -> Option<VirtualAddress> {
         self.0.open_file()
     }
@@ -1322,6 +1326,69 @@ impl<'e> Analysis<'e> {
         self.0.move_unit()
     }
 
+    /// `create_unit(unit_id, x, y, player, skin)`, which makes a unit that `finish_unit_pre` and
+    /// `finish_unit_post` (both `this = unit`) then complete.
+    pub fn create_unit(&mut self) -> Option<VirtualAddress> {
+        self.0.create_unit()
+    }
+
+    pub fn finish_unit_pre(&mut self) -> Option<VirtualAddress> {
+        self.0.finish_unit_pre()
+    }
+
+    pub fn finish_unit_post(&mut self) -> Option<VirtualAddress> {
+        self.0.finish_unit_post()
+    }
+
+    /// `kill_unit(this = unit)`.
+    pub fn kill_unit(&mut self) -> Option<VirtualAddress> {
+        self.0.kill_unit()
+    }
+
+    /// `unit_apply_speed_upgrades(this = unit)`: sets the unit's speed and cooldown upgrade flags by
+    /// its player's upgrades, then its speed by those.
+    pub fn unit_apply_speed_upgrades(&mut self) -> Option<VirtualAddress> {
+        self.0.unit_apply_speed_upgrades()
+    }
+
+    /// `order_die(this = unit)`: the Die order's step, which a unit given Die runs at its next
+    /// order step. With order flag 4 set it hides the unit and destroys it at once, with no death
+    /// animation, leaving it on the dying list for the next unit step to free.
+    pub fn order_die(&mut self) -> Option<VirtualAddress> {
+        self.0.order_function(0x00)
+    }
+
+    /// `place_creep_rect(x_tile, y_tile, width_tiles, height_tiles, skip_corners)`; cdecl on
+    /// 32-bit. Places creep on each tile of the rectangle that is on the map, can take creep and
+    /// isn't occupied by a building, leaving the four corner tiles out when `skip_corners` is
+    /// nonzero.
+    pub fn place_creep_rect(&mut self) -> Option<VirtualAddress> {
+        self.0.place_creep_rect()
+    }
+
+    /// `for_each_surrounding_tile(x_tile, y_tile, callback, callback_param)`; cdecl on 32-bit. Calls
+    /// the callback for each of the tiles around one.
+    pub fn for_each_surrounding_tile(&mut self) -> Option<VirtualAddress> {
+        self.0.for_each_surrounding_tile()
+    }
+
+    /// The callback the game gives `for_each_surrounding_tile`, with 0 as its parameter, to update
+    /// the creep borders drawn on the tiles around one that changed.
+    pub fn creep_update_border_for_tile(&mut self) -> Option<VirtualAddress> {
+        self.0.creep_update_border_for_tile()
+    }
+
+    /// `stop_creep_disappearing_at_building(unit)`; cdecl on 32-bit. Stops the receding of the
+    /// creep in the unit's creep area, for its type and completed state.
+    pub fn stop_creep_disappearing_at_building(&mut self) -> Option<VirtualAddress> {
+        self.0.stop_creep_disappearing_at_building()
+    }
+
+    /// The `u32` of cheat flags the game checks its cheats against.
+    pub fn cheat_flags(&mut self) -> Option<Operand<'e>> {
+        self.0.cheat_flags()
+    }
+
     pub fn pathing(&mut self) -> Option<Operand<'e>> {
         self.0.pathing()
     }
@@ -1890,6 +1957,11 @@ impl<'e> Analysis<'e> {
     /// Pointer global holding the per-tile VX4 index array.
     pub fn vx4_map_tiles(&mut self) -> Option<Operand<'e>> {
         self.0.vx4_map_tiles()
+    }
+
+    /// Pointer global holding the map tileset's cv5 data: its tile groups, 52 bytes each.
+    pub fn tileset_cv5(&mut self) -> Option<Operand<'e>> {
+        self.0.tileset_cv5()
     }
 
     /// Pointer global holding the pre-creep terrain tiles, used to restore terrain when creep

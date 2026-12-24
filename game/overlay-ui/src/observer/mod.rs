@@ -396,7 +396,7 @@ pub(crate) fn owner_tint(owner: Color32) -> Color32 {
 }
 
 /// `color` scaled up until its brightest channel is full, keeping its hue.
-fn full_brightness(color: Color32) -> Color32 {
+pub(crate) fn full_brightness(color: Color32) -> Color32 {
     let [r, g, b, _] = color.to_array();
     let peak = r.max(g).max(b).max(1) as f32;
     let scale = |value: u8| (value as f32 * 255.0 / peak).round() as u8;
@@ -482,6 +482,42 @@ pub(crate) fn paint_tile_chrome(ui: &Ui, rect: Rect, hovered: bool) {
         ),
         StrokeKind::Inside,
     ));
+}
+
+/// Paints a tile showing one of `owner`'s units, or what they are making: its icon on a tile washed
+/// and edged in their color. A `hovered` tile acts when it is clicked and lights up. `alpha` fades
+/// what is the unit's own, not the tile it is on, and `text_size` is what its unit code is set at
+/// where the host has no texture for the icon.
+pub(crate) fn paint_unit_tile(
+    ui: &Ui,
+    rect: Rect,
+    icon: &ProductionIcon,
+    owner: Color32,
+    hovered: bool,
+    alpha: f32,
+    text_size: f32,
+) {
+    paint_tile_chrome(ui, rect, hovered);
+    paint_owner_wash(ui.painter(), rect, owner, alpha);
+    let icon_rect = rect.shrink(theme::HAIRLINE);
+    match icon.texture {
+        Some(texture) => {
+            let tint = match hovered {
+                true => theme::ACCENT,
+                false => owner_tint(owner),
+            };
+            paint_icon_glow(ui.painter(), icon_rect, alpha);
+            icon.paint(ui.painter(), texture, icon_rect, tint.gamma_multiply(alpha));
+        }
+        None => paint_text(
+            ui,
+            icon_rect,
+            &text::body(text_size, text::BodyWeight::Semibold)
+                .with_color(theme::TEXT_SECONDARY.gamma_multiply(alpha)),
+            &unit_codes::code_or_index(icon.index),
+            Align::Center,
+        ),
+    }
 }
 
 /// How much of a panel a surface whose player has no vision is drawn at.

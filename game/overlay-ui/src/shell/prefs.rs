@@ -708,6 +708,7 @@ mod tests {
             game_seconds: 0,
             pause_control: None,
             minimap_rect: None,
+            sandbox: false,
         });
         assert!(!observing.key_pressed(Key::L, Modifiers::NONE));
         assert!(!observing.panel_prefs().spoiler_free);

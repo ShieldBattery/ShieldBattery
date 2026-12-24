@@ -104,6 +104,37 @@ pub enum DebugControlCommand {
     /// the game follows them only while its window is not the foreground window: in the foreground
     /// it reads the real cursor.
     Input { events: Vec<DebugInputEvent> },
+    /// Ask a sandbox game for what one of its overlay controls asks: the request is queued exactly
+    /// as the control queues it, and carried out at the start of the next logic step. No reply —
+    /// verify via `queryState`'s `sandbox`. Does nothing outside a sandbox game.
+    Sandbox { action: DebugSandboxAction },
+}
+
+/// What a [`DebugControlCommand::Sandbox`] asks of the sandbox game.
+#[derive(Debug, Deserialize, Clone, Eq, PartialEq)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum DebugSandboxAction {
+    /// Go back to the setup, running on from it if the game was running.
+    Restart,
+    /// Make the moment the game has reached the setup, and stand the game on it, paused.
+    StartFromHere,
+    /// Pause the world or resume it: resumed on the setup, the game runs from it.
+    SetPaused { paused: bool },
+    /// Simulate one frame while paused.
+    StepFrame,
+    /// Make `count` units of `unit_type` for game player `player` around map pixel (`x`, `y`), as
+    /// a press on the map with them in hand does.
+    Spawn {
+        unit_type: u16,
+        player: u8,
+        count: u32,
+        x: i32,
+        y: i32,
+    },
 }
 
 /// One step of a [`DebugControlCommand::Input`] sequence.
@@ -354,6 +385,53 @@ pub enum DebugChatTarget {
 pub struct DebugStateResponse {
     /// `None` when no netcode v2 session is live (native/legacy transport, or the turn state is gone).
     pub turn_state: Option<TurnStateSnapshot>,
+    /// `None` outside a sandbox game.
+    pub sandbox: Option<SandboxSnapshot>,
+}
+
+/// What a sandbox game has done that a check compares, for `queryState` verification.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxSnapshot {
+    pub mode: SandboxSnapshotMode,
+    /// How many frames the game has run on from the setup.
+    pub clock: u32,
+    pub paused: bool,
+    /// The frame the last logic step left the simulation at, or `None` before the first.
+    pub frame: Option<u32>,
+    /// The other player the person acts as, or `None` while they are themselves.
+    pub acting_as: Option<u8>,
+    /// Each time the setup was kept to come back to, as the game ran from it, or put back: the
+    /// most recent ones, numbered by `seq` so a check can wait for one newer than the last it saw.
+    pub positions: Vec<SandboxPositionNote>,
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SandboxSnapshotMode {
+    /// On the setup.
+    Setup,
+    /// Run on from it, paused or not.
+    Run,
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SandboxPositionKind {
+    Kept,
+    PutBack,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxPositionNote {
+    pub seq: u32,
+    pub kind: SandboxPositionKind,
+    /// The frame of the position kept or put back.
+    pub frame: u32,
+    /// The simulation's state as the sync probe reads it, the text the game log shows: equal
+    /// states read the same.
+    pub state: String,
 }
 
 /// A point-in-time read of [`crate::netcode_v2::TurnState`], for verification tooling.
@@ -721,6 +799,35 @@ mod tests {
     }
 
     #[test]
+    fn sandbox_command_parses_camel_case_actions() {
+        let cmd: DebugControlCommand =
+            serde_json::from_str(r#"{"type":"sandbox","action":{"kind":"startFromHere"}}"#)
+                .unwrap();
+        assert_eq!(
+            cmd,
+            DebugControlCommand::Sandbox {
+                action: DebugSandboxAction::StartFromHere
+            }
+        );
+        let cmd: DebugControlCommand = serde_json::from_str(
+            r#"{"type":"sandbox","action":{"kind":"spawn","unitType":37,"player":1,"count":8,"x":640,"y":480}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            cmd,
+            DebugControlCommand::Sandbox {
+                action: DebugSandboxAction::Spawn {
+                    unit_type: 37,
+                    player: 1,
+                    count: 8,
+                    x: 640,
+                    y: 480,
+                }
+            }
+        );
+    }
+
+    #[test]
     fn force_desync_command_parses_camel_case() {
         let cmd: DebugControlCommand = serde_json::from_str(r#"{"type":"forceDesync"}"#).unwrap();
         assert_eq!(cmd, DebugControlCommand::ForceDesync);
@@ -840,6 +947,19 @@ mod tests {
                     }],
                 },
             }),
+            sandbox: Some(SandboxSnapshot {
+                mode: SandboxSnapshotMode::Setup,
+                clock: 0,
+                paused: true,
+                frame: Some(1),
+                acting_as: None,
+                positions: vec![SandboxPositionNote {
+                    seq: 1,
+                    kind: SandboxPositionKind::PutBack,
+                    frame: 1,
+                    state: "hash 0123456789abcdef".to_string(),
+                }],
+            }),
         };
 
         let json = serde_json::to_value(&response).unwrap();
@@ -892,6 +1012,19 @@ mod tests {
                             "departed": "dropped",
                         }],
                     },
+                },
+                "sandbox": {
+                    "mode": "setup",
+                    "clock": 0,
+                    "paused": true,
+                    "frame": 1,
+                    "actingAs": null,
+                    "positions": [{
+                        "seq": 1,
+                        "kind": "putBack",
+                        "frame": 1,
+                        "state": "hash 0123456789abcdef",
+                    }],
                 },
             })
         );
