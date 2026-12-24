@@ -37,6 +37,7 @@ use crate::bw::unit::Unit;
 use crate::bw::{self, Bw};
 use crate::game_thread;
 
+mod building_rules;
 mod computer_ai;
 pub(super) mod conditions;
 mod control;
@@ -52,6 +53,8 @@ mod reveal;
 mod start;
 mod state;
 
+use building_rules::BuildingRules;
+pub(super) use building_rules::blocked_tiles;
 use conditions::CheatSetting;
 pub(super) use control::intercept as intercept_command;
 pub(super) use control::{SelectGesture, note_gesture};
@@ -101,13 +104,15 @@ pub enum SandboxAction {
         researched: bool,
     },
     /// Creates `count` finished units of `unit_id` for player `owner`, spread out around the map
-    /// pixel `(x, y)`.
+    /// pixel `(x, y)`. Buildings are left out where the game's own rules allow none (see
+    /// [`building_rules`]), unless they go `anywhere`.
     SpawnUnits {
         unit_id: UnitId,
         owner: u8,
         count: u32,
         x: i32,
         y: i32,
+        anywhere: bool,
     },
     /// Kills every unit the local player has selected.
     KillSelection,
@@ -438,6 +443,7 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 count,
                 x,
                 y,
+                anywhere,
             } => {
                 let player = owner;
                 let asked = format!(
@@ -460,10 +466,20 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                     unit_id.is_building(),
                     map_size,
                 );
+                let rules = bw.sandbox.building_rules.as_ref().filter(|_| !anywhere);
                 let mut created = 0;
+                let mut refused = 0;
                 let mut first: Option<*const bw::Unit> = None;
                 let rng = SyncedRngEnabled::new(&bw.enable_rng);
                 for &(x, y) in &positions {
+                    // Asked as each one's turn comes, as the ones before it are in its way.
+                    let blocked = rules.is_some_and(|rules| {
+                        rules.blocked_tiles(bw, unit_id, player, (x, y)).any()
+                    });
+                    if blocked {
+                        refused += 1;
+                        continue;
+                    }
                     let unit = creation.create(bw, unit_id, x, y, player);
                     first.get_or_insert(unit.map_or(null(), |unit| *unit));
                     if let Some(unit) = unit {
@@ -480,9 +496,9 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 let first_skin = Unit::from_ptr(first as *mut bw::Unit)
                     .and_then(|unit| bw.remembered_unit_skin(unit));
                 debug!(
-                    "Sandbox: {asked}: created {created} of {count}, the first at ({first_x}, \
-                     {first_y}) is {first:?} with skin {first_skin:?}; rng_enable {rng_enable} -> \
-                     1 while creating",
+                    "Sandbox: {asked}: created {created} of {count}, {refused} refused by the \
+                     building rules, the first at ({first_x}, {first_y}) is {first:?} with skin \
+                     {first_skin:?}; rng_enable {rng_enable} -> 1 while creating",
                 );
             }
             SandboxAction::KillSelection => {
@@ -873,6 +889,8 @@ pub struct PanelState {
     pub wanted_cheat_flags: u32,
     /// Whether units can be created: all three of the functions that do it were found.
     pub can_spawn: bool,
+    /// Whether the game's rules for where a building goes can be asked: its check was found.
+    pub has_building_rules: bool,
     /// Whether units can be killed: `kill_unit` was found.
     pub can_kill: bool,
     /// The setup.
@@ -930,6 +948,7 @@ pub(super) unsafe fn panel_state(bw: &BwScr) -> Option<PanelState> {
             has_cheat_flags: bw.sandbox.cheat_flags.is_some(),
             wanted_cheat_flags: WANTED_CHEAT_FLAGS.load(Ordering::Relaxed) | pending.flags,
             can_spawn: bw.sandbox.unit_creation.is_some(),
+            has_building_rules: bw.sandbox.building_rules.is_some(),
             can_kill: bw.sandbox.kill_unit.is_some(),
             state: state::panel(),
             mode: mode::mode(),
@@ -990,6 +1009,7 @@ unsafe fn players(bw: &BwScr) -> Vec<PlayerPanel> {
 pub(super) struct SandboxEngine {
     cheat_flags: Option<Value<u32>>,
     unit_creation: Option<UnitCreation>,
+    building_rules: Option<BuildingRules>,
     /// `kill_unit(this = unit)`.
     kill_unit: Option<Thiscall<unsafe extern "C" fn(*mut bw::Unit)>>,
     /// `unit_apply_speed_upgrades(this = unit)`, which brings a unit's speed and cooldown in line
@@ -1015,6 +1035,8 @@ struct UnitCreation {
     finish_unit_pre: Thiscall<unsafe extern "C" fn(*mut bw::Unit)>,
     /// `finish_unit_post(this = unit)`.
     finish_unit_post: Thiscall<unsafe extern "C" fn(*mut bw::Unit)>,
+    /// `order_init_pylon_power(this = pylon)`, the order that has a Pylon give power.
+    init_pylon_power: Option<Thiscall<unsafe extern "C" fn(*mut bw::Unit)>>,
     creep: Option<CreepPlacement>,
 }
 
@@ -1159,7 +1181,8 @@ fn skin_selector(player: u8) -> u16 {
 impl UnitCreation {
     /// Makes and completes one unit, or returns `None` when the game made none. A Zerg building
     /// gets the creep the game's Create Unit trigger gives one, laid before it is finished, and
-    /// kept from receding once it is.
+    /// kept from receding once it is. A Pylon gives power at once, so that buildings can go in it
+    /// while the game is paused.
     unsafe fn create(
         &self,
         bw: &BwScr,
@@ -1191,6 +1214,12 @@ impl UnitCreation {
             }
             if unit_id.is_gas_building() {
                 take_geyser_under(bw, unit);
+            }
+            if let Some(init_pylon_power) = self.init_pylon_power
+                && unit.order() == bw_dat::order::INIT_PYLON_POWER
+                && unit.order_state() == 0
+            {
+                init_pylon_power.call1(*unit);
             }
             Some(unit)
         }
@@ -1249,6 +1278,15 @@ impl SandboxEngine {
                 "Could not find the creep functions; Zerg buildings the sandbox makes get no creep"
             );
         }
+        let init_pylon_power = analysis
+            .order_init_pylon_power()
+            .map(|init_power| Thiscall::foreign(init_power.0 as usize));
+        if init_pylon_power.is_none() {
+            warn!(
+                "Could not find order_init_pylon_power; a Pylon gives no power until the game's \
+                 next step"
+            );
+        }
         let unit_creation = (|| {
             let create_unit = analysis.create_unit()?;
             let finish_unit_pre = analysis.finish_unit_pre()?;
@@ -1257,9 +1295,16 @@ impl SandboxEngine {
                 create_unit: unsafe { mem::transmute::<usize, CreateUnit>(create_unit.0 as usize) },
                 finish_unit_pre: Thiscall::foreign(finish_unit_pre.0 as usize),
                 finish_unit_post: Thiscall::foreign(finish_unit_post.0 as usize),
+                init_pylon_power,
                 creep,
             })
         })();
+        let building_rules = BuildingRules::analyze(analysis, ctx);
+        if building_rules.is_none() {
+            warn!(
+                "Could not find the building placement check; a sandbox places buildings anywhere"
+            );
+        }
         let kill_unit = analysis
             .kill_unit()
             .map(|kill_unit| Thiscall::foreign(kill_unit.0 as usize));
@@ -1298,6 +1343,7 @@ impl SandboxEngine {
         SandboxEngine {
             cheat_flags,
             unit_creation,
+            building_rules,
             kill_unit,
             apply_speed_upgrades,
             order_die,

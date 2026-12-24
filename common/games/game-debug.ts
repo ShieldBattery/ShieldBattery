@@ -186,7 +186,16 @@ export type GameDebugSandboxAction =
   /** Pauses, or resumes: on the setup, the game runs from it. */
   | { kind: 'setPaused'; paused: boolean }
   | { kind: 'stepFrame' }
-  | { kind: 'spawn'; unitType: number; player: number; count: number; x: number; y: number }
+  | {
+      kind: 'spawn'
+      unitType: number
+      player: number
+      count: number
+      x: number
+      y: number
+      /** Whether buildings are made where the game's rules allow none too. */
+      anywhere?: boolean
+    }
 
 /** The reply payload for a `debugControl`/`screenshot` request, sent as `/game/debug/screenshot`. */
 export interface GameDebugScreenshotReply {

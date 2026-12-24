@@ -464,6 +464,8 @@
     "ownerPlayer": "Jugador {{id}}",
     "paletteHide": "Ocultar unidades",
     "pause": "Pausar",
+    "placeAnywhere": "Edificios en cualquier lugar",
+    "placeAnywhereNote": "Pueden solaparse y no necesitan talo ni un Pilón.",
     "play": "Reanudar",
     "raceProtoss": "Protoss",
     "raceTerran": "Terran",

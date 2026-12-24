@@ -380,6 +380,12 @@ fn placing_at(at: egui::Pos2) -> (Context, SandboxUi, SandboxView) {
 
 const SCREEN: Vec2 = vec2(1920.0, 1080.0);
 
+/// The map pixel at the point `at` of a [`SCREEN`].
+fn map_point(view: &SandboxView, at: egui::Pos2) -> (i32, i32) {
+    let screen = Rect::from_min_size(pos2(0.0, 0.0), SCREEN);
+    view.map_window.to_map(screen, at)
+}
+
 fn button(at: egui::Pos2, button: PointerButton, pressed: bool) -> Event {
     Event::PointerButton {
         pos: at,
@@ -427,7 +433,8 @@ fn every_press_places_however_fast_and_far_the_pointer_moves() {
             unit_id: 37,
             owner: 0,
             count: 1,
-            at,
+            at: map_point(&view, at),
+            anywhere: false,
         })
         .collect();
     assert_eq!(placed, expected);
@@ -514,9 +521,88 @@ fn the_unit_in_hand_is_placed_while_the_game_runs() {
         unit_id: 37,
         owner: 0,
         count: 1,
-        at,
+        at: map_point(&view, at),
+        anywhere: false,
     };
     assert_eq!(out.commands, [placed]);
+}
+
+/// Rules that keep a building's top-left tile off the map's left 512 pixels.
+fn off_the_left(_: u16, _: u8, at: (i32, i32)) -> BlockedTiles {
+    let mut blocked = BlockedTiles::default();
+    if at.0 < 512 {
+        blocked.block(0, 0);
+    }
+    blocked
+}
+
+#[test]
+fn a_building_goes_only_where_the_games_rules_let_it_unless_told_otherwise() {
+    // Left of the map's 512th pixel, and right of it.
+    let (refused, allowed) = (pos2(700.0, 300.0), pos2(1400.0, 300.0));
+    let (ctx, mut ui, mut view) = placing_at(refused);
+    view.units[0].is_building = true;
+    view.units[0].footprint = (64, 64);
+    view.building_rules = Some(off_the_left);
+    let press = |ui: &mut SandboxUi, at| {
+        let events = vec![
+            Event::PointerMoved(at),
+            button(at, PointerButton::Primary, true),
+            button(at, PointerButton::Primary, false),
+        ];
+        frame_with(&ctx, ui, &view, SCREEN, events).commands
+    };
+    let spawn = |at, anywhere| SandboxCommand::Spawn {
+        unit_id: 37,
+        owner: 0,
+        count: 1,
+        at: map_point(&SandboxView::default(), at),
+        anywhere,
+    };
+    assert_eq!(press(&mut ui, refused), []);
+    assert!(ui.palette.recent.is_empty(), "nothing was placed");
+    assert_eq!(press(&mut ui, allowed), [spawn(allowed, false)]);
+    ui.palette.anywhere = true;
+    assert_eq!(press(&mut ui, refused), [spawn(refused, true)]);
+}
+
+#[test]
+fn a_unit_goes_anywhere_whatever_the_building_rules() {
+    let at = pos2(700.0, 300.0);
+    let (ctx, mut ui, mut view) = placing_at(at);
+    view.building_rules = Some(off_the_left);
+    let events = vec![button(at, PointerButton::Primary, true)];
+    let out = frame_with(&ctx, &mut ui, &view, SCREEN, events);
+    assert_eq!(out.commands.len(), 1);
+}
+
+#[test]
+fn placing_anywhere_is_offered_where_there_are_rules_to_drop() {
+    let (mut ui, mut view) = on_setup();
+    ui.set_palette_out(true);
+    let id = Id::new("sb_sandbox_place_anywhere");
+    let ctx = context();
+    for _ in 0..2 {
+        frame(&ctx, &mut ui, &view, SCREEN);
+    }
+    assert!(ctx.read_response(id).is_none());
+    view.building_rules = Some(off_the_left);
+    for on in [true, false] {
+        click(&view, &mut ui, SCREEN, |ctx| widget(ctx, id));
+        assert_eq!(ui.palette.anywhere, on);
+    }
+}
+
+#[test]
+fn a_map_pixel_is_drawn_where_a_press_finds_it() {
+    let screen = Rect::from_min_size(pos2(10.0, 20.0), SCREEN);
+    let window = MapWindow {
+        origin: (3136, 96),
+        points_per_pixel: 2.25,
+    };
+    assert_eq!(window.to_map(screen, screen.min), (3136, 96));
+    let at = (3425, 309);
+    assert_eq!(window.to_map(screen, window.to_screen(screen, at)), at);
 }
 
 #[test]

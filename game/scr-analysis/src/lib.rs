@@ -242,6 +242,14 @@ impl<'e> Analysis<'e> {
         self.0.building_placement_tile_states()
     }
 
+    /// `(unit or null, player, x tile, y tile, unit id, layer, check vision, also invisible,
+    /// without vision)`: whether building `unit id` can go with its top-left tile at the tile
+    /// given, 0 when it can. Leaves the state of each tile of its footprint in the layer of
+    /// [`Self::building_placement_tile_states`].
+    pub fn update_building_placement_state(&mut self) -> Option<VirtualAddress> {
+        self.0.update_building_placement_state()
+    }
+
     pub fn select_map_entry(&mut self) -> Option<VirtualAddress> {
         self.0.select_map_entry()
     }
@@ -1349,6 +1357,12 @@ impl<'e> Analysis<'e> {
     /// its player's upgrades, then its speed by those.
     pub fn unit_apply_speed_upgrades(&mut self) -> Option<VirtualAddress> {
         self.0.unit_apply_speed_upgrades()
+    }
+
+    /// `order_init_pylon_power(this = pylon)`: the step of the order a Pylon is completed with,
+    /// which adds it to the pylons giving power.
+    pub fn order_init_pylon_power(&mut self) -> Option<VirtualAddress> {
+        self.0.order_function(0xa4)
     }
 
     /// `order_die(this = unit)`: the Die order's step, which a unit given Die runs at its next

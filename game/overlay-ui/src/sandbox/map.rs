@@ -1,13 +1,16 @@
 //! What the sandbox draws over the map: where a press will put the unit in hand.
 
 use egui::{
-    Area, Context, Event, Id, LayerId, Order, PointerButton, Pos2, Rect, Sense, Shape, Stroke,
-    StrokeKind, Ui, Vec2, pos2, vec2,
+    Area, Context, Event, Id, LayerId, Order, Painter, PointerButton, Pos2, Rect, Sense, Shape,
+    Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
 use super::icons::{Icon, paint_icon};
 use super::palette::Palette;
-use super::{SandboxCommand, SandboxView, spawn_positions};
+use super::placement::TILE;
+use super::{
+    BlockedTiles, BuildingRules, SandboxCommand, SandboxView, SpawnUnitView, spawn_positions,
+};
 use crate::colors::BLUE80;
 use crate::kit::text::{self, BodyWeight};
 use crate::kit::{theme, tiers};
@@ -59,12 +62,19 @@ pub(super) fn armed_layer(
             for (button, at) in presses_on(ctx, response.layer_id) {
                 match button {
                     PointerButton::Primary => {
-                        outcome.commands.push(SandboxCommand::Spawn {
-                            unit_id,
-                            owner: palette.owner(view),
-                            count: palette.count(),
-                            at,
+                        let fits = view.unit(unit_id).is_none_or(|unit| {
+                            let spots = spots(view, palette, unit, screen, at);
+                            spots.iter().any(|spot| !spot.blocked.any())
                         });
+                        if fits {
+                            outcome.commands.push(SandboxCommand::Spawn {
+                                unit_id,
+                                owner: palette.owner(view),
+                                count: palette.count(),
+                                at: view.map_window.to_map(screen, at),
+                                anywhere: palette.anywhere,
+                            });
+                        }
                     }
                     PointerButton::Secondary => {
                         outcome.disarm = true;
@@ -77,7 +87,7 @@ pub(super) fn armed_layer(
             if response.hovered()
                 && let Some(pointer) = ctx.pointer_hover_pos()
             {
-                paint_ghost(ui, view, palette, unit_id, pointer);
+                paint_ghost(ui, view, palette, unit_id, screen, pointer);
             }
         });
     outcome
@@ -110,42 +120,120 @@ fn presses_on(ctx: &Context, layer: LayerId) -> Vec<(PointerButton, Pos2)> {
         .collect()
 }
 
+/// One of the places a press puts a unit.
+struct Spot {
+    /// The unit's box on the screen.
+    rect: Rect,
+    /// The tiles that keep a building from going there: none for a unit, or for a building placed
+    /// anywhere.
+    blocked: BlockedTiles,
+}
+
+/// Where a press at the point `at` of `screen` puts the units of `unit` in hand: exactly where the
+/// game will make them, which for a building is on the map's tiles.
+fn spots(
+    view: &SandboxView,
+    palette: &Palette,
+    unit: &SpawnUnitView,
+    screen: Rect,
+    at: Pos2,
+) -> Vec<Spot> {
+    let window = view.map_window;
+    let owner = palette.owner(view);
+    let size = vec2(
+        f32::from(unit.footprint.0.max(8)),
+        f32::from(unit.footprint.1.max(8)),
+    ) * window.points_per_pixel;
+    let rules = building_rules(view, palette, unit);
+    spawn_positions(
+        window.to_map(screen, at),
+        u32::from(palette.count()),
+        unit.footprint,
+        unit.is_building,
+        view.map_size,
+    )
+    .into_iter()
+    .map(|position| Spot {
+        rect: Rect::from_center_size(window.to_screen(screen, position), size),
+        blocked: rules.map_or_else(BlockedTiles::default, |blocked_tiles| {
+            blocked_tiles(unit.unit_id, owner, position)
+        }),
+    })
+    .collect()
+}
+
+/// The rules the unit in hand is placed by, if any.
+fn building_rules(
+    view: &SandboxView,
+    palette: &Palette,
+    unit: &SpawnUnitView,
+) -> Option<BuildingRules> {
+    view.building_rules
+        .filter(|_| unit.is_building && !palette.anywhere)
+}
+
+/// Draws the tiles of a building placed by the game's rules the way the game draws them for a
+/// worker's: green where it can go and red where something keeps it off.
+fn paint_tiles(painter: &Painter, spot: &Spot, tile: f32) {
+    let columns = (spot.rect.width() / tile).round() as usize;
+    let rows = (spot.rect.height() / tile).round() as usize;
+    for row in 0..rows {
+        for column in 0..columns {
+            let corner = spot.rect.min + vec2(column as f32, row as f32) * tile;
+            let fill = match spot.blocked.is_blocked(column, row) {
+                true => theme::alpha(theme::TEXT_NEGATIVE, 0.5),
+                false => theme::alpha(theme::TEXT_POSITIVE, 0.24),
+            };
+            let rect = Rect::from_min_size(corner, Vec2::splat(tile)).shrink(0.5);
+            painter.rect_filled(rect, 0.0, fill);
+        }
+    }
+}
+
 /// Draws where a placement at `at` puts its units: each one's box where the game will make it,
-/// filled in the owner's color and outlined in blue, and a label naming what is placed and what steps
-/// how many.
-fn paint_ghost(ui: &Ui, view: &SandboxView, palette: &Palette, unit_id: u16, at: Pos2) {
+/// and a label naming what is placed and what steps how many. A building placed by the game's
+/// rules shows which of its tiles they allow, and a unit is filled in the owner's color.
+fn paint_ghost(
+    ui: &Ui,
+    view: &SandboxView,
+    palette: &Palette,
+    unit_id: u16,
+    screen: Rect,
+    at: Pos2,
+) {
     let Some(unit) = view.unit(unit_id) else {
         return;
     };
     let owner = palette.owner(view);
     let color = view.player_color(owner);
     let count = palette.count();
-    // Placed around the middle of a map far larger than any, so that no box is moved to stay on
-    // the map and the offsets are the grid's own.
-    const MIDDLE: i32 = 1 << 20;
-    let positions = spawn_positions(
-        (MIDDLE, MIDDLE),
-        u32::from(count),
-        unit.footprint,
-        unit.is_building,
-        (1 << 21, 1 << 21),
-    );
-    let scale = view.points_per_pixel;
-    let size = vec2(
-        f32::from(unit.footprint.0.max(8)),
-        f32::from(unit.footprint.1.max(8)),
-    ) * scale;
+    let tile = TILE as f32 * view.map_window.points_per_pixel;
+    let by_rules = building_rules(view, palette, unit).is_some();
+    // A building's red is what the rules mark a tile it can't go on with, which a red owner's color
+    // would be taken for.
+    let fill = match unit.is_building {
+        true => BLUE80,
+        false => color,
+    };
     let painter = ui.painter();
     let mut bounds = Rect::NOTHING;
-    for (x, y) in positions {
-        let center = at + vec2((x - MIDDLE) as f32, (y - MIDDLE) as f32) * scale;
-        let rect = Rect::from_center_size(center, size);
-        bounds = bounds.union(rect);
-        painter.rect_filled(rect, theme::radius(2), theme::alpha(color, 0.28));
+    for spot in spots(view, palette, unit, screen, at) {
+        bounds = bounds.union(spot.rect);
+        let outline = match (by_rules, spot.blocked.any()) {
+            (false, _) => BLUE80,
+            (true, false) => theme::TEXT_POSITIVE,
+            (true, true) => theme::TEXT_NEGATIVE,
+        };
+        match by_rules {
+            true => paint_tiles(painter, &spot, tile),
+            false => {
+                painter.rect_filled(spot.rect, theme::radius(2), theme::alpha(fill, 0.28));
+            }
+        }
         painter.add(Shape::rect_stroke(
-            rect,
+            spot.rect,
             theme::radius(2),
-            Stroke::new(1.5, BLUE80),
+            Stroke::new(1.5, outline),
             StrokeKind::Outside,
         ));
     }
@@ -153,7 +241,7 @@ fn paint_ghost(ui: &Ui, view: &SandboxView, palette: &Palette, unit_id: u16, at:
         && let Some(texture) = icon.texture
         && count == 1
     {
-        let rect = Rect::from_center_size(at, GHOST_ICON);
+        let rect = Rect::from_center_size(bounds.center(), GHOST_ICON);
         paint_icon_glow(painter, rect, 1.0);
         icon.paint(painter, texture, rect, owner_tint(color));
     }

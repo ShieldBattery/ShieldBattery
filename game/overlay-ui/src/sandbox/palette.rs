@@ -9,7 +9,7 @@ use egui::{
 };
 
 use super::icons::Icon;
-use super::inspector::{docked_frame, icon_button, scrolled_body, section};
+use super::inspector::{choice_chip, docked_frame, icon_button, scrolled_body, section};
 use super::{
     CONSOLE_TOP, EDGE_GAP, NEUTRAL_PLAYER, PLACE_COUNTS, SandboxUi, SandboxView, SpawnUnitView,
     hint, row,
@@ -137,6 +137,8 @@ pub(super) struct Palette {
     pub(super) race: Option<SpawnRace>,
     /// Where on [`PLACE_COUNTS`] the count is.
     pub(super) count: usize,
+    /// Whether buildings are placed where the game's own rules allow none too.
+    pub(super) anywhere: bool,
     /// The unit placed by a click on the map, while one is picked.
     pub(super) unit: Option<u16>,
     /// The units placed last, most recent first.
@@ -366,6 +368,9 @@ fn contents(ui: &mut Ui, palette: &mut Palette, view: &SandboxView, tiles: Tiles
         let clicked = unit_grid(ui, view, units, owner, picked, salt, tiles);
         palette.press(clicked);
     }
+    if view.building_rules.is_some() {
+        place_anywhere(ui, palette);
+    }
     count(ui, palette);
     let recent: Vec<u16> = palette
         .recent
@@ -564,6 +569,22 @@ pub(super) fn race_buttons(ui: &mut Ui, salt: &str, taken: SpawnRace) -> Option<
         }
     });
     picked
+}
+
+/// Whether buildings go where the game's own rules allow none too.
+fn place_anywhere(ui: &mut Ui, palette: &mut Palette) {
+    let label = tr!("sandbox.placeAnywhere", "Place buildings anywhere");
+    let id = Id::new("sb_sandbox_place_anywhere");
+    let width = ui.available_width();
+    let response = choice_chip(ui, id, &label, palette.anywhere, width);
+    if response.clicked() {
+        palette.anywhere = !palette.anywhere;
+    }
+    let note = tr!(
+        "sandbox.placeAnywhereNote",
+        "They can overlap and don't need creep or a Pylon."
+    );
+    hint(ui, &response, &label, Some(&note), &[]);
 }
 
 /// How many units a press places, stepped by its ends and by the wheel.
