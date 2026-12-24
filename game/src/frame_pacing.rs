@@ -322,6 +322,13 @@ pub fn tick_clock_elapsed() -> Duration {
     tick_clock().start.elapsed()
 }
 
+/// The first tick [`tick_count`] reads once [`tick_clock_elapsed`] has reached `elapsed`: BW
+/// comparing that tick against [`tick_count`] finds it come due no sooner than `elapsed`.
+pub fn tick_at_or_after(elapsed: Duration) -> u32 {
+    let millis = elapsed.as_micros().div_ceil(1000) as u32;
+    millis.wrapping_add(tick_clock().base)
+}
+
 /// Counts a run of BW's screen scrolling for the statistics.
 pub fn note_scroll_run() {
     SCROLL_RUNS.fetch_add(1, Ordering::Relaxed);

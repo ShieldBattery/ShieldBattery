@@ -17,16 +17,13 @@
 use std::cmp::Reverse;
 
 use egui::{
-    Align, Align2, Area, Color32, Context, Id, Order, Painter, Rect, Sense, TextureId, Ui, Vec2,
-    pos2, vec2,
+    Align2, Area, Color32, Context, Id, Order, Painter, Rect, Sense, TextureId, Ui, Vec2, pos2,
+    vec2,
 };
 
 use crate::kit::text;
 use crate::kit::{motion, theme, tiers};
-use crate::observer::{
-    StackSlot, fit_icon, owner_tint, paint_icon_glow, paint_owner_wash, paint_player_swatch_in,
-    paint_text, paint_tile_chrome, paint_track, unit_codes,
-};
+use crate::observer::{StackSlot, fit_icon, paint_player_swatch_in, paint_track, paint_unit_tile};
 
 /// How wide the panel is, in overlay points.
 pub const PANEL_WIDTH: f32 = super::BOTTOM_COLUMN_WIDTH;
@@ -582,32 +579,7 @@ fn draw_row(ui: &Ui, row: Rect, player: &ProductionPlayerView, tiles: usize) -> 
 /// Draws one tile: what is being made, in its `owner`'s color, how many of it, and how far along
 /// it is.
 fn draw_tile(ui: &Ui, rect: Rect, item: &ProductionItemView, owner: Color32, hovered: bool) {
-    paint_tile_chrome(ui, rect, hovered);
-    paint_owner_wash(ui.painter(), rect, owner, 1.0);
-    let icon_rect = rect.shrink(theme::HAIRLINE);
-    match item.icon.texture {
-        Some(texture) => {
-            paint_icon_glow(ui.painter(), icon_rect, 1.0);
-            item.icon.paint(
-                ui.painter(),
-                texture,
-                icon_rect,
-                if hovered {
-                    theme::ACCENT
-                } else {
-                    owner_tint(owner)
-                },
-            );
-        }
-        None => paint_text(
-            ui,
-            icon_rect,
-            &text::body(TILE_TEXT_SIZE, text::BodyWeight::Semibold)
-                .with_color(theme::TEXT_SECONDARY),
-            &unit_codes::code_or_index(item.icon.index),
-            Align::Center,
-        ),
-    }
+    paint_unit_tile(ui, rect, &item.icon, owner, hovered, 1.0, TILE_TEXT_SIZE);
 
     if item.count > 1 {
         // Tucked into the corner rather than given a chip of its own: it is a count of the thing

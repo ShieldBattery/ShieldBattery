@@ -99,6 +99,9 @@ mod replay_playback;
 mod replay_save;
 mod replay_skins;
 mod replay_vision_choice;
+mod sandbox;
+#[cfg(debug_assertions)]
+pub(crate) use sandbox::debug as sandbox_debug;
 mod sdf_cache;
 mod selection;
 pub(crate) mod sent_group_changes;
@@ -451,6 +454,8 @@ pub struct BwScr {
     /// Deallocation function paired with `engine_alloc`, `free(ptr, tag, tag2, flags)`.
     #[cfg(debug_assertions)]
     engine_free: VirtualAddress,
+    /// What a sandbox game's powers act through.
+    sandbox: sandbox::SandboxEngine,
     /// The observer UI's entry points for notifications from the simulation, or `None` if analysis
     /// could not find all of them.
     observer_ui_callbacks: Option<ObserverUiCallbacks>,
@@ -3308,6 +3313,7 @@ impl BwScr {
         crate::replay_seek::reset_for_game_init();
         crate::remembered_buildings::reset_for_game_init();
         crate::rollback_live::reset_for_game_init();
+        sandbox::reset_for_game_init();
         sent_group_changes::reset();
         crate::frame_timing::reset();
         crate::frame_pacing::reset();
@@ -3443,6 +3449,20 @@ impl BwScr {
             }
             let count = usize::from(game.map_width_tiles()) * usize::from(game.map_height_tiles());
             Some(std::slice::from_raw_parts(flags, count))
+        }
+    }
+
+    /// The map's per-tile flags, for writing. The game's own code writes them too, so the slice
+    /// must be dropped before any game function is called.
+    #[expect(clippy::mut_from_ref)]
+    unsafe fn map_tile_flags_mut(&self, game: bw_dat::Game) -> Option<&mut [u32]> {
+        unsafe {
+            let flags = self.map_tile_flags.as_ref()?.resolve();
+            if flags.is_null() {
+                return None;
+            }
+            let count = usize::from(game.map_width_tiles()) * usize::from(game.map_height_tiles());
+            Some(std::slice::from_raw_parts_mut(flags, count))
         }
     }
 
@@ -6452,6 +6472,13 @@ fn copy_file_hook(
         if !is_copying_lastreplay {
             return orig(src_name, dest_name, fail_if_exist);
         }
+        // A sandbox game saved no replay, so LastReplay.rep is an earlier game's, or gone where
+        // SC:R's own autosave removed it before the save was skipped.
+        if game_thread::is_sandbox() {
+            debug!("Not copying LastReplay.rep to the autosave folder after a sandbox game");
+            SetLastError(winapi::shared::winerror::ERROR_FILE_NOT_FOUND);
+            return 0;
+        }
         if replay_save::last_save_skipped() {
             // SC:R treats a failed copy as a missing autosave and carries on.
             warn!("Not copying LastReplay.rep to the autosave folder: it holds an earlier game");
@@ -6781,6 +6808,7 @@ mod hooks {
         !0 => InitGameData() -> u32;
         !0 => InitObsUi();
         !0 => InitUnitData();
+        !0 => CreateStartingUnits();
         !0 => StepGame();
         !0 => StepGameLoop();
         // Takes an array of callbacks to run before drawing the layers, and its length; the
@@ -7147,6 +7175,7 @@ unsafe fn step_game_logic_hook(
     }
     #[cfg(debug_assertions)]
     crate::forced_crash::on_step();
+    sandbox::apply_pending(bw);
     #[cfg(debug_assertions)]
     if !game_thread::is_replay() {
         let game = bw.game();
@@ -7187,6 +7216,22 @@ unsafe fn step_game_logic_hook(
         detection_status.extend((0..unit_count).map(|i| (*unit_ptr.add(i)).detection_status));
     }
     ret
+}
+
+/// Runs the logic steps one call of `step_game_logic` comes to: one, or in a sandbox game as many
+/// as its pause and speed call for, each followed by the sandbox's after-step pass.
+unsafe fn run_game_logic_steps(
+    bw: &'static BwScr,
+    param: usize,
+    orig: unsafe extern "C" fn(usize) -> usize,
+) -> usize {
+    unsafe {
+        sandbox::run_logic_steps(bw, || {
+            let ret = step_game_logic_hook(bw, param, orig);
+            sandbox::after_step(bw);
+            ret
+        })
+    }
 }
 
 /// The frame the step in progress produces during a rollback tick, and whether it re-simulates a

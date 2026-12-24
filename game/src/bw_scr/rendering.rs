@@ -21,6 +21,7 @@ impl BwScr {
     /// the flag, and a stalled step lets it go too (see `end_session_for_requested_exit`).
     unsafe fn leave_game_loop(&self) {
         unsafe {
+            super::sandbox::before_leaving(self);
             self.netcode_v2.continue_game_loop.write(0);
         }
     }
@@ -436,6 +437,7 @@ impl BwScr {
                                         self.map_width_pixels.resolve(),
                                         self.map_height_pixels.resolve(),
                                     ),
+                                    sandbox: super::sandbox::panel_state(self),
                                 },
                                 apm,
                                 game_stats,
@@ -702,7 +704,8 @@ impl BwScr {
 
             // SC:R autosaves the replay from inside the multiplayer game teardown and replaces the
             // existing file without clearing a read-only attribute, then reports a failed replace
-            // with a modal dialog. Clear the file out of the way here and log a failure instead.
+            // with a modal dialog. Clear the file out of the way here and log a failure instead. A
+            // sandbox game's autosave is skipped outright.
             if let Some(autosave) = self.replay_autosave.as_ref() {
                 let address = autosave.save_replay_by_name.0 as usize - base;
                 exe.hook_closure_address(
@@ -724,6 +727,7 @@ impl BwScr {
                             autosave,
                             name,
                             replace_existing,
+                            game_thread::is_sandbox(),
                             orig,
                         )
                     },
@@ -857,6 +861,11 @@ impl BwScr {
                         self.map_height_pixels.resolve() as f32,
                     ];
                     let fog_style = fog_style::fog_style();
+                    let reveal_map = if super::sandbox::map_revealed() {
+                        1.0
+                    } else {
+                        0.0
+                    };
                     let tileset = (*self.game()).tileset;
                     let bottom_edge = if is_replay_or_obs
                         && !is_ums
@@ -900,6 +909,7 @@ impl BwScr {
                             c[0] = use_new_mask;
                             c[1] = show_network_stalled;
                             c[2] = unexplored_mask;
+                            c[3] = reveal_map;
                             c[4..6].copy_from_slice(&origin);
                             c[6..8].copy_from_slice(&span);
                             c[17..19].copy_from_slice(&map_span);

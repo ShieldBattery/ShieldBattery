@@ -35,6 +35,8 @@ resvg = { version = "0.45.1", default-features = false }
 eframe = { version = "0.36", optional = true }
 image = { version = "0.25", default-features = false, features = [
   "png",
+  # The game DLL's loading screen backdrop, which the sandbox loading screen scenario draws.
+  "webp",
 ], optional = true }
 
 [features]

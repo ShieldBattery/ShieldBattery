@@ -29,8 +29,8 @@ use super::{
     connect_hook, copy_file_hook, create_dxgi_factory_hook, create_dxgi_factory1_hook,
     create_dxgi_factory2_hook, create_event_hook, create_file_hook, dialog_hook, file_hook, game,
     get_file_attributes_hook, get_system_time_precise_as_file_time_hook, load_snp_list_hook,
-    log_time, native_sync_disabled, rollback_resimulating, rollback_step, scr, sdf_cache,
-    sh_get_folder_path_w_hook, shell_execute_hook, step_game_logic_hook, tick_gates,
+    log_time, native_sync_disabled, rollback_resimulating, rollback_step, run_game_logic_steps,
+    scr, sdf_cache, sh_get_folder_path_w_hook, shell_execute_hook, tick_gates,
 };
 
 impl BwScr {
@@ -92,6 +92,11 @@ impl BwScr {
                     let game = self.game();
                     if !game.is_null() && !data.is_null() {
                         let command = std::slice::from_raw_parts(data, len);
+                        // A sandbox game runs the commands that act on units at once, paused or
+                        // not, rather than in the turns a paused one never takes.
+                        if super::sandbox::intercept_command(self, command) {
+                            return;
+                        }
                         self.note_command_sent(command);
                         #[cfg(debug_assertions)]
                         {
@@ -114,6 +119,11 @@ impl BwScr {
             exe.hook_closure_address(
                 ProcessGameCommands,
                 move |data, len, are_recorded_replay_commands, orig| {
+                    // A sandbox game's own commands, run as one of its players outside any turn.
+                    if super::sandbox::running_commands() {
+                        orig(data, len, are_recorded_replay_commands);
+                        return;
+                    }
                     let command_user = self.command_user.resolve();
                     let unique_command_user = self.unique_command_user.resolve();
                     let is_replay = game_thread::is_replay();
@@ -824,6 +834,15 @@ impl BwScr {
                 },
                 address,
             );
+            // Starts a sandbox game's players at the start locations its setup picked, and turns
+            // the AI off for the computers it asks that of.
+            if let Some(address) = self.sandbox.create_starting_units {
+                exe.hook_closure_address(
+                    CreateStartingUnits,
+                    move |orig| super::sandbox::create_starting_units(self, || orig()),
+                    address.0 as usize - base,
+                );
+            }
             let address = self.step_replay_commands.0 as usize - base;
             exe.hook_closure_address(
                 StepReplayCommands,
@@ -836,10 +855,18 @@ impl BwScr {
             // the wrapper that builds the full path) and `BwScr::save_replay`. The team-color
             // feature may have a local-only palette in `rgb_colors`, which SC:R would otherwise
             // serialize into the replay, so the real colors are put back for the span of the save.
+            //
+            // A sandbox game saves no replay, so it writes nothing here. That covers SC:R's own
+            // autosave too when its wrapper couldn't be hooked (see `replay_save`). Nothing is
+            // written, but success is reported, so no caller takes a path meant for a failed save.
             let address = self.save_replay as usize - base;
             exe.hook_closure_address(
                 SaveReplay,
                 move |path, orig| {
+                    if game_thread::is_sandbox() {
+                        debug!("Not writing a replay file in a sandbox game");
+                        return 1;
+                    }
                     let _colors = self.begin_replay_save_colors();
                     orig(path)
                 },
@@ -1012,7 +1039,7 @@ impl BwScr {
                 move |a, o| {
                     let _pacing = crate::frame_pacing::step(self.next_game_step_tick());
                     let _timing = crate::frame_timing::step();
-                    step_game_logic_hook(self, a, o)
+                    run_game_logic_steps(self, a, o)
                 },
                 address,
             );
@@ -1272,13 +1299,16 @@ impl BwScr {
 
                 // A frame simulated on predicted inputs can decide the game without the real ones
                 // doing so, so the engine holds the victory and defeat dialogs back until the frame
-                // that asked for one is confirmed.
+                // that asked for one is confirmed. A sandbox game opens neither (see
+                // `skips_mission_dialog`).
                 if let Some((defeat, victory)) = self.mission_dialog_openers {
                     use crate::rollback::game_end::{MissionDialog, defer};
                     exe.hook_closure_address(
                         OpenDefeatMissionDialog,
                         |orig| {
-                            if !defer(MissionDialog::Defeat) {
+                            if !skips_mission_dialog(MissionDialog::Defeat)
+                                && !defer(MissionDialog::Defeat)
+                            {
                                 orig();
                             }
                         },
@@ -1287,7 +1317,9 @@ impl BwScr {
                     exe.hook_closure_address(
                         OpenVictoryMissionDialog,
                         |orig| {
-                            if !defer(MissionDialog::Victory) {
+                            if !skips_mission_dialog(MissionDialog::Victory)
+                                && !defer(MissionDialog::Victory)
+                            {
                                 orig();
                             }
                         },
@@ -1629,6 +1661,33 @@ impl BwScr {
 fn recentered_x(x: u32, old_width: u32, new_width: u32, max_x: u32) -> u32 {
     let grown = i64::from(new_width) - i64::from(old_width);
     (i64::from(x) - grown / 2).clamp(0, i64::from(max_x)) as u32
+}
+
+/// Whether the trigger step's ask to open the victory or defeat dialog goes unanswered, which it
+/// does in a sandbox game. The player is alone there, so the melee rules declare them the winner
+/// within seconds of the start, and losing every building ends nothing either: the game runs until
+/// the player leaves it.
+///
+/// The opener latches the dialog as open, plays the end of game sound and opens the dialog, and
+/// the dialog's spawn reports the result and brings up the overlay's end card. The simulation reads
+/// none of that, so dropping the ask leaves the game running as if nothing had been decided. The
+/// step asks again every time its check comes round, since nothing latched; each ask is dropped
+/// the same way, and only the first is logged.
+fn skips_mission_dialog(dialog: crate::rollback::game_end::MissionDialog) -> bool {
+    use crate::rollback::game_end::MissionDialog;
+    use std::sync::Once;
+
+    if !game_thread::is_sandbox() {
+        return false;
+    }
+    static LOGGED_DEFEAT: Once = Once::new();
+    static LOGGED_VICTORY: Once = Once::new();
+    let logged = match dialog {
+        MissionDialog::Defeat => &LOGGED_DEFEAT,
+        MissionDialog::Victory => &LOGGED_VICTORY,
+    };
+    logged.call_once(|| debug!("Not opening the {dialog:?} dialog: a sandbox game has no result"));
+    true
 }
 
 /// Hooks DXGI's factory creation exports, which the game makes its factories with, so the DLL

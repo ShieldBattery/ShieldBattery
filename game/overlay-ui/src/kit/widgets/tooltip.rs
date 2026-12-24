@@ -42,16 +42,19 @@ pub fn tooltip_above(ctx: &Context, id: Id, anchor: Pos2, add: impl FnOnce(&mut 
 }
 
 /// What a card naming a control says: what the control does, a `note` on how it stands where
-/// there is one, and the keycaps of the key that does the same without the pointer, in the order
-/// they are pressed.
+/// there is one, wrapped where it runs long, and the keycaps of the key that does the same without
+/// the pointer, in the order they are pressed.
 pub fn hint_card(ui: &mut Ui, title: &str, note: Option<&str>, keycaps: &[&str]) {
+    /// How wide a note runs before it wraps, so a long one reads as a short paragraph rather than
+    /// a line across the screen.
+    const NOTE_WIDTH: f32 = 300.0;
     ui.spacing_mut().item_spacing = vec2(0.0, theme::SPACE_XS);
     ui.label(text::body(13.0, BodyWeight::Medium).job(title));
     if let Some(note) = note {
         ui.label(
             text::body(12.0, BodyWeight::Regular)
                 .with_color(theme::TEXT_SECONDARY)
-                .job(note),
+                .job_wrapped(note, NOTE_WIDTH),
         );
     }
     if !keycaps.is_empty() {
