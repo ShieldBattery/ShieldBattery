@@ -506,6 +506,40 @@ describe('ActiveGameManager relaunch after a crash before connecting', () => {
   })
 })
 
+describe('ActiveGameManager replacing a game', () => {
+  function sandboxConfigFor(gameId: string): GameLaunchConfig {
+    const config = configFor(gameId)
+    return { ...config, setup: { ...config.setup, isSandbox: true } } as GameLaunchConfig
+  }
+
+  function statusesOfReplacing(first: GameLaunchConfig, second: GameLaunchConfig) {
+    const { manager } = makeManagerWithSettings()
+    const statuses: Array<[id: string, state: string]> = []
+    manager.on('gameStatus', ({ id, state }) => statuses.push([id, state]))
+    manager.setGameConfig(first)
+    manager.setGameConfig(second)
+    return statuses
+  }
+
+  it.each([
+    ['another sandbox game', sandboxConfigFor('game-2')],
+    ['a match', configFor('game-2')],
+  ])('reports a sandbox game as gone when it is replaced by %s', (_, replacement) => {
+    expect(statusesOfReplacing(sandboxConfigFor('sandbox-1'), replacement)).toEqual([
+      ['sandbox-1', 'launching'],
+      ['sandbox-1', 'unknown'],
+      ['game-2', 'launching'],
+    ])
+  })
+
+  it('reports nothing more for a match that is replaced', () => {
+    expect(statusesOfReplacing(configFor('game-1'), configFor('game-2'))).toEqual([
+      ['game-1', 'launching'],
+      ['game-2', 'launching'],
+    ])
+  })
+})
+
 describe('ActiveGameManager block list updates', () => {
   let manager: ActiveGameManager
   let commands: Array<[string, string, ...any[]]>

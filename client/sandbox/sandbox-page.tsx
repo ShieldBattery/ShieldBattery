@@ -8,6 +8,7 @@ import { filterColorCodes, MapInfoJson, SbMapId, tilesetToName } from '../../com
 import { RaceChar, raceCharToLabel } from '../../common/races'
 import { ALL_SANDBOX_CHEATS, SandboxCheat } from '../../common/sandbox/sandbox-cheats'
 import { SbUserId } from '../../common/users/sb-user-id'
+import { isInNonSandboxGame } from '../active-game/game-client-reducer'
 import { useSelfUser } from '../auth/auth-utils'
 import { ConnectedAvatar } from '../avatars/avatar'
 import { MaterialIcon } from '../icons/material/material-icon'
@@ -41,7 +42,6 @@ import {
 } from '../styles/typography'
 import {
   confirmReplacingSandbox,
-  isInNonSandboxGame,
   SandboxComputer,
   SandboxSetup,
   startSandboxGame,
