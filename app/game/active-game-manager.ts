@@ -11,6 +11,7 @@ import { getErrorStack } from '../../common/errors'
 import { BattleNetLaunchFailure } from '../../common/games/battle-net-launch'
 import {
   GameDebugInputEvent,
+  GameDebugSandboxAction,
   GameDebugScreenshot,
   GameDebugScreenshotReply,
   GameDebugState,
@@ -19,6 +20,7 @@ import {
   GameLaunchConfig,
   isReplayLaunchConfig,
   isReplayMapInfo,
+  isSandboxLaunchConfig,
   isSeatlessLaunchConfig,
 } from '../../common/games/game-launch-config'
 import {
@@ -26,6 +28,7 @@ import {
   GameNetworkStatus,
   GameStatus,
   GraphicsDeviceLostInfo,
+  MAP_DOWNLOAD_FAILED_MESSAGE,
   ReportedGameStatus,
   statusToString,
 } from '../../common/games/game-status'
@@ -197,6 +200,7 @@ function reportedStatus(game: ActiveGameInfo): ReportedGameStatus {
     extra: game.status?.extra,
     launchErrorKind: game.status?.launchErrorKind,
     isReplay: game.config ? isReplayLaunchConfig(game.config) : false,
+    isSandbox: game.config ? isSandboxLaunchConfig(game.config) : false,
     networkStatus: game.networkStatus,
   }
 }
@@ -592,7 +596,7 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
       }
       log.error(`Couldn't download the map for game ${game.id}: ${getErrorStack(err)}`)
       this.sendQuit(game.id, game.processConnected === true)
-      this.setStatus(game, GameStatus.Error, new Error(`Map download failed`))
+      this.setStatus(game, GameStatus.Error, new Error(MAP_DOWNLOAD_FAILED_MESSAGE))
       this.activeGame = null
     }
     this.mapStore.downloadMap(map.hash, map.mapData.format, map.mapUrl).then(outcome => {
@@ -1007,6 +1011,20 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     }
 
     this.emit('gameCommand', gameId, 'debugControl', { type: 'input', events })
+  }
+
+  /**
+   * Asks the active sandbox game for what one of its overlay controls asks (debug game builds
+   * only), queued the way that control queues it. Fire-and-forget: there's no reply; verify via
+   * {@link debugQueryState}'s `sandbox`.
+   */
+  debugSandbox(gameId: string, action: GameDebugSandboxAction): void {
+    if (!this.gameFor(gameId)) {
+      log.verbose(`Got debugSandbox for ${gameId}, but it is not an active game`)
+      return
+    }
+
+    this.emit('gameCommand', gameId, 'debugControl', { type: 'sandbox', action })
   }
 
   /**
