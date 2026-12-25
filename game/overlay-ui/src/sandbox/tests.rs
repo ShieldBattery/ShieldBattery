@@ -3,9 +3,12 @@ use egui::{
     pos2, vec2,
 };
 
-use super::bar::{BAND_START, MoreRow, RESOURCES_WIDTH, more_row_id};
+use super::bar::{BAND_START, MoreRow, RESOURCES_WIDTH, chip_id, more_row_id};
+use super::cheats::{Button, amount_id, button_id};
 use super::icons::Icon;
-use super::palette::{WHEEL_NOTCH, roster, shared_first_word};
+use super::palette::{Tab, WHEEL_NOTCH, common_first_word, tab_id, tile_id};
+use super::sides::{Side, side_id, square_id};
+use super::strip::{GIVE_SQUARES, StripControl, strip_id};
 use super::*;
 use crate::kit::pixels::{SIZE_PERCENTS, pixels_per_point};
 
@@ -34,7 +37,6 @@ fn player(id: u8, name: &str, you: bool) -> PlayerView {
         color: Color32::RED,
         race: Some(SpawnRace::Zerg),
         you,
-        ai_off: !you,
         minerals: 50,
         gas: 0,
         research: ResearchState::default(),
@@ -58,7 +60,6 @@ fn busiest() -> (SandboxUi, SandboxView) {
             footprint: (16, 16),
             is_building: false,
         }],
-        map_name: "The Gardens".into(),
         ..SandboxView::default()
     };
     (SandboxUi::default(), view)
@@ -105,14 +106,22 @@ fn the_busiest_bar_fits_its_band_at_1080p_with_its_names() {
         let (_, view) = busiest();
         assert!(bar.left() >= BAND_START * size.y / 1080.0, "{bar:?}");
         assert!(bar.right() < band_end, "{bar:?} runs past {band_end}");
-        for icon in [Icon::Restart, Icon::Units, Icon::Cheats] {
+        for (icon, named) in NAMED {
             assert!(
-                chip_width(&view, size, icon).unwrap() > 60.0,
+                chip_width(&view, size, icon).unwrap() > named,
                 "{icon:?} is named"
             );
         }
     }
 }
+
+/// The bar's chips that can go unnamed, and a width only one with its name is over.
+const NAMED: [(Icon, f32); 4] = [
+    (Icon::Restart, 90.0),
+    (Icon::Add, 80.0),
+    (Icon::Delete, 60.0),
+    (Icon::Cheats, 90.0),
+];
 
 /// How wide the bar's chip of `icon` is on a screen of `size`, if it has it.
 fn chip_width(view: &SandboxView, size: Vec2, icon: Icon) -> Option<f32> {
@@ -120,8 +129,7 @@ fn chip_width(view: &SandboxView, size: Vec2, icon: Icon) -> Option<f32> {
     let mut ui = SandboxUi::default();
     frame(&ctx, &mut ui, view, size);
     frame(&ctx, &mut ui, view, size);
-    ctx.read_response(Id::new(("sb_sandbox_chip", icon)))
-        .map(|x| x.rect.width())
+    ctx.read_response(chip_id(icon)).map(|x| x.rect.width())
 }
 
 #[test]
@@ -149,87 +157,81 @@ fn the_bar_keeps_off_the_network_chip_and_the_resources_at_every_size() {
 }
 
 #[test]
-fn the_bar_names_its_controls_at_every_window_size_but_restart_on_the_narrowest() {
+fn restart_is_the_first_to_lose_its_name_on_a_narrow_screen() {
     let (_, view) = demo();
-    let named = |size, icon| chip_width(&view, size, icon).unwrap() > 60.0;
-    for size in [
-        vec2(1024.0, 640.0),
-        vec2(1280.0, 720.0),
-        vec2(1600.0, 1200.0),
-        vec2(1920.0, 1080.0),
+    for (size, unnamed) in [
+        (vec2(1280.0, 720.0), &[Icon::Restart][..]),
+        (vec2(1600.0, 1200.0), &[]),
+        (vec2(1920.0, 1080.0), &[]),
     ] {
-        assert!(named(size, Icon::Units), "{size:?}");
-        assert!(named(size, Icon::Cheats), "{size:?}");
-        assert_eq!(named(size, Icon::Restart), size.x > 1024.0, "{size:?}");
+        for (icon, named) in NAMED {
+            let width = chip_width(&view, size, icon).unwrap();
+            assert_eq!(width <= named, unnamed.contains(&icon), "{size:?} {icon:?}");
+        }
     }
 }
 
+/// A game of the person and seven enemies.
+fn crowded() -> SandboxView {
+    let (_, mut view) = busiest();
+    view.players = (0..8)
+        .map(|id| player(id, "Jormungand Brood of the North", id == 0))
+        .collect();
+    view
+}
+
 #[test]
-fn the_units_placed_last_are_listed_only_where_they_fit() {
-    let height = |size: Vec2, recent: &[u16]| {
+fn everything_up_at_once_stands_clear_of_everything_else() {
+    for (size, console_top) in [
+        (vec2(1920.0, 1080.0), 700.0),
+        (vec2(1728.0, 972.0), 630.0),
+        (vec2(1280.0, 720.0), 482.0),
+        (vec2(1024.0, 640.0), 430.0),
+    ] {
         let ctx = context();
-        let (mut ui, view) = on_setup();
+        let mut ui = SandboxUi::default();
+        let mut view = crowded();
+        let mut templar = selected(0);
+        templar.energy = Some((50, 200));
+        view.selection = Some(templar);
         ui.set_palette_out(true);
-        ui.palette.recent = recent.to_vec();
+        ui.palette.pick_enemy(1);
+        ui.show_cheats(true);
         for _ in 0..3 {
             frame(&ctx, &mut ui, &view, size);
         }
-        let palette = ctx.memory(|x| x.area_rect(Id::new("sb_sandbox_palette")));
-        palette.unwrap().height()
-    };
-    let more = |tall: f32| height(vec2(1280.0, tall), &[37]) - height(vec2(1280.0, tall), &[]);
-    let added: Vec<f32> = (0..=30).map(|x| more(480.0 + x as f32 * 20.0)).collect();
-    assert_eq!(added[0], 0.0);
-    assert!(*added.last().unwrap() > 40.0);
-    assert!(added.iter().all(|&x| x == 0.0 || x > 40.0), "{added:?}");
-}
-
-/// Where the unit palette and the panel, open on the settings, are on a screen of `size`.
-fn panels(size: Vec2) -> (Rect, Rect) {
-    let ctx = context();
-    let (mut ui, view) = busiest();
-    ui.set_palette_out(true);
-    ui.show_cheats(true);
-    frame(&ctx, &mut ui, &view, size);
-    frame(&ctx, &mut ui, &view, size);
-    let area = |id: &str| ctx.memory(|memory| memory.area_rect(Id::new(id))).unwrap();
-    (area("sb_sandbox_palette"), area("sb_sandbox_inspector"))
-}
-
-#[test]
-fn the_palette_stands_above_the_console_and_the_panel_above_the_command_card() {
-    for (size, console_top, command_card_top) in [
-        (vec2(1920.0, 1080.0), 700.0, 733.0),
-        (vec2(1280.0, 720.0), 466.0, 488.0),
-        (vec2(1024.0, 640.0), 414.0, 434.0),
-    ] {
-        let (palette, panel) = panels(size);
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), size);
+        let places = [
+            "sb_sandbox_bar",
+            "sb_sandbox_palette",
+            "sb_sandbox_cheats",
+            "sb_sandbox_strip",
+        ]
+        .map(|id| (id, area(&ctx, id).unwrap_or_else(|| panic!("{id} is up"))));
+        for (index, (id, place)) in places.iter().enumerate() {
+            assert!(screen.contains_rect(*place), "{size:?} {id}: {place:?}");
+            for (other, beside) in &places[index + 1..] {
+                assert!(
+                    !place.intersects(*beside),
+                    "{size:?}: {id} at {place:?} is on {other} at {beside:?}"
+                );
+            }
+        }
+        let palette = places[1].1;
         assert!(palette.bottom() <= console_top, "{size:?}: {palette:?}");
-        assert!(palette.left() >= 0.0);
-        assert!(
-            !palette.intersects(panel),
-            "{size:?}: {palette:?} {panel:?}"
-        );
-        assert!(panel.right() <= size.x, "{size:?}: {panel:?}");
-        assert!(panel.top() >= 46.0 * size.y / 1080.0, "{size:?}: {panel:?}");
-        assert!(panel.bottom() <= command_card_top, "{size:?}: {panel:?}");
     }
 }
 
 #[test]
-fn a_selection_is_shown_only_while_the_palette_is_out() {
+fn a_selection_can_be_changed_only_while_the_palette_is_out() {
     let up = |view: &SandboxView, palette_out: bool| {
         let ctx = context();
         let mut ui = SandboxUi::default();
         ui.set_palette_out(palette_out);
         frame(&ctx, &mut ui, view, SCREEN);
         frame(&ctx, &mut ui, view, SCREEN);
-        [
-            "sb_sandbox_bar",
-            "sb_sandbox_palette",
-            "sb_sandbox_inspector",
-        ]
-        .map(|id| area(&ctx, id).is_some())
+        ["sb_sandbox_bar", "sb_sandbox_palette", "sb_sandbox_strip"]
+            .map(|id| area(&ctx, id).is_some())
     };
     for (_, mut view) in [on_setup(), busiest(), demo()] {
         assert_eq!(up(&view, false), [true, false, false]);
@@ -241,66 +243,92 @@ fn a_selection_is_shown_only_while_the_palette_is_out() {
 }
 
 #[test]
-fn the_units_are_put_out_and_away_from_the_bar() {
+fn the_units_are_put_out_and_away_from_the_bar_and_by_their_key() {
     let ctx = context();
-    let (mut ui, mut view) = demo();
-    view.selection = Some(selected(0));
+    let (mut ui, view) = demo();
     let press = |ui: &mut SandboxUi| {
-        let id = Id::new(("sb_sandbox_chip", Icon::Units));
-        click(&view, ui, SCREEN, |ctx| widget(ctx, id));
+        click(&view, ui, SCREEN, |ctx| widget(ctx, chip_id(Icon::Add)));
     };
     press(&mut ui);
     frame(&ctx, &mut ui, &view, SCREEN);
     assert!(area(&ctx, "sb_sandbox_palette").is_some());
-    assert!(area(&ctx, "sb_sandbox_inspector").is_some());
     ui.take_in_hand(Some((37, 1)));
     press(&mut ui);
     assert!(!ui.palette.is_out());
-    assert_eq!(ui.palette.unit, None);
+    assert_eq!(ui.hand, None);
+    assert!(ui.key_pressed(Key::F8));
+    assert!(ui.palette.is_out());
+    ui.take_remover();
+    assert!(ui.key_pressed(Key::F8));
+    assert!(!ui.palette.is_out());
+    assert_eq!(ui.hand, Some(Hand::Remover), "it is the bar's own");
 }
 
 /// A Zergling of `owner`'s, selected.
 fn selected(owner: u8) -> SelectionView {
     SelectionView {
         count: 1,
-        name: Some("Zergling".into()),
-        icon: None,
+        kinds: vec![(37, 1)],
         owner,
         hit_points: 35,
         max_hit_points: 35,
-        order: Some(OrderView::Idle),
+        energy: None,
+        resources: None,
     }
 }
 
 #[test]
-fn escape_lets_go_of_the_menu_then_the_unit_then_the_cheats() {
+fn escape_lets_go_of_the_menu_then_the_unit_then_the_panels() {
     let (mut ui, _) = on_setup();
+    ui.set_palette_out(true);
     ui.show_cheats(true);
-    ui.palette.unit = Some(37);
+    ui.take_in_hand(Some((37, 1)));
     ui.open_more();
     assert!(ui.escape());
     assert_eq!(ui.menu, None);
-    assert_eq!(ui.palette.unit, Some(37));
+    assert_eq!(ui.hand, Some(Hand::Unit(37)));
     assert!(ui.escape());
-    assert_eq!(ui.palette.unit, None);
+    assert_eq!(ui.hand, None);
     assert!(ui.cheats_open);
     assert!(ui.escape());
     assert!(!ui.cheats_open);
+    assert!(ui.palette.is_out());
+    assert!(ui.escape());
+    assert!(!ui.palette.is_out());
     assert!(!ui.escape());
 }
 
 #[test]
-fn hiding_lets_go_of_everything_and_draws_only_the_reminder() {
+fn hiding_lets_go_of_everything_and_leaves_only_the_way_back() {
     let ctx = context();
     let (mut ui, view) = on_setup();
-    ui.palette.unit = Some(37);
-    ui.menu = Some(BarMenu::More);
-    ui.toggle_hidden();
-    assert_eq!(ui.palette.unit, None);
+    ui.take_in_hand(Some((37, 1)));
+    ui.menu = Some(Menu::More);
+    ui.hide();
+    assert_eq!(ui.hand, None);
     assert_eq!(ui.menu, None);
     let out = frame(&ctx, &mut ui, &view, SCREEN);
     assert_eq!(out.hit_rects.len(), 1);
     assert!(out.commands.is_empty());
+    click(&view, &mut ui, SCREEN, |ctx| {
+        widget(ctx, chip_id(Icon::Hide))
+    });
+    assert!(!ui.is_hidden());
+}
+
+#[test]
+fn the_keys_of_the_panels_bring_hidden_controls_back_with_the_panel_open() {
+    let ctx = context();
+    let (mut ui, view) = on_setup();
+    ui.set_palette_out(true);
+    ui.show_cheats(true);
+    frame(&ctx, &mut ui, &view, SCREEN);
+    for key in [Key::F8, Key::F9] {
+        ui.hide();
+        assert!(ui.key_pressed(key));
+        assert!(!ui.is_hidden());
+        assert!(ui.palette.is_out() && ui.cheats_open);
+    }
 }
 
 #[test]
@@ -323,7 +351,7 @@ fn delete_and_pause_work_on_the_setup_and_after_it_paused_or_running() {
             let ctx = context();
             let mut ui = SandboxUi::default();
             frame(&ctx, &mut ui, &view, SCREEN);
-            assert!(ui.remove_selection());
+            assert!(ui.key_pressed(Key::Delete));
             ui.toggle_paused();
             let out = frame(&ctx, &mut ui, &view, SCREEN);
             assert_eq!(
@@ -340,10 +368,16 @@ fn delete_and_pause_work_on_the_setup_and_after_it_paused_or_running() {
 #[test]
 fn placing_ends_with_the_power_it_needs() {
     let (mut ui, mut view) = on_setup();
-    ui.palette.unit = Some(37);
+    ui.take_in_hand(Some((37, 1)));
     view.can_spawn = false;
     ui.remember(&view);
-    assert_eq!(ui.palette.unit, None);
+    assert_eq!(ui.hand, None);
+    ui.take_remover();
+    ui.remember(&view);
+    assert_eq!(ui.hand, Some(Hand::Remover));
+    view.can_remove = false;
+    ui.remember(&view);
+    assert_eq!(ui.hand, None);
 }
 
 /// Runs one frame of `view` that takes `events`.
@@ -371,7 +405,7 @@ fn placing_at(at: egui::Pos2) -> (Context, SandboxUi, SandboxView) {
     let ctx = context();
     let (mut ui, view) = on_setup();
     ui.set_palette_out(true);
-    ui.palette.unit = Some(37);
+    ui.take_in_hand(Some((37, 1)));
     for _ in 0..2 {
         frame_with(&ctx, &mut ui, &view, SCREEN, vec![Event::PointerMoved(at)]);
     }
@@ -438,7 +472,7 @@ fn every_press_places_however_fast_and_far_the_pointer_moves() {
         })
         .collect();
     assert_eq!(placed, expected);
-    assert_eq!(ui.palette.unit, Some(37), "still in hand");
+    assert_eq!(ui.hand, Some(Hand::Unit(37)), "still in hand");
 }
 
 #[test]
@@ -461,7 +495,7 @@ fn a_press_on_a_panel_places_nothing_and_a_right_press_lets_go_of_the_unit() {
     ];
     let out = frame_with(&ctx, &mut ui, &view, SCREEN, events);
     assert_eq!(out.commands, []);
-    assert_eq!(ui.palette.unit, None);
+    assert_eq!(ui.hand, None);
 }
 
 #[test]
@@ -490,7 +524,7 @@ fn the_wheel_over_the_map_steps_the_count_of_the_unit_in_hand() {
 fn the_wheel_over_the_map_is_the_games_with_nothing_in_hand() {
     let at = pos2(700.0, 300.0);
     let (ctx, mut ui, view) = placing_at(at);
-    ui.palette.unit = None;
+    ui.let_go();
     let events = vec![wheel(1.0, Modifiers::NONE)];
     let out = frame_with(&ctx, &mut ui, &view, SCREEN, events);
     assert_eq!(ui.palette.count(), 1);
@@ -500,7 +534,7 @@ fn the_wheel_over_the_map_is_the_games_with_nothing_in_hand() {
 #[test]
 fn the_wheel_over_the_count_row_steps_it() {
     let (ctx, mut ui, view) = placing_at(pos2(700.0, 300.0));
-    ui.palette.unit = None;
+    ui.let_go();
     let at = widget(&ctx, Id::new("sb_sandbox_count"));
     let events = vec![Event::PointerMoved(at)];
     frame_with(&ctx, &mut ui, &view, SCREEN, events);
@@ -560,7 +594,6 @@ fn a_building_goes_only_where_the_games_rules_let_it_unless_told_otherwise() {
         anywhere,
     };
     assert_eq!(press(&mut ui, refused), []);
-    assert!(ui.palette.recent.is_empty(), "nothing was placed");
     assert_eq!(press(&mut ui, allowed), [spawn(allowed, false)]);
     ui.palette.anywhere = true;
     assert_eq!(press(&mut ui, refused), [spawn(refused, true)]);
@@ -594,6 +627,31 @@ fn placing_anywhere_is_offered_where_there_are_rules_to_drop() {
 }
 
 #[test]
+fn what_is_neutral_goes_anywhere_with_nothing_to_turn_on() {
+    let at = pos2(400.0, 300.0);
+    let (ctx, mut ui, mut view) = placing_at(at);
+    view.building_rules = Some(off_the_left);
+    ui.palette.pick_side(Side::Neutral);
+    ui.palette.list(37);
+    let events = vec![button(at, PointerButton::Primary, true)];
+    let out = frame_with(&ctx, &mut ui, &view, SCREEN, events);
+    assert!(
+        matches!(
+            out.commands[..],
+            [SandboxCommand::Spawn {
+                owner: NEUTRAL_PLAYER,
+                anywhere: true,
+                ..
+            }]
+        ),
+        "{:?}",
+        out.commands
+    );
+    let id = Id::new("sb_sandbox_place_anywhere");
+    assert!(ctx.read_response(id).is_none());
+}
+
+#[test]
 fn a_map_pixel_is_drawn_where_a_press_finds_it() {
     let screen = Rect::from_min_size(pos2(10.0, 20.0), SCREEN);
     let window = MapWindow {
@@ -606,41 +664,66 @@ fn a_map_pixel_is_drawn_where_a_press_finds_it() {
 }
 
 #[test]
-fn the_palette_places_for_the_person_until_another_owner_is_picked() {
-    let (_, view) = busiest();
+fn picking_whose_units_are_placed_lists_their_race() {
+    let (_, mut view) = busiest();
+    view.players.push(player(2, "Akilae Tribe", false));
+    view.players[1].race = Some(SpawnRace::Terran);
+    view.players[2].race = Some(SpawnRace::Protoss);
     let mut palette = Palette::default();
-    assert_eq!(palette.owner(&view), 0);
-    assert_eq!(palette.race(&view), SpawnRace::Zerg);
-    palette.owner = Some(NEUTRAL_PLAYER);
-    assert_eq!(palette.owner(&view), NEUTRAL_PLAYER);
-    palette.owner = Some(5);
-    assert_eq!(palette.owner(&view), 0, "a player not in the game");
+    let on = |palette: &Palette| (palette.owner(&view), palette.tab(&view));
+    assert_eq!(on(&palette), (0, Tab::Race(SpawnRace::Zerg)));
+    palette.pick_side(Side::Enemies);
+    assert_eq!(on(&palette), (1, Tab::Race(SpawnRace::Terran)), "the first");
+    palette.pick_enemy(2);
+    assert_eq!(on(&palette), (2, Tab::Race(SpawnRace::Protoss)));
+    palette.pick_side(Side::Neutral);
+    assert_eq!(on(&palette), (NEUTRAL_PLAYER, Tab::Map));
+    palette.pick_side(Side::Enemies);
+    assert_eq!(on(&palette).0, 2, "the enemy picked last");
+    let (_, mut alone) = busiest();
+    alone.players.truncate(1);
+    assert_eq!(palette.owner(&alone), 0, "with no enemy to place for");
 }
 
 #[test]
-fn picking_an_owner_keeps_the_race_listed() {
-    let (_, view) = busiest();
-    let mut palette = Palette::default();
-    assert_eq!(palette.race(&view), SpawnRace::Zerg);
-    let mut view = view;
-    let computer = view.players.iter_mut().find(|x| !x.you).unwrap();
-    computer.race = Some(SpawnRace::Terran);
-    let computer = computer.id;
-    palette.pick_owner(computer, &view);
-    assert_eq!(palette.owner(&view), computer);
-    assert_eq!(palette.race(&view), SpawnRace::Zerg);
-    palette.race = Some(SpawnRace::Protoss);
-    palette.pick_owner(NEUTRAL_PLAYER, &view);
-    assert_eq!(palette.race(&view), SpawnRace::Protoss);
+fn the_palette_offers_no_enemies_in_a_game_without_any() {
+    let offered = |view: &SandboxView| {
+        let ctx = context();
+        let mut ui = SandboxUi::default();
+        ui.set_palette_out(true);
+        for _ in 0..2 {
+            frame(&ctx, &mut ui, view, SCREEN);
+        }
+        [Side::You, Side::Enemies, Side::Neutral]
+            .map(|side| ctx.read_response(side_id("palette", side)).is_some())
+    };
+    let (_, mut view) = busiest();
+    assert_eq!(offered(&view), [true; 3]);
+    view.players.truncate(1);
+    assert_eq!(offered(&view), [true, false, true]);
 }
 
 #[test]
-fn the_palette_remembers_the_units_placed_last_once_each() {
-    let mut palette = Palette::default();
-    for unit in [37, 38, 37, 1, 2, 3, 5, 7, 8] {
-        palette.note_placed(unit);
-    }
-    assert_eq!(palette.recent, [8, 7, 5, 3, 2, 1]);
+fn a_unit_stays_in_hand_only_while_it_is_listed() {
+    let mut view = crowded();
+    view.players[2].race = Some(SpawnRace::Protoss);
+    let (mut ui, _) = on_setup();
+    ui.set_palette_out(true);
+    ui.palette.pick_enemy(3);
+    let press = |ui: &mut SandboxUi, id| {
+        click(&view, ui, SCREEN, |ctx| widget(ctx, id));
+        ui.hand.clone()
+    };
+    let zergling = Some(Hand::Unit(37));
+    assert_eq!(press(&mut ui, tile_id(37)), zergling);
+    assert_eq!(press(&mut ui, square_id("palette", Some(4))), zergling);
+    assert_eq!(ui.palette.owner(&view), 4);
+    assert_eq!(press(&mut ui, square_id("palette", Some(2))), None);
+    assert_eq!(press(&mut ui, tile_id(65)), Some(Hand::Unit(65)));
+    assert_eq!(press(&mut ui, tile_id(65)), None, "a second click lets go");
+    press(&mut ui, tile_id(65));
+    let zerg = tab_id("palette", Tab::Race(SpawnRace::Zerg));
+    assert_eq!(press(&mut ui, zerg), None);
 }
 
 #[test]
@@ -660,43 +743,47 @@ fn every_spawnable_unit_is_listed_once() {
     ids.sort_unstable();
     ids.dedup();
     assert_eq!(ids.len(), count);
-    for race in SpawnRace::ALL {
-        for buildings in [false, true] {
-            assert!(roster(race, buildings).len() <= 24, "{race:?} {buildings}");
-        }
+}
+
+#[test]
+fn a_race_word_most_units_share_is_left_off() {
+    let units = spawn_units(|id| {
+        let name = match id {
+            13 => "Vulture Spider Mine".to_string(),
+            50 => "Infested Terran".to_string(),
+            89.. if Tab::of(id) == Some(Tab::Map) => format!("Zerg Thing {id}"),
+            _ => match Tab::of(id) {
+                Some(Tab::Race(race)) => format!("{race:?} Unit {id}"),
+                _ => String::new(),
+            },
+        };
+        (name, None, (16, 16), false)
+    });
+    for unit in units {
+        let expected = match unit.unit_id {
+            13 => "Vulture Spider Mine",
+            50 => "Infested Terran",
+            id if Tab::of(id) == Some(Tab::Map) => "Zerg Thing",
+            _ => "Unit ",
+        };
+        assert!(unit.name.starts_with(expected), "{}", unit.name);
     }
 }
 
 #[test]
-fn a_race_word_every_unit_shares_is_left_off() {
-    let units = spawn_units(|id| {
-        let race = match id {
-            0..=34 | 58 | 106..=125 => "Terran",
-            37..=47 | 62 | 103 | 131..=146 => "Zerg",
-            _ => "Protoss",
-        };
-        (format!("{race} Unit {id}"), None, (16, 16), false)
-    });
-    assert!(units.iter().all(|unit| unit.name.starts_with("Unit ")));
-}
-
-#[test]
-fn names_that_share_no_word_are_kept_whole() {
+fn only_a_word_most_names_start_with_and_go_on_from_is_shared() {
+    assert_eq!(common_first_word(&["Marine", "Terran Ghost"]), None);
+    assert_eq!(common_first_word(&["Zerg Drone", "Zerg "]), None);
     assert_eq!(
-        shared_first_word(["Marine", "Terran Ghost"].into_iter()),
-        None
-    );
-    assert_eq!(shared_first_word(["Zerg Drone", "Zerg "].into_iter()), None);
-    assert_eq!(
-        shared_first_word(["Zerg Drone", "Zerg Lurker"].into_iter()),
-        Some(4)
+        common_first_word(&["Zerg Drone", "Infested Terran", "Zerg Lurker"]),
+        Some("Zerg")
     );
 }
 
 /// Whether the bar's chip of `icon` is drawn for `view`, and the commands a click on it asks for.
 fn click_chip(view: &SandboxView, icon: Icon) -> Option<Vec<SandboxCommand>> {
     let size = vec2(1920.0, 1080.0);
-    let id = Id::new(("sb_sandbox_chip", icon));
+    let id = chip_id(icon);
     let ctx = context();
     let mut ui = SandboxUi::default();
     frame(&ctx, &mut ui, view, size);
@@ -729,7 +816,7 @@ fn asked_by_restart_key(view: &SandboxView) -> Vec<SandboxCommand> {
     let ctx = context();
     let mut ui = SandboxUi::default();
     frame(&ctx, &mut ui, view, SCREEN);
-    ui.restart_key();
+    ui.key_pressed(Key::F7);
     frame(&ctx, &mut ui, view, SCREEN).commands
 }
 
@@ -742,6 +829,14 @@ fn start_from_here_can_be_picked_once_the_game_has_run_on_from_its_setup() {
     );
     let (_, view) = on_setup();
     assert_eq!(asked_by_more(&view, MoreRow::StartFromHere), Some(vec![]));
+}
+
+#[test]
+fn going_back_names_the_time_of_the_setup() {
+    let mut view = SandboxView::default();
+    assert_eq!(view.setup_time(), "0:00");
+    view.setup_clock = 3254;
+    assert_eq!(view.setup_time(), "2:16");
 }
 
 #[test]
@@ -781,8 +876,8 @@ fn restarting_works_with_the_controls_hidden() {
     let (mut ui, view) = busiest();
     let ctx = context();
     frame(&ctx, &mut ui, &view, SCREEN);
-    ui.toggle_hidden();
-    ui.restart_key();
+    ui.hide();
+    ui.key_pressed(Key::F7);
     let out = frame(&ctx, &mut ui, &view, SCREEN);
     assert_eq!(out.commands, [SandboxCommand::Restart]);
 }
@@ -792,7 +887,7 @@ fn stepping_needs_the_game_paused_and_leaves_the_menu_open_to_step_again() {
     let (mut ui, mut view) = on_setup();
     let step = Some(vec![SandboxCommand::StepFrame]);
     assert_eq!(click_more(&mut ui, &view, MoreRow::Step), step);
-    assert_eq!(ui.menu, Some(BarMenu::More));
+    assert_eq!(ui.menu, Some(Menu::More));
     view.paused = false;
     assert_eq!(asked_by_more(&view, MoreRow::Step), Some(vec![]));
 }
@@ -815,52 +910,58 @@ fn the_way_back_to_the_setup_is_there_once_the_game_left_one_it_can_go_back_to()
     assert!(!view.can_go_back());
 }
 
+/// What clicking the widget `id` of the cheats asks for, on the side and enemy `ui` has them on.
+fn click_in_cheats(ui: &mut SandboxUi, view: &SandboxView, id: Id) -> Vec<SandboxCommand> {
+    ui.show_cheats(true);
+    click(view, ui, SCREEN, |ctx| widget(ctx, id))
+}
+
 #[test]
-fn the_cheats_fit_their_panel_at_every_size() {
-    for size in [
-        vec2(1024.0, 640.0),
-        vec2(1280.0, 720.0),
-        vec2(1920.0, 1080.0),
+fn the_cheats_change_what_the_person_has_until_the_enemies_are_picked() {
+    let view = crowded();
+    let mut ui = SandboxUi::default();
+    let add = |player| SandboxCommand::AddResources {
+        player,
+        amount: RESOURCE_AMOUNTS[2],
+    };
+    let most = amount_id(2);
+    assert_eq!(click_in_cheats(&mut ui, &view, most), [add(0)]);
+    click_in_cheats(&mut ui, &view, side_id("cheats", Side::Enemies));
+    assert_eq!(click_in_cheats(&mut ui, &view, most), [add(1)]);
+    click_in_cheats(&mut ui, &view, square_id("cheats", Some(5)));
+    assert_eq!(click_in_cheats(&mut ui, &view, most), [add(5)]);
+    click_in_cheats(&mut ui, &view, square_id("cheats", None));
+    let everyone: Vec<SandboxCommand> = (1..8).map(add).collect();
+    assert_eq!(click_in_cheats(&mut ui, &view, most), everyone);
+    click_in_cheats(&mut ui, &view, side_id("cheats", Side::You));
+    assert_eq!(click_in_cheats(&mut ui, &view, most), [add(0)]);
+}
+
+#[test]
+fn a_press_maxes_out_a_player_or_puts_back_what_they_started_with() {
+    let (_, view) = busiest();
+    let mut ui = SandboxUi::default();
+    for (button, command) in [
+        (Button::MaxOut, SandboxCommand::MaxOutResearch { player: 0 }),
+        (
+            Button::ResetResearch,
+            SandboxCommand::ResetResearch { player: 0 },
+        ),
+        (
+            Button::ResetResources,
+            SandboxCommand::ResetResources { player: 0 },
+        ),
     ] {
-        let ctx = context();
-        let (mut ui, view) = busiest();
-        ui.show_cheats(true);
-        frame(&ctx, &mut ui, &view, size);
-        frame(&ctx, &mut ui, &view, size);
-        assert_inspector_fits(&ctx, size, "the cheats");
+        let id = button_id(button);
+        assert_eq!(click_in_cheats(&mut ui, &view, id), [command]);
     }
 }
 
 #[test]
-fn a_press_sets_a_players_minerals_and_gas_to_the_amount_it_names() {
-    let size = vec2(1920.0, 1440.0);
-    let (mut ui, view) = on_setup();
-    ui.show_cheats(true);
-    // The last amount's button ends where the row of upgrades under it does.
-    let commands = click(&view, &mut ui, size, |ctx| {
-        let upgrades = ctx
-            .read_response(Id::new(("sb_sandbox_upgrades", 1u8)))
-            .expect("the player's upgrades")
-            .rect;
-        pos2(upgrades.right() - 20.0, upgrades.top() - 20.0)
-    });
-    let most = *RESOURCE_AMOUNTS.last().expect("an amount");
-    assert_eq!(
-        commands,
-        [SandboxCommand::SetResources {
-            player: 1,
-            minerals: most,
-            gas: most,
-        }]
-    );
-}
-
-#[test]
-fn the_settings_give_a_player_upgrades() {
-    // Tall enough that nothing is scrolled away.
-    let size = vec2(1920.0, 1440.0);
+fn the_cheats_give_a_player_upgrades_one_level_at_a_time() {
     let (mut ui, mut view) = on_setup();
     let zergling_speed = Research::Upgrade(27);
+    view.players[1].race = Some(SpawnRace::Terran);
     view.research = vec![ResearchView {
         research: zergling_speed,
         name: "Metabolic Boost".into(),
@@ -873,30 +974,25 @@ fn the_settings_give_a_player_upgrades() {
         },
     }];
     assert_eq!(ui.research_race(), None);
-    ui.show_cheats(true);
-    click(&view, &mut ui, size, |ctx| {
-        widget(ctx, Id::new(("sb_sandbox_upgrades", 1u8)))
-    });
+    click_in_cheats(&mut ui, &view, side_id("cheats", Side::Enemies));
     assert_eq!(
         ui.research_race(),
-        Some(SpawnRace::Zerg),
+        Some(SpawnRace::Terran),
         "the player's own"
     );
-    let commands = click(&view, &mut ui, size, |ctx| {
-        widget(ctx, Id::new(("sb_sandbox_research", zergling_speed)))
-    });
+    let zerg = tab_id("research", Tab::Race(SpawnRace::Zerg));
+    click_in_cheats(&mut ui, &view, zerg);
+    assert_eq!(ui.research_race(), Some(SpawnRace::Zerg));
+    let tile = Id::new(("sb_sandbox_research", zergling_speed));
     let set = |level| SandboxCommand::SetResearch {
         player: 1,
         research: zergling_speed,
         level,
     };
-    assert_eq!(commands, [set(1)]);
+    assert_eq!(click_in_cheats(&mut ui, &view, tile), [set(1)]);
     // At its most, a click takes it back.
     view.players[1].research.levels[27] = 1;
-    let commands = click(&view, &mut ui, size, |ctx| {
-        widget(ctx, Id::new(("sb_sandbox_research", zergling_speed)))
-    });
-    assert_eq!(commands, [set(0)]);
+    assert_eq!(click_in_cheats(&mut ui, &view, tile), [set(0)]);
     ui.show_cheats(false);
     assert_eq!(ui.research_race(), None);
 }
@@ -950,33 +1046,193 @@ fn widget(ctx: &Context, id: Id) -> egui::Pos2 {
         .center()
 }
 
-/// Asserts the inspector stands within a screen of `size`, above the command card.
-fn assert_inspector_fits(ctx: &Context, size: Vec2, what: &str) {
-    let inspector = area(ctx, "sb_sandbox_inspector").expect("the inspector");
-    assert!(
-        inspector.right() <= size.x,
-        "{what} {size:?}: {inspector:?}"
-    );
-    assert!(
-        inspector.bottom() <= size.y * 733.0 / 1080.0,
-        "{what} {size:?}: {inspector:?} runs onto the command card"
-    );
+/// What clicking `control` of the strip asks for with `selection` selected.
+fn click_in_strip(
+    ui: &mut SandboxUi,
+    selection: SelectionView,
+    size: Vec2,
+    id: Id,
+) -> Vec<SandboxCommand> {
+    let mut view = crowded();
+    view.selection = Some(selection);
+    ui.set_palette_out(true);
+    click(&view, ui, size, |ctx| widget(ctx, id))
 }
 
 #[test]
 fn a_selection_of_any_players_can_be_removed() {
     for size in [vec2(1024.0, 640.0), vec2(1920.0, 1080.0)] {
         for owner in [0, 1, NEUTRAL_PLAYER] {
-            let (mut ui, mut view) = on_setup();
-            ui.set_palette_out(true);
-            view.selection = Some(selected(owner));
-            let commands = click(&view, &mut ui, size, |ctx| {
-                assert_inspector_fits(ctx, size, "a selection");
-                // Remove stands along the panel's foot.
-                let panel = area(ctx, "sb_sandbox_inspector").unwrap();
-                pos2(panel.center().x, panel.bottom() - 28.0)
-            });
+            let mut ui = SandboxUi::default();
+            let id = strip_id(StripControl::Remove);
+            let commands = click_in_strip(&mut ui, selected(owner), size, id);
             assert_eq!(commands, [SandboxCommand::RemoveSelection]);
         }
     }
+}
+
+#[test]
+fn a_copy_puts_the_same_units_of_the_same_player_in_hand() {
+    let copy = strip_id(StripControl::Copy);
+    let mut selection = selected(3);
+    selection.kinds = vec![(37, 7)];
+    let mut ui = SandboxUi::default();
+    assert_eq!(click_in_strip(&mut ui, selection, SCREEN, copy), []);
+    assert_eq!(ui.hand, Some(Hand::Unit(37)));
+    assert_eq!(ui.palette.count(), 7);
+    assert_eq!(ui.palette.owner(&crowded()), 3);
+}
+
+#[test]
+fn units_of_several_kinds_are_placed_together() {
+    let at = pos2(700.0, 300.0);
+    let (ctx, mut ui, mut view) = placing_at(at);
+    let mut hydralisk = view.units[0].clone();
+    hydralisk.unit_id = 38;
+    view.units.push(hydralisk);
+    ui.hold(Hand::Copies(vec![(37, 2), (38, 1)]));
+    let events = vec![button(at, PointerButton::Primary, true)];
+    let out = frame_with(&ctx, &mut ui, &view, SCREEN, events);
+    let kinds: Vec<(u16, u8)> = out
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            SandboxCommand::Spawn { unit_id, count, .. } => Some((*unit_id, *count)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(kinds, [(37, 1), (37, 1), (38, 1)]);
+}
+
+#[test]
+fn units_are_given_to_anyone_but_their_owner_and_minerals_to_nobody() {
+    let give = |owner, to: Id| {
+        let mut ui = SandboxUi::default();
+        let open = strip_id(StripControl::Give);
+        click_in_strip(&mut ui, selected(owner), SCREEN, open);
+        let mut view = crowded();
+        view.selection = Some(selected(owner));
+        let ctx = context();
+        for _ in 0..3 {
+            frame(&ctx, &mut ui, &view, SCREEN);
+        }
+        let there = ctx.read_response(to).is_some();
+        there.then(|| click(&view, &mut ui, SCREEN, |ctx| widget(ctx, to)))
+    };
+    let you = strip_id(StripControl::GiveToYou);
+    let neutral = strip_id(StripControl::GiveToNeutral);
+    let enemy = |id| square_id(GIVE_SQUARES, Some(id));
+    let asked = |to| Some(vec![SandboxCommand::GiveSelection { to }]);
+    assert_eq!(give(1, you), asked(0));
+    assert_eq!(give(1, neutral), asked(NEUTRAL_PLAYER));
+    assert_eq!(give(1, enemy(7)), asked(7));
+    assert_eq!(give(1, enemy(1)), None);
+    assert_eq!(give(0, you), None);
+    assert_eq!(give(NEUTRAL_PLAYER, neutral), None);
+
+    let mut view = crowded();
+    let mut minerals = selected(NEUTRAL_PLAYER);
+    minerals.max_hit_points = 0;
+    minerals.resources = Some(1500);
+    view.selection = Some(minerals);
+    let mut ui = SandboxUi::default();
+    ui.set_palette_out(true);
+    let ctx = context();
+    for _ in 0..2 {
+        frame(&ctx, &mut ui, &view, SCREEN);
+    }
+    let drawn = |control| ctx.read_response(strip_id(control)).is_some();
+    assert!(drawn(StripControl::Resources));
+    assert!(!drawn(StripControl::Give) && !drawn(StripControl::Health));
+}
+
+#[test]
+fn a_press_on_a_slider_sets_what_it_is_pressed_at() {
+    let mut ui = SandboxUi::default();
+    let health = strip_id(StripControl::Health);
+    let commands = click_in_strip(&mut ui, selected(1), SCREEN, health);
+    assert_eq!(commands, [SandboxCommand::SetSelectionHealth(50)]);
+}
+
+/// The units the remover is tried on: a Hatchery with a Drone before it, and a mineral field.
+const REMOVABLE: [MapUnitView; 3] = [
+    MapUnitView {
+        id: 10,
+        area: [300, 100, 428, 196],
+        is_resource: false,
+    },
+    MapUnitView {
+        id: 11,
+        area: [340, 180, 363, 203],
+        is_resource: false,
+    },
+    MapUnitView {
+        id: 12,
+        area: [500, 100, 564, 132],
+        is_resource: true,
+    },
+];
+
+/// What pressing at the map pixel `from`, moving to `to` and letting go there removes.
+fn removed(from: (i32, i32), to: (i32, i32)) -> Vec<u32> {
+    let ctx = context();
+    let (mut ui, mut view) = on_setup();
+    view.units_on_map = REMOVABLE.to_vec();
+    ui.take_remover();
+    assert!(ui.is_removing());
+    let screen = Rect::from_min_size(pos2(0.0, 0.0), SCREEN);
+    let [from, to] = [from, to].map(|at| view.map_window.to_screen(screen, at));
+    let mut commands = Vec::new();
+    for events in [
+        vec![Event::PointerMoved(from)],
+        vec![Event::PointerMoved(from)],
+        vec![button(from, PointerButton::Primary, true)],
+        vec![Event::PointerMoved(to)],
+        vec![button(to, PointerButton::Primary, false)],
+    ] {
+        commands.extend(frame_with(&ctx, &mut ui, &view, SCREEN, events).commands);
+    }
+    assert!(ui.is_removing(), "it stays in hand");
+    commands
+        .iter()
+        .map(|command| match command {
+            SandboxCommand::Remove(id) => *id,
+            other => panic!("{other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn a_click_removes_the_smallest_unit_under_it_and_a_box_everything_it_touches() {
+    assert_eq!(removed((350, 190), (350, 190)), [11]);
+    assert_eq!(removed((310, 110), (310, 110)), [10]);
+    assert_eq!(removed((510, 110), (510, 110)), [12]);
+    assert!(removed((700, 110), (700, 110)).is_empty());
+    assert_eq!(removed((290, 90), (600, 300)), [10, 11]);
+    assert_eq!(removed((600, 300), (420, 90)), [10]);
+    assert_eq!(removed((450, 90), (600, 300)), [12], "nothing but minerals");
+}
+
+#[test]
+fn the_remover_is_a_chip_of_the_bar_and_a_right_press_lets_go_of_it() {
+    let (mut ui, view) = on_setup();
+    let press = |ui: &mut SandboxUi| {
+        click(&view, ui, SCREEN, |ctx| widget(ctx, chip_id(Icon::Delete)));
+        ui.is_removing()
+    };
+    assert!(press(&mut ui));
+    assert!(!press(&mut ui));
+    assert!(press(&mut ui));
+    let ctx = context();
+    let at = pos2(700.0, 300.0);
+    for events in [
+        vec![Event::PointerMoved(at)],
+        vec![button(at, PointerButton::Primary, true)],
+        vec![button(at, PointerButton::Secondary, true)],
+        vec![button(at, PointerButton::Primary, false)],
+    ] {
+        let out = frame_with(&ctx, &mut ui, &view, SCREEN, events);
+        assert_eq!(out.commands, []);
+    }
+    assert!(!ui.is_removing());
 }

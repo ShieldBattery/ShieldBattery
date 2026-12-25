@@ -200,7 +200,7 @@ impl Preset {
 /// translated strings, picked as the busiest state each one has, since that is where long text runs
 /// out of room first. The kitchen sink is left out — it is a specimen sheet of the kit, not a screen
 /// whose copy is translated.
-pub const PSEUDOLOCALE_PRESETS: [Preset; 19] = [
+pub const PSEUDOLOCALE_PRESETS: [Preset; 20] = [
     Preset::Disconnect(disconnect::Preset::Droppable),
     Preset::NetStat(netstat::Preset::Degraded),
     Preset::ChatHistory(chat_history::Preset::Busy),
@@ -231,6 +231,7 @@ pub const PSEUDOLOCALE_PRESETS: [Preset; 19] = [
     Preset::Shell(shell::Preset::SettingToast),
     Preset::SandboxLoading(sandbox_loading::Preset::LongName),
     Preset::Sandbox(sandbox::Preset::Units),
+    Preset::Sandbox(sandbox::Preset::Everything),
     Preset::Sandbox(sandbox::Preset::PausedEdited),
 ];
 
@@ -410,9 +411,11 @@ pub fn render(
     state.setting_toast_applied = knobs.shell.setting_toast;
     let is_sandbox = knobs.scenario == ScenarioKind::Sandbox;
     let sandbox_view = is_sandbox.then(|| sandbox::build_view(&knobs.sandbox, ctx.viewport_rect()));
-    if is_sandbox && state.sandbox_open_applied != Some(knobs.sandbox.open) {
+    if let Some(view) = &sandbox_view
+        && state.sandbox_open_applied != Some(knobs.sandbox.open)
+    {
         state.sandbox_open_applied = Some(knobs.sandbox.open);
-        knobs.sandbox.open.apply(shell.sandbox_controls());
+        knobs.sandbox.open.apply(shell.sandbox_controls(), view);
     }
     // The overlay's size is the emulated screen's knob in every scenario, so the controls offering
     // it light the size the screen is drawn at.

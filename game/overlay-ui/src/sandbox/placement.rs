@@ -46,6 +46,13 @@ pub type BuildingRules = fn(unit_id: u16, owner: u8, at: (i32, i32)) -> BlockedT
 /// Map pixels across and down a map tile.
 pub(super) const TILE: i32 = 32;
 
+/// How a unit is placed: its placement box in map pixels, and whether it is a building.
+#[derive(Copy, Clone, Debug)]
+pub(super) struct Footprint {
+    pub(super) size: (u16, u16),
+    pub(super) is_building: bool,
+}
+
 /// Where `count` units with a placement box of `footprint` go around the map pixel `center`: on a
 /// grid as near to square as it can be, its cells one footprint apart plus a gap so that no unit is
 /// made on top of another, each kept on the map. A building is put on the tile grid the way the
@@ -57,22 +64,45 @@ pub fn spawn_positions(
     is_building: bool,
     map_size: (u32, u32),
 ) -> Vec<(i32, i32)> {
-    const GAP: i32 = 8;
-    let (width, height) = (i32::from(footprint.0).max(1), i32::from(footprint.1).max(1));
-    let (step_x, step_y) = if is_building {
-        (round_up(width, TILE), round_up(height, TILE))
-    } else {
-        (width + GAP, height + GAP)
+    let unit = Footprint {
+        size: footprint,
+        is_building,
     };
-    let columns = (1..=count).find(|c| c * c >= count).unwrap_or(1) as i32;
-    let rows = (count as i32 + columns - 1) / columns.max(1);
+    group_positions(center, &vec![unit; count as usize], map_size)
+}
+
+/// [`spawn_positions`] for units of several kinds, whose grid has cells as big as the biggest of
+/// them needs.
+pub(super) fn group_positions(
+    center: (i32, i32),
+    units: &[Footprint],
+    map_size: (u32, u32),
+) -> Vec<(i32, i32)> {
+    const GAP: i32 = 8;
+    let count = units.len() as i32;
+    let on_tiles = units.iter().any(|unit| unit.is_building);
+    let step = |sizes: &mut dyn Iterator<Item = u16>| {
+        let most = i32::from(sizes.max().unwrap_or(1)).max(1);
+        match on_tiles {
+            true => round_up(most, TILE),
+            false => most + GAP,
+        }
+    };
+    let step_x = step(&mut units.iter().map(|unit| unit.size.0));
+    let step_y = step(&mut units.iter().map(|unit| unit.size.1));
+    let columns = (1..=count).find(|c| c * c >= count).unwrap_or(1);
+    let rows = (count + columns - 1) / columns;
     let map_width = i32::try_from(map_size.0).unwrap_or(i32::MAX);
     let map_height = i32::try_from(map_size.1).unwrap_or(i32::MAX);
-    (0..count as i32)
-        .map(|i| {
+    units
+        .iter()
+        .zip(0..count)
+        .map(|(unit, i)| {
+            let width = i32::from(unit.size.0).max(1);
+            let height = i32::from(unit.size.1).max(1);
             let x = center.0 - (columns - 1) * step_x / 2 + (i % columns) * step_x;
             let y = center.1 - (rows - 1) * step_y / 2 + (i / columns) * step_y;
-            let (x, y) = if is_building {
+            let (x, y) = if unit.is_building {
                 (
                     snap_to_tiles(x - width / 2, TILE) + width / 2,
                     snap_to_tiles(y - height / 2, TILE) + height / 2,
@@ -98,7 +128,7 @@ fn snap_to_tiles(value: i32, tile: i32) -> i32 {
 
 #[cfg(test)]
 mod test {
-    use super::{BlockedTiles, spawn_positions};
+    use super::{BlockedTiles, Footprint, group_positions, spawn_positions};
 
     const MAP: (u32, u32) = (4096, 4096);
 
@@ -130,6 +160,28 @@ mod test {
             assert_eq!((x - 32) % 32, 0, "{x}");
             assert_eq!((y - 32) % 32, 0, "{y}");
         }
+    }
+
+    #[test]
+    fn units_of_several_kinds_stand_clear_of_each_other() {
+        let unit = |size, is_building| Footprint { size, is_building };
+        let units = [
+            unit((17, 20), false),
+            unit((128, 96), true),
+            unit((23, 23), false),
+        ];
+        let positions = group_positions((1000, 900), &units, MAP);
+        assert_eq!(positions.len(), units.len());
+        for (i, (a, x)) in positions.iter().zip(&units).enumerate() {
+            for (b, y) in positions.iter().zip(&units).skip(i + 1) {
+                let apart = |a: i32, b: i32, x: u16, y: u16| (a - b).abs() >= i32::from(x + y) / 2;
+                assert!(
+                    apart(a.0, b.0, x.size.0, y.size.0) || apart(a.1, b.1, x.size.1, y.size.1),
+                    "{a:?} {b:?}"
+                );
+            }
+        }
+        assert_eq!(group_positions((1000, 900), &[], MAP), []);
     }
 
     #[test]

@@ -1044,7 +1044,10 @@ impl OverlayState {
                 bw,
                 state,
                 setup_info,
-                self.shell.sandbox_research_race(),
+                sandbox_controls::Shown {
+                    research: self.shell.sandbox_research_race(),
+                    units_on_map: self.shell.sandbox_removing(),
+                },
                 self.ctx.viewport_rect(),
             )
         });
@@ -2000,19 +2003,11 @@ impl OverlayState {
                     let is_syskey = matches!(msg, WM_SYSKEYDOWN | WM_SYSKEYUP);
                     let pressed = matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN);
                     let vkey = wparam as i32;
-                    // In a sandbox game Scroll Lock shows and hides its controls and Pause pauses it
-                    // with them, and the game sees neither: its own pause would spend one of the
-                    // player's pauses.
-                    if matches!(vkey, VK_SCROLL | VK_PAUSE) && crate::game_thread::is_sandbox() {
+                    // In a sandbox game Pause pauses it with its own controls, and the game doesn't
+                    // see the key: its own pause would spend one of the player's pauses.
+                    if vkey == VK_PAUSE && crate::game_thread::is_sandbox() {
                         if pressed && lparam & (1 << 30) == 0 {
-                            match vkey {
-                                VK_SCROLL => {
-                                    self.shell.sandbox_hide_key();
-                                }
-                                _ => {
-                                    self.shell.sandbox_pause_key();
-                                }
-                            }
+                            self.shell.sandbox_pause_key();
                         }
                         return Some(0);
                     }

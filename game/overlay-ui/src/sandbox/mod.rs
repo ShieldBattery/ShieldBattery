@@ -5,32 +5,37 @@
 //! running.
 //!
 //! The bar along the top of the screen, between the network chip's corner and the resource readout,
-//! runs the game and restarts it, puts the unit palette out and away, and opens the panel at the
-//! right edge for the cheats. The palette is docked at the left edge: with a unit in hand a press on
-//! the map places it, and with none the map is the game's own. While the palette is out, the panel
-//! otherwise shows the units selected, to change or remove.
+//! runs the game and restarts it, puts the unit palette out and away, picks up the remover, and
+//! opens the cheats at the right edge. The palette is docked at the left edge: with a unit in hand
+//! a press on the map places it, with the remover in hand it removes what is there, and with
+//! nothing in hand the map is the game's own. While the palette is out, a strip over the console
+//! changes the units selected.
 //!
 //! Restarting goes back to the setup: the game as it stood at 0:00, or the moment the player made
-//! the restart point since. What was changed after it is dropped.
+//! the restart point since, at the time the clock said then. What was changed after it is dropped.
 //!
 //! Everything the player asks for goes out as a [`SandboxCommand`]; what the game makes of it comes
 //! back on a later frame's [`SandboxView`]. The shell owns a [`SandboxUi`], which keeps what is the
-//! controls' own: the unit in hand, what the panel shows, what hangs open under the bar, the notice
-//! up, and whether the whole thing is hidden.
+//! controls' own: what is in hand, which panels are open and what they are on, the menu that hangs
+//! open, the notice up, and whether the whole thing is hidden.
 
 mod bar;
+mod cheats;
+mod controls;
 pub(crate) mod icons;
-mod inspector;
 pub mod loading;
 mod map;
 mod palette;
 mod placement;
-mod settings;
+mod removal;
+mod research;
+mod sides;
+mod strip;
 
 use egui::epaint::Shadow;
 use egui::{
-    Align, Align2, Area, Color32, Context, Frame, Id, Layout, Margin, Order, Pos2, Rect, Response,
-    Shape, Stroke, StrokeKind, Ui, pos2, vec2,
+    Align, Align2, Area, Color32, Context, Frame, Id, Key, Layout, Margin, Order, Pos2, Rect,
+    Response, Shape, Stroke, StrokeKind, Ui, pos2, vec2,
 };
 
 use crate::colors::{BLUE80, GREY_BLUE80};
@@ -38,12 +43,14 @@ use crate::kit::text::{self, BodyWeight};
 use crate::kit::{motion, theme, widgets};
 use crate::observer::ProductionIcon;
 use crate::tr;
-pub use bar::RESTART_KEY;
-use bar::{BarLayout, BarMenu};
+use bar::{BarLayout, Menu};
+use cheats::CheatsUi;
 use palette::Palette;
-pub use palette::{SpawnRace, spawn_units};
+pub use palette::{SpawnRace, resources_when_new, spawn_units};
 pub use placement::{BlockedTiles, BuildingRules, spawn_positions};
-pub use settings::{Research, ResearchState, ResearchView, research_views};
+use removal::RemovalUi;
+pub use research::{Research, ResearchState, ResearchView, all_research, research_views};
+use sides::Side;
 
 /// The speeds the game can run at, slowest first, as the bar's stepper names them.
 pub const SPEED_LABELS: [&str; 6] = ["×0.25", "×0.5", "×1", "×2", "×4", "×8"];
@@ -51,17 +58,15 @@ pub const SPEED_LABELS: [&str; 6] = ["×0.25", "×0.5", "×1", "×2", "×4", "×
 /// How many units one placement can make, as the palette's count steps through them.
 pub const PLACE_COUNTS: [u8; 11] = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24];
 
-/// The amounts a player's minerals and gas can be set to.
+/// The amounts that can be added to a player's minerals and gas.
 pub const RESOURCE_AMOUNTS: [u32; 3] = [1_000, 10_000, 100_000];
 
-/// The health a selection can be set to, in percent of its most.
-pub const HEALTH_STEPS: [u8; 4] = [10, 25, 50, 100];
-
-/// The keycap of the key that hides and shows the controls.
-pub const HIDE_KEY: &str = "Scroll Lock";
-
-/// The keycap of the key that pauses and resumes the game.
-pub const PAUSE_KEY: &str = "Pause";
+/// The controls' keys: a row of them the game has no use for, in the order of what they do on the
+/// bar (see [`SandboxUi::key_pressed`]).
+const PAUSE_KEY: &str = "F6";
+const RESTART_KEY: &str = "F7";
+const ADD_KEY: &str = "F8";
+const CHEATS_KEY: &str = "F9";
 
 /// The room between controls in a row.
 const ITEM_GAP: f32 = 8.0;
@@ -72,8 +77,8 @@ const EDGE_GAP: f32 = 12.0;
 /// The room between the bar and what stands under it.
 const UNDER_BAR_GAP: f32 = 10.0;
 
-/// Where the console's art starts, as a share of the screen's height.
-const CONSOLE_TOP: f32 = 696.0 / 1080.0;
+/// Where the buttons over the console's minimap start, as a share of the screen's height.
+const CONSOLE_TOP: f32 = 722.0 / 1080.0;
 
 /// The player id the map's neutral units belong to.
 pub const NEUTRAL_PLAYER: u8 = 11;
@@ -102,7 +107,7 @@ impl Cheat {
     fn label(self) -> String {
         match self {
             Cheat::RevealMap => tr!("sandbox.cheatRevealMap", "Reveal map"),
-            Cheat::Invincible => tr!("sandbox.cheatInvincible", "Invincible units"),
+            Cheat::Invincible => tr!("sandbox.cheatInvincible", "You're invincible"),
             Cheat::FastBuild => tr!("sandbox.cheatFastBuild", "Fast build"),
             Cheat::NoSupplyLimit => tr!("sandbox.cheatNoSupplyLimit", "No supply limit"),
             Cheat::NoTechRequirements => {
@@ -125,12 +130,30 @@ impl Cheat {
             _ => None,
         }
     }
+
+    /// Whether the game gives every player what it gives, rather than only the person.
+    fn helps_everyone(self) -> bool {
+        match self {
+            Cheat::RevealMap | Cheat::Invincible => false,
+            Cheat::FastBuild
+            | Cheat::NoSupplyLimit
+            | Cheat::NoTechRequirements
+            | Cheat::UnlimitedEnergy => true,
+        }
+    }
+}
+
+/// The time the clock says `frames` into the game.
+fn clock_text(frames: u32) -> String {
+    // A frame of game time is 42 ms.
+    let seconds = u64::from(frames) * 42 / 1000;
+    format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
 /// Where the game is.
 #[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
 pub enum Mode {
-    /// On the setup, held still at 0:00.
+    /// On the setup, held still.
     #[default]
     Setup,
     /// Run on from the setup, paused or not.
@@ -165,17 +188,28 @@ pub enum SandboxCommand {
         cheat: Cheat,
         on: bool,
     },
-    /// Set one player's minerals and gas.
-    SetResources {
+    /// Add this much to one player's minerals and to their gas.
+    AddResources {
         player: u8,
-        minerals: u32,
-        gas: u32,
+        amount: u32,
+    },
+    /// Put one player's minerals and gas back to what they started the game with.
+    ResetResources {
+        player: u8,
     },
     /// Give one player this much of an upgrade or a technology.
     SetResearch {
         player: u8,
         research: Research,
         level: u8,
+    },
+    /// Give one player every upgrade and technology of all three races at its highest level.
+    MaxOutResearch {
+        player: u8,
+    },
+    /// Put one player's upgrades and technologies back to what they started the game with.
+    ResetResearch {
+        player: u8,
     },
     /// Make `count` units of `unit_id` for player `owner` around the map pixel `at`. Buildings are
     /// left out where the game's own rules allow none, unless they go `anywhere`.
@@ -186,10 +220,20 @@ pub enum SandboxCommand {
         at: (i32, i32),
         anywhere: bool,
     },
+    /// Remove the unit with this id (see [`MapUnitView::id`]).
+    Remove(u32),
     /// Remove the units the local player has selected.
     RemoveSelection,
     /// Set the selected units' health to this percent of their most.
     SetSelectionHealth(u8),
+    /// Set the selected casters' energy to this percent of their most.
+    SetSelectionEnergy(u8),
+    /// Set what the selected mineral fields and geysers hold.
+    SetSelectionResources(u16),
+    /// Give the selected units to player `to`.
+    GiveSelection {
+        to: u8,
+    },
     /// Close the game.
     Leave,
 }
@@ -215,79 +259,38 @@ pub struct PlayerView {
     pub race: Option<SpawnRace>,
     /// Whether this is the person playing.
     pub you: bool,
-    /// Whether this is a computer whose AI is off.
-    pub ai_off: bool,
     pub minerals: u32,
     pub gas: u32,
     pub research: ResearchState,
 }
 
-/// What a unit is doing, as the order a player would have given it.
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
-pub enum OrderView {
-    Idle,
-    /// An order that is none of the others: training, building, casting.
-    Busy,
-    Move {
-        x: i32,
-        y: i32,
-    },
-    AttackMove {
-        x: i32,
-        y: i32,
-    },
-    Patrol {
-        x: i32,
-        y: i32,
-    },
-    Hold,
-    Attack,
-    GatherMinerals,
-    GatherGas,
-}
-
-impl OrderView {
-    fn text(self) -> String {
-        match self {
-            OrderView::Idle => tr!("sandbox.orderIdle", "Idle"),
-            OrderView::Busy => tr!("sandbox.orderBusy", "Busy"),
-            OrderView::Move { x, y } => {
-                tr!("sandbox.orderMove", "Move to ({{x}}, {{y}})", x = x, y = y)
-            }
-            OrderView::AttackMove { x, y } => tr!(
-                "sandbox.orderAttackMove",
-                "Attack-move to ({{x}}, {{y}})",
-                x = x,
-                y = y
-            ),
-            OrderView::Patrol { x, y } => tr!(
-                "sandbox.orderPatrol",
-                "Patrol to ({{x}}, {{y}})",
-                x = x,
-                y = y
-            ),
-            OrderView::Hold => tr!("sandbox.orderHold", "Hold position"),
-            OrderView::Attack => tr!("sandbox.orderAttack", "Attacking a unit"),
-            OrderView::GatherMinerals => tr!("sandbox.orderGatherMinerals", "Gathering minerals"),
-            OrderView::GatherGas => tr!("sandbox.orderGatherGas", "Gathering gas"),
-        }
-    }
-}
-
 /// The units the local player has selected.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SelectionView {
     pub count: usize,
-    /// The name of their kind, when they are all of one.
-    pub name: Option<String>,
-    pub icon: Option<ProductionIcon>,
+    /// The kinds they are of, by unit id, and how many there are of each.
+    pub kinds: Vec<(u16, u8)>,
     pub owner: u8,
     /// Their hit points together, and the most they can have together, in whole points: none for the
     /// map's minerals and gas.
     pub hit_points: u32,
     pub max_hit_points: u32,
-    /// What the first of them is doing.
-    pub order: Option<OrderView>,
+    /// The energy the casters among them have together and the most they can have, in whole points,
+    /// or `None` with no caster among them.
+    pub energy: Option<(u32, u32)>,
+    /// What is left in the first of them, for mineral fields and geysers.
+    pub resources: Option<u32>,
+}
+
+/// A unit on the map the remover can take off it.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct MapUnitView {
+    /// What the host tells it by.
+    pub id: u32,
+    /// The left, top, right and bottom map pixels of its box.
+    pub area: [i32; 4],
+    /// Whether it is a mineral field or a geyser nobody has built on.
+    pub is_resource: bool,
 }
 
 /// The part of the map the overlay is drawn over.
@@ -323,8 +326,10 @@ impl MapWindow {
 #[derive(Clone)]
 pub struct SandboxView {
     pub mode: Mode,
-    /// How many frames the game has run on from the setup.
+    /// How many frames into the game it is.
     pub clock: u32,
+    /// How many frames into the game its setup is, which is where it goes back to.
+    pub setup_clock: u32,
     /// Whether going back to the setup would drop something changed since.
     pub edited: bool,
     pub paused: bool,
@@ -337,12 +342,15 @@ pub struct SandboxView {
     pub cheats: Vec<(Cheat, bool)>,
     pub can_spawn: bool,
     pub can_remove: bool,
+    pub can_give: bool,
     /// The game's players, the person first.
     pub players: Vec<PlayerView>,
     /// The names and icons of the units the palette lists that the host could read.
     pub units: Vec<SpawnUnitView>,
     pub selection: Option<SelectionView>,
-    pub map_name: String,
+    /// The units the remover can take off the map, which are only asked for while it is in hand
+    /// (see [`SandboxUi::is_removing`]).
+    pub units_on_map: Vec<MapUnitView>,
     pub map_window: MapWindow,
     /// The map's size, in map pixels.
     pub map_size: (u32, u32),
@@ -358,6 +366,7 @@ impl Default for SandboxView {
         SandboxView {
             mode: Mode::Setup,
             clock: 0,
+            setup_clock: 0,
             edited: false,
             paused: true,
             speed: 2,
@@ -366,10 +375,11 @@ impl Default for SandboxView {
             cheats: Vec::new(),
             can_spawn: true,
             can_remove: true,
+            can_give: true,
             players: Vec::new(),
             units: Vec::new(),
             selection: None,
-            map_name: String::new(),
+            units_on_map: Vec::new(),
             map_window: MapWindow {
                 origin: (0, 0),
                 points_per_pixel: 2.25,
@@ -387,6 +397,11 @@ impl SandboxView {
         self.mode == Mode::Run && self.state_unavailable.is_none()
     }
 
+    /// The time the clock says on the setup.
+    pub(crate) fn setup_time(&self) -> String {
+        clock_text(self.setup_clock)
+    }
+
     fn unit(&self, unit_id: u16) -> Option<&SpawnUnitView> {
         self.units.iter().find(|unit| unit.unit_id == unit_id)
     }
@@ -399,9 +414,15 @@ impl SandboxView {
         self.players.iter().find(|player| player.you)
     }
 
-    /// The name the controls give player `id`.
-    fn player_name(&self, id: u8) -> String {
+    /// Everyone in the game but the person.
+    fn enemies(&self) -> impl Iterator<Item = &PlayerView> {
+        self.players.iter().filter(|player| !player.you)
+    }
+
+    /// What the controls call player `id` as the owner of something.
+    fn owner_label(&self, id: u8) -> String {
         match self.player(id) {
+            Some(player) if player.you => tr!("sandbox.you", "You"),
             Some(player) => player.name.clone(),
             None if id == NEUTRAL_PLAYER => tr!("sandbox.ownerNeutral", "Neutral"),
             None => tr!("sandbox.ownerPlayer", "Player {{id}}", id = id + 1),
@@ -425,27 +446,40 @@ struct Toast {
 /// How long a notice stays, in seconds.
 const TOAST_SECS: f64 = 2.5;
 
+/// What a press on the map uses.
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum Hand {
+    /// A unit to place, as many at once as the palette counts.
+    Unit(u16),
+    /// Units of several kinds to place together, and how many there are of each.
+    Copies(Vec<(u16, u8)>),
+    /// The remover, which takes units off the map.
+    Remover,
+}
+
 /// The controls' own state, which the shell keeps across frames.
 #[derive(Default)]
 pub struct SandboxUi {
     hidden: bool,
     palette: Palette,
-    /// Whether the panel is open on the cheats.
+    /// What is in hand, which is what the map is for while something is.
+    hand: Option<Hand>,
+    removal: RemovalUi,
     cheats_open: bool,
-    /// What hangs open under the bar.
-    menu: Option<BarMenu>,
+    cheats: CheatsUi,
+    /// The menu that hangs open.
+    menu: Option<Menu>,
     toast: Option<Toast>,
     /// Commands asked for since the last frame by keys and menus, which the next frame sends.
     pub(crate) pending: Vec<SandboxCommand>,
     /// What the last frame was told, which keys pressed between frames act on.
     paused: bool,
+    can_spawn: bool,
     can_remove: bool,
     can_go_back: bool,
     /// Whether the moment reached was asked to be made the setup, whose notice goes up once the
     /// game stands on it.
     restart_point_asked: bool,
-    /// What the settings keep of their own.
-    settings: settings::SettingsUi,
 }
 
 /// What a frame of the controls produced.
@@ -464,34 +498,55 @@ impl SandboxUi {
         self.pending.push(command);
     }
 
-    /// Hides the controls, or shows them again.
-    pub fn toggle_hidden(&mut self) {
-        self.hidden = !self.hidden;
-        if self.hidden {
-            self.palette.unit = None;
-            self.menu = None;
-        }
+    /// Hides the controls, letting go of whatever is in hand.
+    pub fn hide(&mut self) {
+        self.hidden = true;
+        self.menu = None;
+        self.let_go();
+    }
+
+    /// Brings the controls back.
+    pub fn show(&mut self) {
+        self.hidden = false;
     }
 
     pub fn is_hidden(&self) -> bool {
         self.hidden
     }
 
-    /// Pauses the game, or resumes it, as the Pause key does.
+    /// Does what `key` does, returning whether it is one of the controls' own. With the controls
+    /// hidden the game still pauses and restarts, and what opens a panel brings them back.
+    pub fn key_pressed(&mut self, key: Key) -> bool {
+        match key {
+            Key::F6 => self.toggle_paused(),
+            Key::F7 => {
+                if self.can_go_back {
+                    self.issue(SandboxCommand::Restart);
+                }
+            }
+            Key::F8 => {
+                let out = self.hidden || !self.palette.is_out();
+                self.show();
+                self.set_palette_out(out && self.can_spawn);
+            }
+            Key::F9 => {
+                let open = self.hidden || !self.cheats_open;
+                self.show();
+                self.show_cheats(open);
+            }
+            Key::Delete => return self.remove_selection(),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Pauses the game, or resumes it.
     pub fn toggle_paused(&mut self) {
         self.issue(SandboxCommand::SetPaused(!self.paused));
     }
 
-    /// Goes back to the setup, where there is one to go back to, as [`RESTART_KEY`] does: with the
-    /// controls hidden as well.
-    pub fn restart_key(&mut self) {
-        if self.can_go_back {
-            self.issue(SandboxCommand::Restart);
-        }
-    }
-
-    /// Removes the local player's selected units, as Delete does, returning whether it could.
-    pub fn remove_selection(&mut self) -> bool {
+    /// Removes the local player's selected units, returning whether it could.
+    fn remove_selection(&mut self) -> bool {
         if !self.can_remove || self.hidden {
             return false;
         }
@@ -499,8 +554,8 @@ impl SandboxUi {
         true
     }
 
-    /// Lets go of whatever `Esc` lets go of first: what hangs open under the bar, then the unit in
-    /// hand, then the cheats. Returns whether there was anything.
+    /// Lets go of whatever `Esc` lets go of first: the menu that hangs open, then what is in hand,
+    /// then the cheats, then the palette. Returns whether there was anything.
     pub fn escape(&mut self) -> bool {
         if self.menu.take().is_some() {
             return true;
@@ -508,64 +563,119 @@ impl SandboxUi {
         if self.hidden {
             return false;
         }
-        if self.palette.unit.take().is_some() {
+        if self.hand.is_some() {
+            self.let_go();
             return true;
         }
-        std::mem::take(&mut self.cheats_open)
+        if std::mem::take(&mut self.cheats_open) {
+            return true;
+        }
+        let out = self.palette.is_out();
+        self.palette.set_out(false);
+        out
     }
 
-    /// Opens the panel on the cheats, or closes it.
+    /// Takes `hand` in hand, instead of whatever was.
+    fn hold(&mut self, hand: Hand) {
+        self.let_go();
+        self.menu = None;
+        self.hand = Some(hand);
+    }
+
+    /// Lets go of whatever is in hand.
+    fn let_go(&mut self) {
+        self.hand = None;
+        self.removal.cancel();
+    }
+
+    /// Opens the cheats, or closes them.
     pub fn show_cheats(&mut self, open: bool) {
         self.cheats_open = open;
         self.menu = None;
     }
 
     /// Takes `count` of a unit in hand to place, as a click on its tile would, the palette listing
-    /// its race, or with `None` lets go of the one in hand.
+    /// it, or with `None` lets go of what is in hand.
     pub fn take_in_hand(&mut self, unit: Option<(u16, u8)>) {
-        self.palette.unit = unit.map(|x| x.0);
         let Some((unit_id, count)) = unit else {
+            self.let_go();
             return;
         };
-        self.palette.race = SpawnRace::ALL.into_iter().find(|&race| {
-            [false, true]
-                .into_iter()
-                .any(|buildings| palette::roster(race, buildings).contains(&unit_id))
-        });
-        self.palette.count = PLACE_COUNTS
-            .iter()
-            .position(|&x| x >= count)
-            .unwrap_or(PLACE_COUNTS.len() - 1);
+        self.palette.list(unit_id);
+        self.palette.set_count(count);
+        self.hold(Hand::Unit(unit_id));
+    }
+
+    /// Takes the remover in hand, as a click on it would.
+    pub fn take_remover(&mut self) {
+        self.hold(Hand::Remover);
+    }
+
+    /// Whether the remover is in hand, which is when the host has to say what is on the map (see
+    /// [`SandboxView::units_on_map`]).
+    pub fn is_removing(&self) -> bool {
+        !self.hidden && self.hand == Some(Hand::Remover)
     }
 
     /// Opens the bar's menu of what is needed now and then, as a click on it would.
     pub fn open_more(&mut self) {
-        self.menu = Some(BarMenu::More);
+        self.menu = Some(Menu::More);
     }
 
-    /// Puts the unit palette out, or away.
+    /// Opens the menu of whom to give the units selected to, as a click on it would.
+    pub fn open_give(&mut self) {
+        self.menu = Some(Menu::GiveTo);
+    }
+
+    /// Puts the unit palette out, or away with whatever was in hand to place.
     pub fn set_palette_out(&mut self, out: bool) {
         self.palette.set_out(out);
+        self.menu = None;
+        if !out && self.hand != Some(Hand::Remover) {
+            self.let_go();
+        }
     }
 
-    /// Lists a player's upgrades of `race` in the settings, as opening them there would.
-    pub fn show_research(&mut self, player: u8, race: SpawnRace) {
+    /// Has the palette make units for player `owner`, whose race it lists.
+    pub fn place_for(&mut self, owner: u8, view: &SandboxView) {
+        match view.player(owner) {
+            Some(player) if player.you => self.palette.pick_side(Side::You),
+            Some(_) => self.palette.pick_enemy(owner),
+            None => self.palette.pick_side(Side::Neutral),
+        }
+    }
+
+    /// Lists a player's upgrades of `race` in the cheats, as opening them there would.
+    pub fn show_research(&mut self, player: u8, you: bool, race: SpawnRace) {
         self.show_cheats(true);
-        self.settings.research = Some((player, race));
+        self.cheats.show_research(player, you, race);
+    }
+
+    /// Has the cheats be on all the enemies at once.
+    pub fn show_all_enemies(&mut self) {
+        self.show_cheats(true);
+        self.cheats.show_all_enemies();
     }
 
     /// The race whose upgrades are listed, which is when the host has to say what they are.
     pub fn research_race(&self) -> Option<SpawnRace> {
-        let research = self.settings.research?;
-        (self.cheats_open && !self.hidden).then_some(research.1)
+        self.cheats
+            .listed
+            .filter(|_| self.cheats_open && !self.hidden)
     }
 
     fn remember(&mut self, view: &SandboxView) {
         self.paused = view.paused;
+        self.can_spawn = view.can_spawn;
         self.can_remove = view.can_remove;
         self.can_go_back = view.can_go_back();
-        if !view.can_spawn {
-            self.palette.unit = None;
+        self.cheats.note_listed(view);
+        let can = match self.hand {
+            Some(Hand::Remover) => view.can_remove,
+            _ => view.can_spawn,
+        };
+        if !can {
+            self.let_go();
         }
         if self.restart_point_asked && view.mode == Mode::Setup {
             self.restart_point_asked = false;
@@ -589,8 +699,9 @@ impl SandboxUi {
         let screen = ctx.viewport_rect();
         let layout = BarLayout::for_screen(screen);
         if self.hidden {
-            out.hit_rects
-                .push(bar::hidden_bar(ctx, layout.origin, &mut self.hidden));
+            let (rect, clicked) = bar::hidden_bar(ctx, layout.origin);
+            out.hit_rects.push(rect);
+            self.hidden = !clicked;
             self.toast = None;
             out.commands = std::mem::take(&mut self.pending);
             return out;
@@ -601,29 +712,37 @@ impl SandboxUi {
         out.hit_rects
             .extend(self.bar_menu(ctx, view, &bar, &mut asked));
         let top = bar.bar.bottom() + UNDER_BAR_GAP;
-        let mut toast_left = bar.bar.left();
-        if view.can_spawn && self.palette.is_out() {
-            let palette = self.draw_palette(ctx, view, screen, top, minimap);
-            toast_left = palette.right() + UNDER_BAR_GAP;
-            out.hit_rects.push(palette);
-            out.wheel_rects.push(palette);
-        }
-        if let Some(panel) = inspector::draw(ctx, self, view, screen, &mut asked) {
+        let palette = (view.can_spawn && self.palette.is_out())
+            .then(|| self.draw_palette(ctx, view, screen, top, minimap));
+        let cheats = self
+            .cheats_open
+            .then(|| cheats::draw(ctx, self, view, screen, top, &mut asked));
+        for panel in palette.into_iter().chain(cheats) {
             out.hit_rects.push(panel);
             out.wheel_rects.push(panel);
         }
-        if let Some(unit_id) = self.palette.unit {
-            let outcome = map::armed_layer(ctx, view, &mut self.palette, unit_id);
+        // What changes the units selected goes with what places them, so that selecting units puts
+        // nothing up while the game is only played.
+        if let (Some(palette), Some(selection)) = (palette, &view.selection) {
+            let room = strip::strip_room(screen, palette.right(), cheats.map(|x| x.left()));
+            let strip = self.draw_strip(ctx, view, selection, room, &mut asked);
+            out.hit_rects.extend(strip);
+        } else if self.menu == Some(Menu::GiveTo) {
+            self.menu = None;
+        }
+        if let Some(hand) = self.hand.clone() {
+            let outcome = match &hand {
+                Hand::Remover => removal::removing_layer(ctx, view, &mut self.removal),
+                _ => map::placing_layer(ctx, view, &mut self.palette, &hand),
+            };
             out.hit_rects.push(outcome.hit_rect);
             out.wheel_rects.push(outcome.hit_rect);
-            if !outcome.commands.is_empty() {
-                self.palette.note_placed(unit_id);
-            }
             asked.extend(outcome.commands);
             if outcome.disarm {
-                self.palette.unit = None;
+                self.let_go();
             }
         }
+        let toast_left = palette.map_or(bar.bar.left(), |x| x.right() + UNDER_BAR_GAP);
         self.draw_toast(ctx, pos2(toast_left, top));
         self.pending.append(&mut asked);
         out.commands = std::mem::take(&mut self.pending);

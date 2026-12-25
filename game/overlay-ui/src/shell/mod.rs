@@ -677,19 +677,8 @@ impl Shell {
             }
             return false;
         }
-        // The key that restarts a sandbox game is never the game's there, whatever is up and whether
-        // or not there is a moment to go back to: it is also what switches the game's graphics,
-        // which it would change instead.
-        if key == Key::F5 && self.host.sandbox && self.host.game_started {
-            if self.sandbox_keys_active() && modifiers.is_none() {
-                self.sandbox.restart_key();
-            }
+        if modifiers.is_none() && self.sandbox_keys_active() && self.sandbox.key_pressed(key) {
             return true;
-        }
-        // A sandbox game removes the player's selected units on the key their own computers
-        // delete things with.
-        if key == Key::Delete && modifiers.is_none() && self.sandbox_keys_active() {
-            return self.sandbox.remove_selection();
         }
         if !self.hotkeys_active() {
             return false;
@@ -718,15 +707,6 @@ impl Shell {
         true
     }
 
-    /// Hides a sandbox game's controls, or shows them again, returning whether it did.
-    pub fn sandbox_hide_key(&mut self) -> bool {
-        if !self.host.sandbox || !self.host.game_started {
-            return false;
-        }
-        self.sandbox.toggle_hidden();
-        true
-    }
-
     /// Whether a sandbox game's controls are hidden.
     pub fn sandbox_hidden(&self) -> bool {
         self.host.sandbox && self.sandbox.is_hidden()
@@ -736,6 +716,12 @@ impl Shell {
     /// what they are (see [`SandboxView::research`]).
     pub fn sandbox_research_race(&self) -> Option<crate::sandbox::SpawnRace> {
         self.sandbox.research_race().filter(|_| self.host.sandbox)
+    }
+
+    /// Whether a sandbox game's remover is in hand, which is when the host has to say what is on the
+    /// map (see [`SandboxView::units_on_map`]).
+    pub fn sandbox_removing(&self) -> bool {
+        self.host.sandbox && self.sandbox.is_removing()
     }
 
     /// Whether a sandbox game's own keys are the shell's: nothing of ours or of the game's is up to
@@ -2009,33 +1995,23 @@ mod tests {
     #[test]
     fn sandbox_keys_are_the_sandboxs_only_with_nothing_else_up() {
         let mut shell = sandbox_shell();
+        const KEYS: [Key; 4] = [Key::F6, Key::F7, Key::F8, Key::F9];
+        let taken = |shell: &mut Shell| KEYS.map(|key| shell.key_pressed(key, Modifiers::NONE));
         assert!(shell.sandbox_pause_key());
-        assert!(shell.sandbox_hide_key());
-        assert!(shell.sandbox.is_hidden());
+        assert_eq!(taken(&mut shell), [true; 4]);
         shell.open_modal(ModalId::GameMenu);
         assert!(!shell.sandbox_pause_key());
+        assert_eq!(taken(&mut shell), [false; 4]);
         let mut playing = playing_shell();
         assert!(!playing.sandbox_pause_key());
-        assert!(!playing.sandbox_hide_key());
+        assert_eq!(taken(&mut playing), [false; 4]);
         assert!(!playing.key_pressed(Key::Delete, Modifiers::NONE));
     }
 
     #[test]
-    fn the_key_that_restarts_a_sandbox_never_reaches_the_game() {
-        let taken = |shell: &mut Shell| {
-            [Modifiers::NONE, Modifiers::SHIFT]
-                .into_iter()
-                .all(|modifiers| shell.key_pressed(Key::F5, modifiers))
-        };
-        // Before a frame has said what there is to run, with the controls hidden, and under a menu.
+    fn the_key_that_switches_the_games_graphics_stays_the_games_in_a_sandbox() {
         let mut shell = sandbox_shell();
-        assert!(taken(&mut shell));
-        assert!(shell.sandbox_hide_key());
-        assert!(taken(&mut shell));
-        shell.open_modal(ModalId::GameMenu);
-        assert!(taken(&mut shell));
+        assert!(!shell.key_pressed(Key::F5, Modifiers::NONE));
         assert_eq!(shell.sandbox.pending, []);
-        let mut playing = playing_shell();
-        assert!(!playing.key_pressed(Key::F5, Modifiers::NONE));
     }
 }

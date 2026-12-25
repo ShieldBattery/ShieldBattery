@@ -1353,6 +1353,12 @@ impl<'e> Analysis<'e> {
         self.0.kill_unit()
     }
 
+    /// `give_unit(unit, player)`, which the Give Units trigger action runs for each unit it gives;
+    /// cdecl on 32-bit.
+    pub fn give_unit(&mut self) -> Option<VirtualAddress> {
+        self.0.give_unit()
+    }
+
     /// `unit_apply_speed_upgrades(this = unit)`: sets the unit's speed and cooldown upgrade flags by
     /// its player's upgrades, then its speed by those.
     pub fn unit_apply_speed_upgrades(&mut self) -> Option<VirtualAddress> {

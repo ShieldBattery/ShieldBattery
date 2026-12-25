@@ -1,17 +1,18 @@
 //! Where a sandbox game is: standing on its setup, or run on from it.
 //!
-//! A sandbox game has one clock. At 0:00 stands the setup, the position the game goes back to: how
-//! the map started, or the moment the person made the setup since. The game runs from it as it
-//! starts, and the person changes the world while it runs or while it is paused.
+//! A sandbox game has one clock, which says how far into the game it is. The game goes back to its
+//! setup: how the map started, at 0:00, or the moment the person made the setup since, at the time
+//! the clock said then. The game runs from it as it starts, and the person changes the world while
+//! it runs or while it is paused.
 //!
 //! What they do then belongs to that moment: Restart puts the setup back as it was when the game
 //! ran from it ([`super::state`]), going on running from it if the game was running, or standing on
 //! it if it was paused. On the setup the world is held still, and everything done to it there
 //! (placing and removing units, setting each player's resources, ordering units of any player, see
 //! [`super::control`]) changes the position the game runs from next. Starting from here makes the
-//! moment the game has reached the setup, at 0:00 from then on.
+//! moment the game has reached the setup.
 //!
-//! A game that can't keep its state (a map with EUD triggers) has no way back to 0:00: it runs and
+//! A game that can't keep its state (a map with EUD triggers) has no way back to its setup: it runs and
 //! pauses, and the position it is in is the only one it has.
 
 use parking_lot::Mutex;
@@ -21,7 +22,7 @@ use crate::bw_scr::BwScr;
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum Mode {
-    /// The world stands on the setup, at 0:00.
+    /// The world stands on the setup.
     Setup,
     /// The game has run on from the setup, and runs or is paused partway.
     Run,
@@ -40,6 +41,8 @@ enum Started {
 struct ModeState {
     mode: Mode,
     started: Started,
+    /// What the clock says on the setup, in frames.
+    setup_clock: u32,
     /// The frame count the game ran from the setup at.
     run_from: u32,
     /// Whether the person changed the world since it ran from the setup, which Restart would drop.
@@ -51,8 +54,17 @@ impl ModeState {
         ModeState {
             mode: Mode::Setup,
             started: Started::No,
+            setup_clock: 0,
             run_from: 0,
             edited: false,
+        }
+    }
+
+    /// What the clock says at frame count `frame`, in frames.
+    fn clock_at(&self, frame: u32) -> u32 {
+        match self.mode {
+            Mode::Run => self.setup_clock + frame.saturating_sub(self.run_from),
+            Mode::Setup => self.setup_clock,
         }
     }
 }
@@ -70,13 +82,19 @@ fn set(mode: Mode) {
     }
 }
 
-/// How many frames the game has run on from the setup, at frame count `frame`.
+/// How many frames into the game it is, at frame count `frame`.
 pub(super) fn clock_at(frame: u32) -> u32 {
-    let state = MODE.lock();
-    match state.mode {
-        Mode::Run => frame.saturating_sub(state.run_from),
-        Mode::Setup => 0,
-    }
+    MODE.lock().clock_at(frame)
+}
+
+/// How many frames into the game its setup is.
+pub(super) fn setup_clock() -> u32 {
+    MODE.lock().setup_clock
+}
+
+/// How many frames into the game it is now.
+unsafe fn clock(bw: &BwScr) -> u32 {
+    clock_at(unsafe { bw.rollback_frame_count() }.unwrap_or(0))
 }
 
 /// Notes that the person changed the world: once the game has run on from the setup, going back to
@@ -115,7 +133,7 @@ pub(super) unsafe fn start_if_due(bw: &BwScr) {
     }
 }
 
-/// Takes the game off 0:00, keeping the setup to come back to, still paused if it is: from here on
+/// Takes the game off its setup, keeping the setup to come back to, still paused if it is: from here on
 /// it is to run, or to step. Does nothing where the game has run on from it already.
 pub(super) unsafe fn leave_setup(bw: &BwScr) {
     if mode() != Mode::Setup {
@@ -153,14 +171,20 @@ pub(super) unsafe fn back_to_setup(bw: &BwScr) {
             debug!("Sandbox: back to the setup: none is kept; paused where the game is");
             return;
         }
+        let reached = clock(bw);
         let restored = state::restore(bw);
         if restored {
             keep_wanted_cheat_flags(bw);
             reveal::after_restore(bw);
         }
-        // Where it couldn't be put back, the moment reached is all there is to stand on.
         set(Mode::Setup);
-        MODE.lock().edited = false;
+        let mut state = MODE.lock();
+        state.edited = false;
+        if !restored {
+            // The moment reached is all there is to stand on.
+            state.setup_clock = reached;
+        }
+        drop(state);
         debug!("Sandbox: back to the setup, put back: {restored}");
     }
 }
@@ -195,6 +219,8 @@ pub(super) unsafe fn start_from_here(bw: &BwScr) {
             warn!("Sandbox: start from here: the moment reached couldn't be kept");
             return;
         }
+        let reached = clock(bw);
+        MODE.lock().setup_clock = reached;
         back_to_setup(bw);
     }
 }
@@ -202,4 +228,24 @@ pub(super) unsafe fn start_from_here(bw: &BwScr) {
 /// Puts a new game on its setup.
 pub(super) fn reset_for_game_init() {
     *MODE.lock() = ModeState::new();
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn the_clock_goes_on_from_what_it_said_on_the_setup() {
+        let mut state = ModeState::new();
+        assert_eq!(state.clock_at(40), 0);
+        state.mode = Mode::Run;
+        state.run_from = 40;
+        assert_eq!(state.clock_at(140), 100);
+        state.mode = Mode::Setup;
+        state.setup_clock = 100;
+        assert_eq!(state.clock_at(140), 100);
+        state.mode = Mode::Run;
+        state.run_from = 140;
+        assert_eq!(state.clock_at(165), 125);
+    }
 }
