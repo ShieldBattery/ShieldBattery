@@ -169,7 +169,8 @@ async fn load_session(
     let exists =
         refresh_session_expiration(&mut redis, claims.user_id, &claims.session_id, session_ttl)
             .await
-            .map_err(|_err| {
+            .map_err(|e| {
+                error!("error checking session existence in Redis: {e:?}");
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "Could not check session existence in Redis",

@@ -1,10 +1,16 @@
 use crate::pubsub::PublishedMessage;
 use color_eyre::Result;
 use color_eyre::eyre::WrapErr;
-use deadpool_redis::redis::AsyncCommands;
-use deadpool_redis::{Config, Connection, Pool, Runtime};
+use deadpool_redis::redis::{AsyncCommands, AsyncConnectionConfig};
+use deadpool_redis::{Connection, Manager, Pool, Runtime};
+use std::time::Duration;
 
 const PUBLISH_FAILURES: &str = "redis_publish_failures_total";
+
+/// How long to wait for Redis to answer a command. Every authenticated request needs an answer, so
+/// giving up turns a short Redis stall (e.g. a slow disk write) into failed requests. The client's
+/// own default of 500ms is short enough for that to happen.
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Registers metric descriptions (the HELP/TYPE text on `/metrics`). Safe to call once at startup;
 /// recording a metric without describing it still works, this just produces nicer output.
@@ -25,8 +31,12 @@ impl RedisPool {
     /// Creates a new pool of connections to the Redis server at the given URL (e.g.
     /// `redis://host:port`).
     pub fn new(url: &str) -> Result<Self> {
-        let pool = Config::from_url(url)
-            .create_pool(Some(Runtime::Tokio1))
+        let config = AsyncConnectionConfig::new().set_response_timeout(Some(RESPONSE_TIMEOUT));
+        let manager =
+            Manager::new_with_config(url, config).wrap_err("Failed to create Redis client")?;
+        let pool = Pool::builder(manager)
+            .runtime(Runtime::Tokio1)
+            .build()
             .wrap_err("Failed to create Redis connection pool")?;
         Ok(Self(pool))
     }
