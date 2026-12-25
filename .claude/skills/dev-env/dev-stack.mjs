@@ -32,7 +32,8 @@ const HELP = `usage: node .claude/skills/dev-env/dev-stack.mjs <command> [args]
 
 commands:
   status [--json]                 each service's listener, pid, start time, owner (dev-stack or
-                                  external), HTTP health and staleness; Docker; pending migrations
+                                  external), HTTP health and staleness; Docker; pending
+                                  migrations; whether the webhook funnel is up, if one is needed
   start [node] [rust] [renderer]  default: node rust. Starts Docker containers if stopped, applies
         [--timeout <s>]           pending migrations, then starts each service whose port is free
                                   and waits until it is healthy (renderer: Vite pre-bundled and
@@ -246,6 +247,37 @@ function runMigrations() {
   if (r.status !== 0) throw new Error('migrations failed')
 }
 
+// ---- Webhook funnel ----
+
+/**
+ * Whether the Tailscale funnel that a remote coordinator's webhooks arrive through is up, or null
+ * when the coordinator is local (or not configured) and none is needed. Only looked at, never
+ * started here: it makes this machine publicly reachable.
+ */
+function funnelStatus() {
+  const coordinator = E.SB_RP2_COORDINATOR_URL
+  if (!coordinator || /127\.0\.0\.1|localhost|\[::1\]/.test(coordinator)) return null
+  const res = spawnSync('tailscale', ['funnel', 'status', '--json'], {
+    encoding: 'utf8',
+    timeout: 5000,
+  })
+  if (res.error || res.status !== 0) {
+    return { coordinator, up: false, error: res.error?.message ?? res.stderr.trim() }
+  }
+  return { coordinator, up: funnelServes(JSON.parse(res.stdout || '{}'), SERVICES.node.port) }
+}
+
+/** Whether a Tailscale serve config exposes a local port publicly. */
+function funnelServes(config, port) {
+  // A funnel run in the foreground, as tools/dev-funnel.mjs does, has a config of its own.
+  if (Object.values(config.Foreground ?? {}).some(c => funnelServes(c, port))) return true
+  return Object.entries(config.Web ?? {}).some(
+    ([host, { Handlers }]) =>
+      config.AllowFunnel?.[host] &&
+      Object.values(Handlers ?? {}).some(h => h.Proxy && new URL(h.Proxy).port === String(port)),
+  )
+}
+
 // ---- Status ----
 
 async function status(json) {
@@ -284,8 +316,9 @@ async function status(json) {
   }
   const docker = containerStates()
   const migrations = docker.error ? { error: 'docker unavailable' } : migrationStatus()
+  const funnel = funnelStatus()
   if (json) {
-    log(JSON.stringify({ services: rows, docker, migrations, stateDir: STATE_DIR }, null, 2))
+    log(JSON.stringify({ services: rows, docker, migrations, funnel, stateDir: STATE_DIR }, null, 2))
     return 0
   }
   if (docker.error) {
@@ -319,6 +352,14 @@ async function status(json) {
     else log(`          log: ${r.log}`)
     if (r.note) log(`          note: ${r.note}`)
     for (const s of r.stale) log(`          WARNING stale: ${s}`)
+  }
+  if (funnel?.up) log('funnel    up')
+  else if (funnel) {
+    log(
+      `funnel    down${funnel.error ? `  (${funnel.error})` : ''}: webhooks from ${funnel.coordinator} ` +
+        "can't arrive, so games between humans don't settle and their stats and replays are refused",
+    )
+    log('          `node tools/dev-funnel.mjs` starts it; it opens a public tunnel, so ask first')
   }
   if (env.borrowed) log(`(.env borrowed from ${env.file})`)
   return 0

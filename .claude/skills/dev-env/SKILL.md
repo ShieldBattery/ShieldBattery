@@ -116,12 +116,13 @@ a test account has been left in another language. `claude-N` lines up with app i
 When `SB_RP2_COORDINATOR_URL` in `.env` names a non-loopback coordinator (e.g. staging), that
 coordinator delivers game-event webhooks (relay-reported results, session-closed) to this machine
 through a Tailscale funnel, `node tools/dev-funnel.mjs`. The developer's `local-dev` runs it as one of
-its panes, so check whether it is already up before worrying about it. It no-ops when the coordinator
-is loopback.
+its panes; `dev-stack.mjs status` says whether it is up. dev-stack never starts it, because it makes
+this machine publicly reachable. It no-ops when the coordinator is loopback.
 
 - **Who needs it:** games between two or more humans against the remote coordinator. A single human
   against computers, and replays, have been running fine without it.
-- **What its absence looks like:** no local errors. Results hang unreconciled or void, and the
+- **What its absence looks like:** the server never hears that the game started, so it answers the
+  game's stats and replay uploads with `409 NotLoaded`. Results hang unreconciled or void, and the
   accounts can stay "in a game" on the server, so their next lobby or queue attempt fails with
   `409 AlreadyInActivity`. Restarting the Node server (`restart node`) clears the stuck accounts.
 - **Starting it yourself may be refused.** It opens a public tunnel to this machine, which the
