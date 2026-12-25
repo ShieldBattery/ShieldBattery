@@ -429,7 +429,10 @@ pub(super) fn draw_modal(
         }
         ModalId::GameMenu => {
             let sandbox = host.sandbox.then(|| SandboxMenu {
-                can_go_back: views.sandbox.is_some_and(|view| view.can_go_back()),
+                back_to: views
+                    .sandbox
+                    .filter(|view| view.can_go_back())
+                    .map(|view| view.setup_time()),
             });
             let dialog = render_game_menu(
                 ctx,

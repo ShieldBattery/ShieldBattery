@@ -86,10 +86,10 @@ pub struct GameMenuOutcome {
 
 /// What the menu offers in a sandbox game, in place of what only a game with other players in it
 /// has: no alliances, no objectives, and once it has run on, the way back to its setup.
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SandboxMenu {
-    /// Whether the game has run on from its setup and can go back to it.
-    pub can_go_back: bool,
+    /// The time the clock says on the setup, once the game has run on from it and can go back.
+    pub back_to: Option<String>,
 }
 
 /// Draws the in-game menu over the game.
@@ -217,7 +217,7 @@ fn draw_actions(ui: &mut Ui, playing: bool, pause: Option<PauseControl>) -> Game
     outcome
 }
 
-/// A sandbox game's stack: Options, pausing, back to 0:00, leaving at once, and the way back to the
+/// A sandbox game's stack: Options, pausing, back to the setup, leaving at once, and the way back to the
 /// game, in the order a game's own menu would have them.
 fn draw_sandbox_actions(
     ui: &mut Ui,
@@ -249,12 +249,12 @@ fn draw_sandbox_actions(
             outcome.set_paused = Some(pausing);
         }
     }
-    if sandbox.can_go_back {
+    if let Some(time) = sandbox.back_to {
         ui.add_space(BUTTON_GAP);
         outcome.back_to_setup = widgets::plate_button(
             ui,
             &spec,
-            &tr!("gameMenu.backToSetup", "Back to 0:00"),
+            &tr!("gameMenu.backToSetup", "Back to {{time}}", time = time),
             size,
             ButtonPlate::standard(),
         )

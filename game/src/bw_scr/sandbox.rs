@@ -1,10 +1,11 @@
 //! Powers over a sandbox game, which the local player plays alone to try a map out: running it from
 //! its setup, going back there and making another moment the setup ([`mode`], [`state`]), setting
-//! the cheat flags and each player's resources, upgrades and tech, creating units for any player,
-//! removing the selected ones, setting their health, acting as another player to command their
-//! units ([`control`]), showing the whole map ([`reveal`]), and pausing the simulation or changing
-//! its speed ([`pace`]). The game can start with some of the cheats on and with other resources
-//! than usual ([`conditions`]), with the AI of some of its computers off ([`computer_ai`]), and its
+//! the cheat flags, changing what each player has and putting back what they started with
+//! ([`possessions`]), creating units for any player and for the map, removing units, changing the
+//! selected ones or giving them to another player, acting as another player to command their units
+//! ([`control`]), showing the whole map ([`reveal`]), and pausing the simulation or changing its
+//! speed ([`pace`]). The game can start with some of the cheats on and with other resources than
+//! usual ([`conditions`]), with the AI of some of its computers off ([`computer_ai`]), and its
 //! players at start locations its setup picked ([`start`]). Nobody in it is ever defeated
 //! ([`defeat`]).
 //!
@@ -26,8 +27,8 @@ use std::ptr::null;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use bw_dat::{TechId, UnitId, UpgradeId};
-use overlay_ui::sandbox::{Cheat, OrderView, SpawnRace, spawn_positions};
+use bw_dat::UnitId;
+use overlay_ui::sandbox::{Cheat, Research, SpawnRace, resources_when_new, spawn_positions};
 use parking_lot::Mutex;
 use scr_analysis::{Analysis, scarf};
 
@@ -45,19 +46,20 @@ mod creep;
 #[cfg(debug_assertions)]
 pub(crate) mod debug;
 mod defeat;
-mod doing;
 mod mode;
 mod orders;
 mod pace;
+mod possessions;
 mod reveal;
 mod start;
 mod state;
+mod unseen;
 
 use building_rules::BuildingRules;
 pub(super) use building_rules::blocked_tiles;
 use conditions::CheatSetting;
 pub(super) use control::intercept as intercept_command;
-pub(super) use control::{SelectGesture, note_gesture};
+pub(super) use control::{SelectGesture, draw_as_person, note_gesture};
 pub use mode::Mode;
 pub(super) use orders::running_commands;
 pub use pace::{SPEEDS, Speed};
@@ -89,20 +91,20 @@ pub enum SandboxAction {
     /// Adds (`on`) one bit to the wanted cheat flags or takes it out of them, clearing it in the
     /// cheat flags global as well.
     SetCheatFlag { bit: u32, on: bool },
-    /// Sets one player's minerals and gas.
-    SetResources { player: u8, minerals: u32, gas: u32 },
-    /// Sets one player's level of an upgrade.
-    SetUpgrade {
+    /// Adds this much to one player's minerals and to their gas.
+    AddResources { player: u8, amount: u32 },
+    /// Puts one player's minerals and gas back to what they started with.
+    ResetResources { player: u8 },
+    /// Sets one player's level of an upgrade, or gives them a technology or takes it from them.
+    SetResearch {
         player: u8,
-        upgrade: UpgradeId,
+        research: Research,
         level: u8,
     },
-    /// Gives one player a technology (`true`), or takes it from them.
-    SetTech {
-        player: u8,
-        tech: TechId,
-        researched: bool,
-    },
+    /// Gives one player every upgrade and technology of all three races at its highest level.
+    MaxOutResearch { player: u8 },
+    /// Puts one player's upgrades and technologies back to what they started with.
+    ResetResearch { player: u8 },
     /// Creates `count` finished units of `unit_id` for player `owner`, spread out around the map
     /// pixel `(x, y)`. Buildings are left out where the game's own rules allow none (see
     /// [`building_rules`]), unless they go `anywhere`.
@@ -114,10 +116,18 @@ pub enum SandboxAction {
         y: i32,
         anywhere: bool,
     },
-    /// Kills every unit the local player has selected.
-    KillSelection,
+    /// Takes every unit the local player has selected off the map.
+    EraseSelection,
+    /// Takes the unit with this unique id off the map, if it is still on it.
+    Erase { unit: u32 },
     /// Sets the hit points of every unit the local player has selected to `percent` of their most.
     SetSelectionHealth { percent: u8 },
+    /// Sets the energy of every caster the local player has selected to `percent` of its most.
+    SetSelectionEnergy { percent: u8 },
+    /// Sets what is left in every mineral field and geyser the local player has selected.
+    SetSelectionResources { amount: u16 },
+    /// Gives every unit the local player has selected to player `to`.
+    GiveSelection { to: u8 },
     /// Stands the game on the setup again, paused (see [`mode`]).
     BackToSetup,
     /// Goes back to the setup, running on from it if the game was running.
@@ -220,12 +230,17 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
 /// Runs what a call of the game loop for a logic step comes to, `step` running one logic step
 /// followed by [`after_step`]: just that one outside a sandbox game and for its first step, and
 /// otherwise as many as the sandbox's pause and speed call for (see [`pace`]), as the person
-/// themselves even while they act as another player (see [`control`]).
+/// themselves even while they act as another player (see [`control`]). What no player sees is shown
+/// again after them on a revealed map (see [`unseen`]), before the selection is looked at.
 pub(super) unsafe fn run_logic_steps(bw: &BwScr, mut step: impl FnMut() -> usize) -> usize {
     if !game_thread::is_sandbox() || !bw.first_game_logic_frame_done.load(Ordering::Relaxed) {
         return step();
     }
-    unsafe { control::as_person(bw, || pace::run(bw, step)) }
+    unsafe {
+        control::as_person(bw, || {
+            unseen::with_the_games_own(bw, || pace::run(bw, step))
+        })
+    }
 }
 
 /// Makes the person themselves again as they leave the game, so nothing that ends it sees another
@@ -247,8 +262,10 @@ pub(super) fn map_revealed() -> bool {
 pub(super) fn reset_for_game_init() {
     state::reset_for_game_init();
     reveal::reset_for_game_init();
+    unseen::reset_for_game_init();
     pace::reset_for_game_init();
     conditions::reset_for_game_init();
+    possessions::reset_for_game_init();
     computer_ai::reset_for_game_init();
     mode::reset_for_game_init();
     control::reset_for_game_init();
@@ -287,6 +304,7 @@ unsafe fn apply_starting_conditions(bw: &BwScr) {
             game.set_minerals(player, amount);
             game.set_gas(player, amount);
         }
+        possessions::note_starting(bw);
         if conditions.cheats != CheatSetting::default() {
             set_cheats(bw, conditions.cheats);
         }
@@ -413,6 +431,7 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                     flags.write(old & !bit);
                 }
                 assert_cheat_flags(bw);
+                control::rebuild_console();
                 debug!(
                     "Sandbox: set cheat flag {bit:#x} to {on}: wanted {old_wanted:#010x} -> \
                      {:#010x}, raw {old:#010x} -> {:#010x}",
@@ -420,23 +439,17 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                     flags.resolve(),
                 );
             }
-            SandboxAction::SetResources {
-                player,
-                minerals,
-                gas,
-            } => {
-                let game = bw.game();
-                if game.is_null() || player >= 8 {
-                    debug!("Sandbox: set player {player}'s resources: no game or player");
-                    return;
-                }
-                let game = bw_dat::Game::from_ptr(game);
-                game.set_minerals(player, minerals);
-                game.set_gas(player, gas);
-                debug!(
-                    "Sandbox: set player {player}'s resources to {minerals} minerals, {gas} gas"
-                );
+            SandboxAction::AddResources { player, amount } => {
+                possessions::add_resources(bw, player, amount);
             }
+            SandboxAction::ResetResources { player } => possessions::reset_resources(bw, player),
+            SandboxAction::SetResearch {
+                player,
+                research,
+                level,
+            } => possessions::set_research(bw, player, &[(research, level)]),
+            SandboxAction::MaxOutResearch { player } => possessions::max_out_research(bw, player),
+            SandboxAction::ResetResearch { player } => possessions::reset_research(bw, player),
             SandboxAction::SpawnUnits {
                 unit_id,
                 owner,
@@ -501,52 +514,46 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                      {first_skin:?}; rng_enable {rng_enable} -> 1 while creating",
                 );
             }
-            SandboxAction::KillSelection => {
-                let selected: Vec<Unit> = bw.client_selection().into_iter().flatten().collect();
-                let erased = erase(bw, &selected, "erase the selection");
-                debug!(
-                    "Sandbox: erase the selection: erased {erased:?} of {} selected units",
-                    selected.len(),
-                );
+            SandboxAction::EraseSelection => {
+                erase(bw, &selected(bw), "erase the selection");
             }
-            SandboxAction::SetUpgrade {
-                player,
-                upgrade,
-                level,
-            } => set_upgrade(bw, player, upgrade, level),
-            SandboxAction::SetTech {
-                player,
-                tech,
-                researched,
-            } => {
-                let game = bw.game();
-                if game.is_null() || player >= 8 {
-                    debug!("Sandbox: set player {player}'s tech: no game or player");
-                    return;
-                }
-                bw_dat::Game::from_ptr(game).set_tech_level(player, tech, u8::from(researched));
-                debug!(
-                    "Sandbox: player {player} has tech {:#x}: {researched}",
-                    tech.0
-                );
+            SandboxAction::Erase { unit } => {
+                let unit = bw.unit_array().and_then(|x| x.get_by_unique_id(unit));
+                erase(bw, unit.as_slice(), "erase the unit picked");
             }
             SandboxAction::SetSelectionHealth { percent } => {
-                let selected: Vec<Unit> = bw.client_selection().into_iter().flatten().collect();
-                let percent = i32::from(percent.clamp(1, 100));
-                for &unit in &selected {
-                    if is_dying_or_erased(unit) {
-                        continue;
-                    }
+                let units = selected(bw);
+                for &unit in &units {
                     let most = unit.id().hitpoints().max(1);
                     // At least one whole hit point: the game kills a unit left with none.
-                    let points = (i64::from(most) * i64::from(percent) / 100).max(256);
-                    (**unit).flingy.hitpoints = points as i32;
+                    (**unit).flingy.hitpoints = percent_of(most, percent).max(256);
                 }
                 debug!(
                     "Sandbox: set the health of {} selected units to {percent}%",
-                    selected.len()
+                    units.len()
                 );
             }
+            SandboxAction::SetSelectionEnergy { percent } => {
+                let units = selected(bw);
+                for &unit in &units {
+                    if let Some((_, most)) = energy(bw_dat::Game::from_ptr(bw.game()), unit) {
+                        (**unit).energy = percent_of(most as i32, percent) as u16;
+                    }
+                }
+                debug!(
+                    "Sandbox: set the energy of the casters of {} selected units to {percent}%",
+                    units.len()
+                );
+            }
+            SandboxAction::SetSelectionResources { amount } => {
+                for unit in selected(bw) {
+                    if holds_resources(unit) {
+                        (**unit).unit_specific2.resource.amount = amount;
+                    }
+                }
+                debug!("Sandbox: set what the selected resources hold to {amount}");
+            }
+            SandboxAction::GiveSelection { to } => give_selection(bw, to),
             SandboxAction::BackToSetup => mode::back_to_setup(bw),
             SandboxAction::Restart => mode::restart(bw),
             SandboxAction::StartFromHere => mode::start_from_here(bw),
@@ -578,11 +585,17 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
 fn changes_world(action: &SandboxAction, paused: bool) -> bool {
     match action {
         SandboxAction::SpawnUnits { .. }
-        | SandboxAction::KillSelection
+        | SandboxAction::EraseSelection
+        | SandboxAction::Erase { .. }
         | SandboxAction::SetSelectionHealth { .. }
-        | SandboxAction::SetResources { .. }
-        | SandboxAction::SetUpgrade { .. }
-        | SandboxAction::SetTech { .. } => true,
+        | SandboxAction::SetSelectionEnergy { .. }
+        | SandboxAction::SetSelectionResources { .. }
+        | SandboxAction::GiveSelection { .. }
+        | SandboxAction::AddResources { .. }
+        | SandboxAction::ResetResources { .. }
+        | SandboxAction::SetResearch { .. }
+        | SandboxAction::MaxOutResearch { .. }
+        | SandboxAction::ResetResearch { .. } => true,
         SandboxAction::RunCommands { commands, .. } => {
             paused
                 && commands
@@ -593,33 +606,65 @@ fn changes_world(action: &SandboxAction, paused: bool) -> bool {
     }
 }
 
-/// Sets `player`'s level of `upgrade`, up to the most the game gives them, and brings their units'
-/// speeds in line with it: the game reads the other bonuses off the level as it needs them, and a
-/// unit's speed only when an upgrade of it finishes.
-unsafe fn set_upgrade(bw: &BwScr, player: u8, upgrade: UpgradeId, level: u8) {
+/// The units the local player has selected that are still alive.
+unsafe fn selected(bw: &BwScr) -> Vec<Unit> {
     unsafe {
-        let game = bw.game();
-        if game.is_null() || player >= 8 {
-            debug!("Sandbox: set player {player}'s upgrade: no game or player");
+        bw.client_selection()
+            .into_iter()
+            .flatten()
+            .filter(|&unit| !is_dying_or_erased(unit))
+            .collect()
+    }
+}
+
+/// `percent` of `most`, a value the game keeps in 256ths.
+fn percent_of(most: i32, percent: u8) -> i32 {
+    (i64::from(most) * i64::from(percent.min(100)) / 100) as i32
+}
+
+/// The energy `unit` has and the most it can have, both in 256ths, or `None` for one that isn't a
+/// caster.
+pub(super) fn energy(game: bw_dat::Game, unit: Unit) -> Option<(u32, u32)> {
+    // The game keeps the upgrades that raise the most by player, for its twelve players.
+    (super::unit_health_bars::is_spellcaster(unit.id()) && unit.player() < 12).then(|| {
+        (
+            u32::from(unit.energy()),
+            game.max_energy(unit.player(), unit.id()),
+        )
+    })
+}
+
+/// Whether `unit` is a mineral field or a geyser, or a gas building standing on one.
+fn holds_resources(unit: Unit) -> bool {
+    unit.id().is_resource_container()
+}
+
+/// Gives every unit the local player has selected to player `to`, the way a map's Give Units
+/// trigger gives them, and leaves those that changed hands selected.
+unsafe fn give_selection(bw: &BwScr, to: u8) {
+    unsafe {
+        let Some(give_unit) = bw.sandbox.give_unit else {
+            debug!("Sandbox: give the selection to player {to}: give_unit unavailable");
             return;
-        }
-        let game = bw_dat::Game::from_ptr(game);
-        let level = level.min(game.upgrade_max_level(player, upgrade));
-        game.set_upgrade_level(player, upgrade, level);
-        let mut updated = 0;
-        if let Some(apply) = bw.sandbox.apply_speed_upgrades {
-            for unit in units_with_loaded(bw) {
-                if unit.player() == player && !unit.id().is_building() && !is_dying_or_erased(unit)
-                {
-                    apply.call1(*unit);
-                    updated += 1;
-                }
+        };
+        let units = selected(bw);
+        let rng = SyncedRngEnabled::new(&bw.enable_rng);
+        for &unit in &units {
+            if unit.player() != to {
+                give_unit(*unit, u32::from(to));
             }
         }
+        drop(rng);
+        let given: Vec<*mut bw::Unit> = units
+            .iter()
+            .filter(|unit| unit.player() == to && !is_dying_or_erased(**unit))
+            .map(|&unit| *unit)
+            .collect();
+        bw.engine_select(&given);
         debug!(
-            "Sandbox: set player {player}'s upgrade {:#x} to level {level}; the speed of {updated} \
-             units looked at again",
-            upgrade.0
+            "Sandbox: gave {} of {} selected units to player {to}",
+            given.len(),
+            units.len(),
         );
     }
 }
@@ -649,7 +694,7 @@ impl MapArea {
 /// Whether `unit` has been killed or erased: its death order is given, whether or not a logic step
 /// has started running it. A held-still world keeps an erased unit on the map, with that order not
 /// yet started, until its next step; `Unit::is_dying` waits for the order to start.
-fn is_dying_or_erased(unit: Unit) -> bool {
+pub(super) fn is_dying_or_erased(unit: Unit) -> bool {
     unit.order() == bw_dat::order::DIE
 }
 
@@ -893,6 +938,8 @@ pub struct PanelState {
     pub has_building_rules: bool,
     /// Whether units can be killed: `kill_unit` was found.
     pub can_kill: bool,
+    /// Whether units can be given to another player: `give_unit` was found.
+    pub can_give: bool,
     /// The setup.
     pub state: StatePanel,
     /// Whether the map is revealed.
@@ -904,14 +951,16 @@ pub struct PanelState {
     /// Whether the simulation is paused.
     pub paused: bool,
     pub mode: Mode,
-    /// How many frames the game has run on from the setup.
+    /// How many frames into the game it is.
     pub clock: u32,
+    /// How many frames into the game its setup is.
+    pub setup_clock: u32,
     /// Whether going back to the setup would drop something the person changed since.
     pub edited: bool,
     /// The players of the game: the person, then the computers.
     pub players: Vec<PlayerPanel>,
-    /// What the first selected unit is doing.
-    pub selection_order: Option<OrderView>,
+    /// The players the person sees as, a bit each.
+    pub visions: u8,
 }
 
 /// One player of a sandbox game, as the controls show them.
@@ -920,8 +969,6 @@ pub struct PlayerPanel {
     pub race: Option<SpawnRace>,
     /// Whether this is the person playing.
     pub you: bool,
-    /// Whether this is a computer whose AI is off.
-    pub ai_off: bool,
     pub minerals: u32,
     pub gas: u32,
 }
@@ -950,23 +997,20 @@ pub(super) unsafe fn panel_state(bw: &BwScr) -> Option<PanelState> {
             can_spawn: bw.sandbox.unit_creation.is_some(),
             has_building_rules: bw.sandbox.building_rules.is_some(),
             can_kill: bw.sandbox.kill_unit.is_some(),
+            can_give: bw.sandbox.give_unit.is_some(),
             state: state::panel(),
             mode: mode::mode(),
             clock: mode::clock_at(bw.rollback_frame_count().unwrap_or(0)),
+            setup_clock: mode::setup_clock(),
             edited: mode::has_edits_to_lose(),
             players,
-            selection_order: bw
-                .client_selection()
-                .into_iter()
-                .flatten()
-                .next()
-                .map(|unit| doing::order_view(unit)),
+            visions: bw.local_visions.resolve(),
         })
     }
 }
 
-/// The game's players as the controls list them: the person first, then each computer, its AI on
-/// or off.
+/// The game's players as the controls list them: the person first, then each computer, with those
+/// whose AI is off among them.
 unsafe fn players(bw: &BwScr) -> Vec<PlayerPanel> {
     unsafe {
         let game = bw.game();
@@ -994,7 +1038,6 @@ unsafe fn players(bw: &BwScr) -> Vec<PlayerPanel> {
                     _ => None,
                 },
                 you: Some(id) == person,
-                ai_off: computer_ai::is_ai_off(id),
                 minerals: game.minerals(id),
                 gas: game.gas(id),
             })
@@ -1012,6 +1055,8 @@ pub(super) struct SandboxEngine {
     building_rules: Option<BuildingRules>,
     /// `kill_unit(this = unit)`.
     kill_unit: Option<Thiscall<unsafe extern "C" fn(*mut bw::Unit)>>,
+    /// `give_unit(unit, player)`, which a map's Give Units trigger gives each of its units with.
+    give_unit: Option<GiveUnit>,
     /// `unit_apply_speed_upgrades(this = unit)`, which brings a unit's speed and cooldown in line
     /// with its player's upgrades.
     apply_speed_upgrades: Option<Thiscall<unsafe extern "C" fn(*mut bw::Unit)>>,
@@ -1025,6 +1070,8 @@ pub(super) struct SandboxEngine {
     /// What draws the creep of a revealed map where it is.
     creep_drawing: Option<creep::CreepDrawing>,
 }
+
+type GiveUnit = unsafe extern "C" fn(*mut bw::Unit, u32) -> u32;
 
 /// The three functions the game makes a unit with: `create_unit` makes it, and the finishing
 /// functions complete it the way the game completes every unit it creates. Zerg buildings also get
@@ -1212,6 +1259,10 @@ impl UnitCreation {
             if let Some((creep, _)) = creep {
                 (creep.stop_receding)(*unit);
             }
+            if let Some(amount) = resources_when_new(unit_id.0) {
+                // The game makes one empty.
+                (**unit).unit_specific2.resource.amount = amount;
+            }
             if unit_id.is_gas_building() {
                 take_geyser_under(bw, unit);
             }
@@ -1308,6 +1359,12 @@ impl SandboxEngine {
         let kill_unit = analysis
             .kill_unit()
             .map(|kill_unit| Thiscall::foreign(kill_unit.0 as usize));
+        let give_unit = analysis
+            .give_unit()
+            .map(|give_unit| unsafe { mem::transmute::<usize, GiveUnit>(give_unit.0 as usize) });
+        if give_unit.is_none() {
+            warn!("Could not find give_unit; a sandbox can't give units to another player");
+        }
         let apply_speed_upgrades = analysis
             .unit_apply_speed_upgrades()
             .map(|apply| Thiscall::foreign(apply.0 as usize));
@@ -1345,6 +1402,7 @@ impl SandboxEngine {
             unit_creation,
             building_rules,
             kill_unit,
+            give_unit,
             apply_speed_upgrades,
             order_die,
             create_starting_units,
@@ -1360,7 +1418,15 @@ impl SandboxEngine {
 mod test {
     use overlay_ui::sandbox::Cheat;
 
-    use super::{cheat_flag, panel_cheat_flags, skin_selector};
+    use super::{cheat_flag, panel_cheat_flags, percent_of, skin_selector};
+
+    #[test]
+    fn a_share_of_the_most_is_kept_in_256ths() {
+        assert_eq!(percent_of(40 * 256, 100), 40 * 256);
+        assert_eq!(percent_of(40 * 256, 50), 20 * 256);
+        assert_eq!(percent_of(40 * 256, 0), 0);
+        assert_eq!(percent_of(40 * 256, 200), 40 * 256);
+    }
 
     #[test]
     fn a_skin_selector_names_its_player_in_both_bytes() {

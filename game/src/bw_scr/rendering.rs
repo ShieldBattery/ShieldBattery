@@ -625,6 +625,7 @@ impl BwScr {
                         // a guard restore after that would clobber it.
                         self.poll_team_color_mode();
                         let _swap = self.begin_minimap_team_colors();
+                        let _person = super::sandbox::draw_as_person(self);
                         orig();
                     },
                     address,

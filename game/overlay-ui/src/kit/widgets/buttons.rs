@@ -1,8 +1,8 @@
 //! Buttons, the keycap chip, and the hold-to-confirm gesture destructive actions go through.
 
 use egui::{
-    Align, Color32, CornerRadius, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2,
-    vec2,
+    Align, Color32, Context, CornerRadius, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui,
+    Vec2, pos2, vec2,
 };
 
 use crate::colors::{AMBER95, BLUE10, BLUE20, BLUE70, BLUE80, GREY_BLUE60, GREY_BLUE95};
@@ -97,7 +97,7 @@ pub fn button_sized(ui: &mut Ui, label: &str, variant: ButtonVariant, min_width:
 pub fn button_with_kbd(ui: &mut Ui, label: &str, variant: ButtonVariant, key: &str) -> Response {
     let spec = text::button_label(variant.label_size());
     let label_width = spec.galley(ui, label).size().x;
-    let kbd_room = kbd_size(ui, key).x + PLATE_GUTTER + theme::SPACE_SM * 2.0;
+    let kbd_room = kbd_size(ui.ctx(), key).x + PLATE_GUTTER + theme::SPACE_SM * 2.0;
     let width = (label_width + (kbd_room + theme::SPACE_SM) * 2.0).max(variant.min_width());
     let response = button_sized(ui, label, variant, width);
     paint_button_kbd(ui, response.rect, key);
@@ -523,7 +523,7 @@ pub fn hold_to_confirm_by_key(ui: &mut Ui, label: &str, size: Vec2, key_held: bo
 
 /// A keycap chip, for telling the player which key opens or closes something.
 pub fn kbd(ui: &mut Ui, key: &str) -> Response {
-    let (rect, response) = ui.allocate_exact_size(kbd_size(ui, key), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(kbd_size(ui.ctx(), key), Sense::hover());
     if ui.is_rect_visible(rect) {
         paint_kbd(ui, rect, key);
     }
@@ -533,7 +533,7 @@ pub fn kbd(ui: &mut Ui, key: &str) -> Response {
 /// [`kbd`] as a control, for a key that does what clicking its keycap does: washed under the pointer
 /// and while pressed, as any control is.
 pub fn kbd_button(ui: &mut Ui, key: &str) -> Response {
-    let (rect, response) = ui.allocate_exact_size(kbd_size(ui, key), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(kbd_size(ui.ctx(), key), Sense::click());
     if ui.is_rect_visible(rect) {
         paint_kbd(ui, rect, key);
         state_overlay(ui, &response, rect, theme::radius(theme::RADIUS_CHIP));
@@ -542,8 +542,9 @@ pub fn kbd_button(ui: &mut Ui, key: &str) -> Response {
 }
 
 /// How big the keycap chip for `key` is.
-pub fn kbd_size(ui: &Ui, key: &str) -> Vec2 {
-    let galley = kbd_spec().galley(ui, key);
+pub fn kbd_size(ctx: &Context, key: &str) -> Vec2 {
+    let spec = kbd_spec();
+    let galley = spec.layout(ctx, spec.job(key));
     vec2(
         (galley.size().x + theme::SPACE_MD).max(20.0),
         galley.size().y + theme::SPACE_XS + 2.0,
@@ -568,7 +569,7 @@ pub fn paint_kbd(ui: &Ui, rect: Rect, key: &str) {
 /// plate's inner edge: a button's own label says what it does, and the key it answers to is a fact
 /// about it beside that.
 pub fn paint_button_kbd(ui: &Ui, button: Rect, key: &str) {
-    let size = kbd_size(ui, key);
+    let size = kbd_size(ui.ctx(), key);
     let rect = Rect::from_min_size(
         pos2(
             button.right() - PLATE_GUTTER - theme::SPACE_SM - size.x,

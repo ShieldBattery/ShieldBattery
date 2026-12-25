@@ -9,7 +9,8 @@
 //! whole length (see [`as_person`]), so everything the sandbox carries out there (its queued
 //! actions, the states it takes and puts back) and every logic step sees the person as the local
 //! player, and nothing of the other identity reaches the simulation or the states kept of it. The
-//! person's storm id is never changed.
+//! person's storm id is never changed. The minimap's units are drawn as the person too (see
+//! [`draw_as_person`]), so everyone keeps their color there whoever's units are selected.
 //!
 //! The commands the person gives go out through the game's command sender. The game would keep them
 //! for its next turn, which a world held still never takes, and run them as the person: so each one
@@ -22,12 +23,16 @@
 //! their units is all it takes to command them, and a click on one of the person's own takes them
 //! back. Leaving the game makes them themselves again.
 //!
-//! Of a box over units that aren't the player acted as's, the game selects just one, and a double
-//! click or a Ctrl+click on one of them selects only it. So the press that made such a selection
-//! is kept (see [`note_gesture`]), and the selection that follows it is widened to every unit of
-//! that unit's owner the box covers, or of its kind on screen, before the person acts as them. A
-//! box that covers units of the player acted as keeps to those, as the game's own selection does.
+//! Of a box over units that aren't the player acted as's, the game selects just one, or a building
+//! or a geyser among them, and a double click or a Ctrl+click on one of them selects only it. So
+//! the press that made such a selection is kept (see [`note_gesture`]), and the selection that
+//! follows it is widened to the units of one owner the box covers (see [`preferred_owner`]), or to
+//! those of the clicked one's kind and owner on screen, before the person acts as them. A box that
+//! covers something of the player acted as keeps to that, as the game's own selection does. The
+//! map's neutral units are selected together the same way, critters among them, though nobody can
+//! be acted as to order them.
 
+use std::cmp::Reverse;
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -44,11 +49,14 @@ struct Control {
     acting_as: Option<u8>,
     /// The person's own local player id while another one is written in its place.
     person: Option<u8>,
+    /// Whether what the units selected can do has changed without the game noticing.
+    console_outdated: bool,
 }
 
 static CONTROL: Mutex<Control> = Mutex::new(Control {
     acting_as: None,
     person: None,
+    console_outdated: false,
 });
 
 /// What the person's last press on the map asked of the game's selection, past the unit the game
@@ -82,41 +90,98 @@ fn recent_gesture() -> Option<SelectGesture> {
         .map(|(gesture, _)| gesture)
 }
 
-/// The units `gesture` selects along with `picked`, the one unit the game picked: the units of its
-/// owner that the box covers, or of its kind on screen, that the person can see and the game would
-/// select together. Just `picked` when it can't be selected with others.
+/// Whether `unit` can be selected with others: what the game would select together, and neutral
+/// critters, which it only ever selects one at a time but shows as a group like any other unit.
+unsafe fn selected_with_others(unit: Unit) -> bool {
+    use bw_dat::unit;
+    let is_critter = matches!(
+        unit.id(),
+        unit::RHYNADON
+            | unit::BENGALAAS
+            | unit::SCANTID
+            | unit::KAKARU
+            | unit::RAGNASAUR
+            | unit::URSADON
+    );
+    let neutral_critter = unit.player() >= 8 && is_critter;
+    neutral_critter || unsafe { crate::bw_scr::selection::can_be_group_selected(*unit) }
+}
+
+/// Whose units a box selects, of the `owners` of all it covers: the person's own, then those of the
+/// player with the most there, then the map's.
+fn preferred_owner(owners: &[u8], person: Option<u8>) -> Option<u8> {
+    let count = |owner: u8| owners.iter().filter(|&&x| x == owner).count();
+    let rank = |owner: u8| {
+        (
+            Some(owner) == person,
+            owner < 8,
+            count(owner),
+            Reverse(owner),
+        )
+    };
+    owners.iter().copied().max_by_key(|&owner| rank(owner))
+}
+
+/// The units `gesture` selects where the game picked just `picked`, all of one owner: of those the
+/// person can see and that are selected together, the ones the box covers, or the ones of
+/// `picked`'s kind and owner on screen. Just `picked` when there are none.
 unsafe fn widened(bw: &BwScr, gesture: SelectGesture, picked: Unit) -> Vec<Unit> {
-    use crate::bw_scr::selection::can_be_group_selected;
     unsafe {
-        if !can_be_group_selected(*picked) {
-            return vec![picked];
-        }
         let (area, kind) = match gesture {
             SelectGesture::Box(area) => (area, None),
             SelectGesture::SameKind(area) => (area, Some(picked.id())),
         };
         let visions = bw.local_visions.resolve();
-        let mut units = vec![picked];
-        for unit in bw.active_units() {
-            if units.len() == SELECTION_SLOTS {
-                break;
+        let found: Vec<Unit> = bw
+            .active_units()
+            .filter(|&unit| {
+                let seen = unit
+                    .sprite()
+                    .is_some_and(|sprite| (**sprite).visibility_mask & visions != 0);
+                kind.is_none_or(|kind| unit.id() == kind)
+                    && !super::is_dying_or_erased(unit)
+                    && seen
+                    && area.touches(unit)
+                    && selected_with_others(unit)
+            })
+            .collect();
+        let owner = match kind {
+            None if acting_as(bw) != Some(picked.player()) => {
+                let owners: Vec<u8> = found.iter().map(|unit| unit.player()).collect();
+                preferred_owner(&owners, person(bw))
             }
-            let seen = unit
-                .sprite()
-                .is_some_and(|sprite| (**sprite).visibility_mask & visions != 0);
-            if *unit != *picked
-                && unit.player() == picked.player()
-                && kind.is_none_or(|kind| unit.id() == kind)
-                && !super::is_dying_or_erased(unit)
-                && seen
-                && area.touches(unit)
-                && can_be_group_selected(*unit)
-            {
-                units.push(unit);
-            }
+            _ => Some(picked.player()),
+        };
+        // The one picked goes first, so it is never among those there is no room for.
+        let (first, others): (Vec<Unit>, Vec<Unit>) = found
+            .into_iter()
+            .filter(|unit| Some(unit.player()) == owner)
+            .partition(|&unit| unit == picked);
+        let units: Vec<Unit> = first
+            .into_iter()
+            .chain(others)
+            .take(SELECTION_SLOTS)
+            .collect();
+        match units.is_empty() {
+            true => vec![picked],
+            false => units,
         }
-        units
     }
+}
+
+/// Has the console rebuilt for the units selected once the person is back to who they act as. The
+/// game looks at what a selection's buttons can do again only when something of its own changes it.
+pub(super) fn rebuild_console() {
+    CONTROL.lock().console_outdated = true;
+}
+
+/// The units to select again so that the console is rebuilt, if it has to be.
+unsafe fn outdated_selection(bw: &BwScr) -> Option<Vec<*mut crate::bw::Unit>> {
+    if !std::mem::take(&mut CONTROL.lock().console_outdated) {
+        return None;
+    }
+    let units = unsafe { super::selected(bw) };
+    (!units.is_empty()).then(|| units.iter().map(|unit| **unit).collect())
 }
 
 /// Puts the person's own identity back for as long as `f` runs, and the identity of the player
@@ -125,7 +190,8 @@ pub(super) unsafe fn as_person<R>(bw: &BwScr, f: impl FnOnce() -> R) -> R {
     unsafe {
         lift(bw);
         let result = f();
-        let reselect = follow_selection(bw);
+        let outdated = outdated_selection(bw);
+        let reselect = follow_selection(bw).or(outdated);
         apply(bw);
         // Selected again only now, so the console is rebuilt for who the person acts as.
         if let Some(units) = reselect {
@@ -133,6 +199,34 @@ pub(super) unsafe fn as_person<R>(bw: &BwScr, f: impl FnOnce() -> R) -> R {
         }
         result
     }
+}
+
+/// Puts back the local player id it was made over when it is dropped (see [`draw_as_person`]).
+pub(in crate::bw_scr) struct DrawnAsPerson<'a> {
+    bw: &'a BwScr,
+    acting_as: u32,
+}
+
+impl Drop for DrawnAsPerson<'_> {
+    fn drop(&mut self) {
+        unsafe { self.bw.local_player_id.write(self.acting_as) };
+    }
+}
+
+/// Has what is drawn until the guard is dropped drawn for the person themselves. `None` while they
+/// are who the game takes them for already.
+///
+/// The game draws the minimap's units in the logic step and, every now and then, between steps as
+/// well, and gives the local player's their own color: drawn for the player acted as, that player's
+/// and the person's would change colors for as long as that one drawing is up.
+pub(in crate::bw_scr) fn draw_as_person(bw: &BwScr) -> Option<DrawnAsPerson<'_>> {
+    let person = u32::from(CONTROL.lock().person?);
+    let acting_as = unsafe { bw.local_player_id.resolve() };
+    if acting_as == person {
+        return None;
+    }
+    unsafe { bw.local_player_id.write(person) };
+    Some(DrawnAsPerson { bw, acting_as })
 }
 
 /// The person's own player id: the local player id, or what it was before another was written in
@@ -213,14 +307,17 @@ pub(super) unsafe fn act_as(bw: &BwScr, player: Option<u8>) {
 /// player's. The owner's selection in the simulation is made the same units, since the selection
 /// command the game sent for them ran as the player acted as before. Returns the units to select
 /// again once the new identity is in place, which rebuilds the console for it.
+///
+/// Nobody is acted as for the map's neutral units, which are only selected together where the press
+/// that picked one asked for more.
 unsafe fn follow_selection(bw: &BwScr) -> Option<Vec<*mut crate::bw::Unit>> {
     unsafe {
         if bw.game().is_null() {
             return None;
         }
         let mut selected: Vec<Unit> = bw.client_selection().into_iter().flatten().collect();
-        let owner = selected.first()?.player();
-        if owner >= 8 || selected.iter().any(|x| x.player() != owner) {
+        let picked = *selected.first()?;
+        if selected.iter().any(|x| x.player() != picked.player()) {
             return None;
         }
         let widen = match (selected.as_slice(), recent_gesture()) {
@@ -229,11 +326,20 @@ unsafe fn follow_selection(bw: &BwScr) -> Option<Vec<*mut crate::bw::Unit>> {
                 Some(widened(bw, gesture, *picked))
             }
             _ => None,
-        };
+        }
+        .filter(|units| *units != selected);
+        let owner = widen
+            .as_ref()
+            .and_then(|units| units.first())
+            .unwrap_or(&picked)
+            .player();
+        if owner >= 8 {
+            return widen.map(|units| units.iter().map(|x| **x).collect());
+        }
         if acting_as(bw) == Some(owner) {
             // The game widens a gesture over the units of who the person acts as itself, but not
             // a double click whose first click made them act as the owner.
-            let units = widen.filter(|x| x.len() > 1)?;
+            let units = widen?;
             // Queued behind the click's own selection command, which is queued too.
             if let Some(commands) = super::orders::select_command(bw, &units) {
                 queue(SandboxAction::RunCommands {
@@ -270,6 +376,7 @@ pub(super) fn reset_for_game_init() {
     *CONTROL.lock() = Control {
         acting_as: None,
         person: None,
+        console_outdated: false,
     };
     note_gesture(None);
 }
@@ -306,8 +413,18 @@ pub(in crate::bw_scr) unsafe fn intercept(bw: &BwScr, command: &[u8]) -> bool {
 
 #[cfg(test)]
 mod test {
-    use super::acts_on_units;
+    use super::{acts_on_units, preferred_owner};
     use crate::bw::commands::id;
+
+    #[test]
+    fn a_box_takes_the_persons_units_then_a_players_then_the_maps() {
+        assert_eq!(preferred_owner(&[], Some(5)), None);
+        assert_eq!(preferred_owner(&[11, 11], Some(5)), Some(11));
+        assert_eq!(preferred_owner(&[11, 11, 3], Some(5)), Some(3));
+        assert_eq!(preferred_owner(&[2, 3, 3, 11], Some(5)), Some(3));
+        assert_eq!(preferred_owner(&[3, 2], Some(5)), Some(2));
+        assert_eq!(preferred_owner(&[3, 3, 5, 11], Some(5)), Some(5));
+    }
 
     #[test]
     fn unit_commands_are_taken_and_the_rest_left_to_the_game() {

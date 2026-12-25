@@ -2,8 +2,8 @@
 //!
 //! A sandbox game keeps one state of its simulation: the setup, taken as the game runs from it and
 //! again each time starting from here replaces it (see [`super::mode`]). It is put back each time
-//! the game goes back to 0:00, as often as the person likes, and the game plays on from it like
-//! from any other frame.
+//! the game goes back to it, as often as the person likes, and the game plays on from it like from
+//! any other frame.
 //!
 //! A state is a snapshot of the rollback engine's layout ([`Snapshots`]), compressed and kept for
 //! as long as the game runs the way replay seeking keeps its keyframes ([`crate::replay_seek`]),
