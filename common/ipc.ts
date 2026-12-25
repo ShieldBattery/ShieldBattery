@@ -465,6 +465,11 @@ interface IpcInvokeables {
 /** Events that can be sent from the renderer process to the main process. */
 interface IpcRendererSendables {
   /**
+   * The user is queueing or entering a lobby, so a game may launch soon: reads the files StarCraft
+   * loads as it starts into Windows' file cache in the meantime.
+   */
+  activeGameReadFilesAhead: () => void
+  /**
    * A new message that should alert the user. Every alert shows a transient tray icon; `urgent`
    * (the message is aimed at this user) picks the urgent variant of that icon and, if
    * `flashTaskbar` allows it, also flashes the taskbar.

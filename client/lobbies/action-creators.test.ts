@@ -14,6 +14,7 @@ import lobbyReducer from './lobby-reducer'
 vi.mock('../../common/ipc', () => ({
   TypedIpcRenderer: class {
     invoke() {}
+    send() {}
   },
 }))
 vi.mock('../game-server-regions/region-resolution', () => ({

@@ -47,6 +47,7 @@ mod hook_macro;
 
 mod app_messages;
 mod app_socket;
+mod archive_reads;
 mod bw;
 mod bw_scr;
 mod cancel_token;
@@ -404,6 +405,7 @@ unsafe extern "C" fn scr_init(image: *mut u8) {
     log_writer::start_thread();
     scr_stdout::start_forwarding();
     companion::initialize(parse_args().server_port);
+    archive_reads::start();
     #[cfg(debug_assertions)]
     if WAIT_DEBUGGER {
         debug!("Waiting for debugger");

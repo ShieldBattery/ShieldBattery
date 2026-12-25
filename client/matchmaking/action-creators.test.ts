@@ -31,6 +31,7 @@ vi.mock('../../common/ipc', () => ({
     invoke() {
       return undefined
     }
+    send() {}
   },
 }))
 vi.mock('../game-server-regions/region-resolution', () => ({ resolveDesiredRegion: vi.fn() }))

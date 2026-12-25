@@ -1076,6 +1076,7 @@ function setupIpc(localSettings: LocalSettingsManager, scrSettings: ScrSettingsM
       return null
     }
   })
+  ipcMain.on('activeGameReadFilesAhead', () => activeGameManager.readGameFilesAhead())
   ipcMain.handle('activeGameGenNetcodeV2SessionKeys', () =>
     activeGameManager.generateNetcodeV2SessionKeys(),
   )

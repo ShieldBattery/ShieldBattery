@@ -761,6 +761,7 @@ impl BwScr {
                         error!("init_game_data failed");
                         return 0;
                     }
+                    crate::archive_reads::game_loaded();
                     if let Some(anti_troll) = self.anti_troll {
                         (*anti_troll.resolve()).active = 0;
                     }
@@ -1560,7 +1561,13 @@ impl BwScr {
 
             let close_handle_hook = move |handle, orig: unsafe extern "C" fn(_) -> _| {
                 self.check_replay_file_finish(handle);
+                crate::archive_reads::handle_closing(handle);
                 orig(handle)
+            };
+            let read_file_hook = |handle, buffer, bytes, bytes_read, overlapped, orig| {
+                crate::archive_reads::read_file_hook(
+                    handle, buffer, bytes, bytes_read, overlapped, orig,
+                )
             };
             // BW uses GetTickCount for a lot of things that should really have better than
             // 16ms resolution, so we hook this to give them a better timer. In practice this
@@ -1580,6 +1587,7 @@ impl BwScr {
                 "CreateFileW", CreateFileW, create_file_hook_closure;
                 "CopyFileW", CopyFileW, copy_file_hook;
                 "CloseHandle", CloseHandle, close_handle_hook;
+                "ReadFile", ReadFile, read_file_hook;
                 "GetFileAttributesW", GetFileAttributesW, get_file_attributes_closure;
                 "GetTickCount", GetTickCount, get_tick_count_hook;
                 "Sleep", Sleep, sleep_hook;

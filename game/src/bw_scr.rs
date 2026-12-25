@@ -6950,6 +6950,7 @@ mod hooks {
         !0 => LoadSnpList(*mut scr::SnpLoadFuncs, u32) -> u32;
         !0 => CreateEventW(*mut c_void, u32, u32, *const u16) -> *mut c_void;
         !0 => CloseHandle(*mut c_void) -> u32;
+        !0 => ReadFile(*mut c_void, *mut c_void, u32, *mut u32, *mut c_void) -> u32;
         !0 => GetTickCount() -> u32;
         !0 => Sleep(u32);
         !0 => CreateFileW(

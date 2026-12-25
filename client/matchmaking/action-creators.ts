@@ -62,6 +62,7 @@ async function requestFindMatch(
   dispatch: Dispatch,
   getState: GetState,
 ): Promise<void> {
+  ipcRenderer.send('activeGameReadFilesAhead')
   const [identifiers, desiredRegion, clientPubkey] = await Promise.all([
     (async () => (await ipcRenderer.invoke('securityGetClientIds')) ?? [])(),
     resolveDesiredRegion(),

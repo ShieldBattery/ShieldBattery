@@ -12,10 +12,15 @@ import { ActiveGameManager } from './active-game-manager'
 import { checkStarcraftPath } from './check-starcraft-path'
 import { UNFINISHED_IMPORT_TABLE_EXIT_CODE } from './crash-exit-code'
 import { logGpuResets } from './gpu-resets'
+import { readGameFilesAhead, stopReadingGameFilesAhead } from './read-ahead'
 
 const { verifyGame, electronApp } = vi.hoisted(() => ({
   verifyGame: vi.fn<() => Promise<void>>(),
-  electronApp: { getAppPath: () => 'C:\\fake-app', isPackaged: true },
+  electronApp: {
+    getAppPath: () => 'C:\\fake-app',
+    getPath: () => 'C:\\fake-user-data',
+    isPackaged: true,
+  },
 }))
 vi.mock('virtual:sb-security-impl', () => ({ verifyGame }))
 
@@ -44,6 +49,10 @@ vi.mock('../log-paths', () => ({ gameLogBaseName: () => 'game' }))
 vi.mock('../settings', () => ({
   LocalSettingsManager: class {},
   ScrSettingsManager: class {},
+}))
+vi.mock('./read-ahead', () => ({
+  readGameFilesAhead: vi.fn(async () => {}),
+  stopReadingGameFilesAhead: vi.fn(),
 }))
 vi.mock('./map-store', () => ({ MapStore: class {} }))
 vi.mock('../wine', () => ({ isRunningUnderWine: async () => false }))
@@ -149,6 +158,21 @@ describe('ActiveGameManager packaged launch checks', () => {
     expect(vi.mocked(checkStarcraftPath).mock.invocationCallOrder[0]).toBeLessThan(
       verifyGame.mock.invocationCallOrder[0],
     )
+  })
+
+  it("reads StarCraft's files ahead for each launch, until the game starts", async () => {
+    vi.mocked(readGameFilesAhead).mockClear()
+    vi.mocked(stopReadingGameFilesAhead).mockClear()
+    const { manager } = launch()
+    await vi.waitFor(() =>
+      expect(readGameFilesAhead).toHaveBeenCalledExactlyOnceWith(
+        'C:\\StarCraft',
+        'C:\\fake-user-data',
+      ),
+    )
+    expect(stopReadingGameFilesAhead).not.toHaveBeenCalled()
+    manager.handleGameStart('launch-check')
+    expect(stopReadingGameFilesAhead).toHaveBeenCalledOnce()
   })
 
   it('fails a packaged launch when the DLL check rejects', async () => {

@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 use winapi::um::winuser::{MSG, PM_NOREMOVE, PM_QS_INPUT, PM_QS_SENDMESSAGE, PeekMessageW};
 
 use super::BwScr;
+use crate::archive_reads;
 
 const QUEUE_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 const REDRAW_AFTER: Duration = Duration::from_secs(1);
@@ -109,7 +110,8 @@ pub fn run<R>(load: Load, run_load: impl FnOnce() -> R) -> R {
     if load == Load::Images {
         IMAGES_REACHED.store(0, Ordering::Relaxed);
     }
-    let result = run_load();
+    let (result, reads) = archive_reads::measure(run_load);
+    let took = start.elapsed();
     if load == Load::Images {
         IMAGES_REACHED.store(NOT_LOADING, Ordering::Relaxed);
     }
@@ -127,6 +129,14 @@ pub fn run<R>(load: Load, run_load: impl FnOnce() -> R) -> R {
             pump.longest_redraw,
             pump.longest_gap,
             pump.longest_gap_after,
+        );
+        debug!(
+            "{} took {took:?}: {:?} in {} ReadFile calls for {} MB, {:?} outside of them",
+            load.name(),
+            reads.took,
+            reads.calls,
+            reads.bytes >> 20,
+            took.saturating_sub(reads.took),
         );
     }
     result

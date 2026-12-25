@@ -61,6 +61,7 @@ import { logGpuResets } from './gpu-resets'
 import { MapStore } from './map-store'
 import { NetcodeV2KeyRing } from './netcode-v2-key-ring'
 import { generateNetcodeV2KeyPair, NetcodeV2KeyPair } from './netcode-v2-keys'
+import { readGameFilesAhead, stopReadingGameFilesAhead } from './read-ahead'
 import { findRecentGameCrashEvents } from './windows-crash-events'
 
 // Fixed local UDP port for the game's netcode endpoint (normally ephemeral). A dev aid: pinning a
@@ -391,6 +392,21 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     }
   }
 
+  /**
+   * Gets the files StarCraft loads as it starts off the disk ahead of a launch, for when the player
+   * may be in a game soon (they are queueing, or entering a lobby).
+   */
+  readGameFilesAhead() {
+    this.localSettings
+      .get()
+      .then(({ starcraftPath }) =>
+        starcraftPath ? readGameFilesAhead(starcraftPath, app.getPath('userData')) : undefined,
+      )
+      .catch(err => {
+        log.error(`Error reading StarCraft's files ahead: ${getErrorStack(err)}`)
+      })
+  }
+
   private launchGameProcess(
     gameId: string,
     config: GameLaunchConfig,
@@ -406,6 +422,9 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     // about the game any more.
     const launchId = this.processReaper.launchStarting(gameId)
     this.emit('gameProcessLaunching', gameId)
+    // Replays and tests come here without any earlier warning, and what was read for a queue or
+    // lobby may have left the file cache since.
+    this.readGameFilesAhead()
     return doLaunch(
       gameId,
       attempt,
@@ -830,6 +849,7 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
   handleGameStart(gameId: string) {
     const game = this.gameFor(gameId)
     if (game) {
+      stopReadingGameFilesAhead()
       this.setStatus(game, GameStatus.Playing)
     }
   }

@@ -126,6 +126,7 @@ export function createLobby(
 ): ThunkAction {
   return abortableThunk(spec, async (_dispatch, getState) => {
     const userId = getState().auth.self?.user.id
+    ipcRenderer.send('activeGameReadFilesAhead')
     const network = await resolveNetworkParams()
     const race = await getRememberedLobbyRace(userId)
 
@@ -174,6 +175,7 @@ export function joinLobby(
 ): ThunkAction {
   return abortableThunk(spec, async (_dispatch, getState) => {
     const userId = getState().auth.self?.user.id
+    ipcRenderer.send('activeGameReadFilesAhead')
     const network = await resolveNetworkParams()
     const race = await getRememberedLobbyRace(userId)
 
