@@ -92,7 +92,10 @@ fn configure_companion() {
         Err(std::env::VarError::NotPresent) => return,
         Err(std::env::VarError::NotUnicode(_)) => panic!("Invalid companion configuration"),
     };
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    // Read when the script runs, since a shared build cache can supply a script that was compiled in
+    // another checkout.
+    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    let root = Path::new(&manifest_dir).parent().unwrap();
     let entry = root.join(directory).join("lib.rs");
     assert!(entry.is_file(), "Invalid companion configuration");
     let entry = entry
