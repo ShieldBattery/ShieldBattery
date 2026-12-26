@@ -54,6 +54,10 @@ export const SEASONS: ReadonlyArray<RatingChartSeason> = FIXTURE_SEASONS
 
 const CURRENT_SEASON = FIXTURE_SEASONS[FIXTURE_SEASONS.length - 1]
 
+const DAY_MS = 24 * 60 * 60 * 1000
+const GAME_MS = 20 * 60 * 1000
+const GAMES_PER_SESSION = 9
+
 /** Deterministic PRNG so the dev page looks the same on every reload. */
 function rng(seed: number): () => number {
   let s = seed >>> 0
@@ -66,7 +70,8 @@ function rng(seed: number): () => number {
 /**
  * Generates exactly `totalGames` points, split across the seasons by their share, so a
  * mode's chart plots as many games as its header claims. Games are dated across each
- * season's real span, since that's what the chart's axis and per-season bands read.
+ * season's real span, since that's what the chart's axis and per-season bands read, and in
+ * bursts, since that's how people play: a few sessions close together, then a long break.
  */
 function buildHistory(seed: number, targets: number[], totalGames: number): RatingChartPoint[] {
   const r = rng(seed)
@@ -90,7 +95,8 @@ function buildHistory(seed: number, targets: number[], totalGames: number): Rati
     const goal = targets[i]
     // Leave a margin at each end so a season's first game isn't exactly on the boundary.
     const span = (season.endDate - season.startDate) * 0.94
-    const step = span / Math.max(n, 1)
+    const bursts = 3
+    const sessionsPerBurst = Math.max(1, Math.ceil(n / GAMES_PER_SESSION / bursts))
 
     for (let g = 0; g < n; g++) {
       rating += (goal - rating) / Math.max(n - g, 1) + (r() - 0.5) * 34
@@ -103,8 +109,15 @@ function buildHistory(seed: number, targets: number[], totalGames: number): Rati
       if (points < 0) points = 0
 
       lifetimeGames++
+      const session = Math.floor(g / GAMES_PER_SESSION)
+      const burst = Math.floor(session / sessionsPerBurst)
       out.push({
-        changeDate: season.startDate + span * 0.03 + g * step,
+        gameNumber: out.length + 1,
+        changeDate:
+          season.startDate +
+          span * (0.03 + burst / bursts) +
+          (session % sessionsPerBurst) * DAY_MS +
+          (g % GAMES_PER_SESSION) * GAME_MS,
         rating: lifetimeGames >= NUM_PLACEMENT_MATCHES ? rating : null,
         points,
         seasonId: season.id,

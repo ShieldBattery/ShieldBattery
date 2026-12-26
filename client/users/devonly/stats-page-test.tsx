@@ -4,6 +4,7 @@ import { MatchmakingType } from '../../../common/matchmaking'
 import { buttonReset } from '../../material/button-reset'
 import { labelMedium } from '../../styles/typography'
 import { ModeStatsCard, ModeStatsCardState } from '../mode-stats-card'
+import { RatingAxis } from '../rating-chart-data'
 import { MODES_BY_PLAYTIME, SEASONS } from './stats-data'
 
 const Container = styled.div`
@@ -49,6 +50,7 @@ const CARD_STATES: ReadonlyArray<ModeStatsCardState> = ['ready', 'loading', 'err
  */
 export function StatsPageTest() {
   const [open, setOpen] = useState<MatchmakingType | undefined>(MODES_BY_PLAYTIME[0].type)
+  const [axis, setAxis] = useState<RatingAxis>('game')
   const [state, setState] = useState<ModeStatsCardState>('ready')
 
   return (
@@ -69,6 +71,8 @@ export function StatsPageTest() {
             losses={mode.losses}
             rating={mode.rating}
             seasonDelta={mode.seasonDelta}
+            axis={axis}
+            onAxisChange={setAxis}
             open={open === mode.type}
             onToggle={() => setOpen(open === mode.type ? undefined : mode.type)}
             state={state}

@@ -5,13 +5,14 @@ import styled from 'styled-components'
 import { isSoloType, MATCHMAKING_MODES, MatchmakingType } from '../../common/matchmaking'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { buttonReset } from '../material/button-reset'
+import { SegmentedButtonGroup } from '../material/segmented-button'
 import { SelectOption } from '../material/select/option'
 import { Select } from '../material/select/select'
 import { LoadingDotsArea } from '../progress/dots'
 import { styledWithAttrs } from '../styles/styled-with-attrs'
 import { bodySmall, labelMedium, singleLine, titleLarge, titleMedium } from '../styles/typography'
 import { RatingChart } from './rating-chart'
-import { RatingChartPoint, RatingChartSeason, RatingMetric } from './rating-chart-data'
+import { RatingAxis, RatingChartPoint, RatingChartSeason, RatingMetric } from './rating-chart-data'
 
 const ALL_SEASONS = 'all'
 
@@ -114,27 +115,14 @@ const Controls = styled.div`
   margin: 12px 0;
 `
 
-const ChipRow = styled.div`
-  display: flex;
-  gap: 6px;
-`
-
-const Chip = styled.button<{ $active: boolean }>`
-  ${buttonReset};
-  ${labelMedium};
-  padding: 5px 12px;
-  border-radius: 999px;
-
-  background: ${props => (props.$active ? 'var(--theme-container-highest)' : 'transparent')};
-  border: 1px solid
-    ${props => (props.$active ? 'var(--theme-primary)' : 'var(--theme-outline-variant)')};
-  color: ${props =>
-    props.$active ? 'var(--theme-on-surface)' : 'var(--theme-on-surface-variant)'};
-`
-
 const SeasonFilter = styled.div`
   width: 208px;
   max-width: 100%;
+`
+
+/** Set apart from the filters: they pick what's plotted, and this only picks how it's laid out. */
+const AxisButtons = styled(SegmentedButtonGroup<RatingAxis>)`
+  margin-left: auto;
 `
 
 const Downsampled = styled.div`
@@ -154,7 +142,8 @@ const LoadError = styled.div`
  *
  * Takes its history as props rather than fetching it, so the dev page can render the same
  * card against constructed data. Metric and season are the card's own UI state and stay
- * here — a caller has no reason to own them.
+ * here — a caller has no reason to own them. The axis is passed in because it's one choice for
+ * every mode on the tab.
  */
 export function ModeStatsCard({
   matchmakingType,
@@ -162,6 +151,8 @@ export function ModeStatsCard({
   losses,
   rating,
   seasonDelta,
+  axis,
+  onAxisChange,
   open,
   onToggle,
   state,
@@ -176,6 +167,8 @@ export function ModeStatsCard({
   /** The headline rating. Absent while the player is still in placement matches. */
   rating?: number
   seasonDelta?: number
+  axis: RatingAxis
+  onAxisChange: (axis: RatingAxis) => void
   open: boolean
   onToggle: () => void
   state: ModeStatsCardState
@@ -255,14 +248,15 @@ export function ModeStatsCard({
           {state === 'ready' ? (
             <>
               <Controls>
-                <ChipRow>
-                  <Chip $active={metric === 'rating'} onClick={() => setMetric('rating')}>
-                    {t('users.profile.stats.rating', 'MMR')}
-                  </Chip>
-                  <Chip $active={metric === 'points'} onClick={() => setMetric('points')}>
-                    {t('users.profile.stats.points', 'Points')}
-                  </Chip>
-                </ChipRow>
+                <SegmentedButtonGroup<RatingMetric>
+                  ariaLabel={t('users.profile.stats.metric', 'Rating type')}
+                  segments={[
+                    { value: 'rating', label: t('users.profile.stats.rating', 'MMR') },
+                    { value: 'points', label: t('users.profile.stats.points', 'Points') },
+                  ]}
+                  value={metric}
+                  onChange={setMetric}
+                />
                 <SeasonFilter>
                   <Select
                     value={season}
@@ -279,13 +273,24 @@ export function ModeStatsCard({
                     ))}
                   </Select>
                 </SeasonFilter>
+                <AxisButtons
+                  ariaLabel={t('users.profile.stats.axis', 'Chart layout')}
+                  segments={[
+                    { value: 'game', label: t('users.profile.stats.byGame', 'By game') },
+                    { value: 'date', label: t('users.profile.stats.byDate', 'By date') },
+                  ]}
+                  value={axis}
+                  onChange={onAxisChange}
+                />
               </Controls>
               <RatingChart
                 points={points}
                 seasons={seasons}
                 metric={metric}
+                axis={axis}
                 solo={isSoloType(matchmakingType)}
                 showSeasonBoundaries={season === ALL_SEASONS}
+                downsampled={downsampled}
               />
               {downsampled ? (
                 <Downsampled>

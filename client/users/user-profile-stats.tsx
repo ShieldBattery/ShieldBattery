@@ -17,7 +17,7 @@ import { LoadingDotsArea } from '../progress/dots'
 import { useAppDispatch } from '../redux-hooks'
 import { bodyLarge } from '../styles/typography'
 import { ModeStatsCard, ModeStatsCardState } from './mode-stats-card'
-import { RatingChartPoint, RatingChartSeason } from './rating-chart-data'
+import { RatingAxis, RatingChartPoint, RatingChartSeason } from './rating-chart-data'
 
 const UserRankedModesQuery = graphql(/* GraphQL */ `
   query UserRankedModes($userId: SbUserId!) {
@@ -39,6 +39,7 @@ const UserRatingHistoryQuery = graphql(/* GraphQL */ `
       totalGames
       downsampled
       points {
+        gameNumber
         changeDate
         rating
         points
@@ -90,6 +91,8 @@ export function UserProfileStats({
   // first card and start its fetch, and clicking the default card's header would be a no-op.
   const [open, setOpen] = useState<MatchmakingType | undefined | null>(null)
   const openMode = open === null ? modes[0]?.matchmakingType : open
+  // Shared by every mode, so opening another card doesn't undo the choice.
+  const [axis, setAxis] = useState<RatingAxis>('game')
 
   // The profile request only carries the *current* season, so on a direct load of this tab the
   // store has one entry -- and every season-aware decision in the chart quietly degrades:
@@ -188,6 +191,8 @@ export function UserProfileStats({
             rating={rating}
             seasonDelta={mode.delta ?? undefined}
             seasons={chartSeasons}
+            axis={axis}
+            onAxisChange={setAxis}
             open={openMode === type}
             onToggle={() => setOpen(openMode === type ? undefined : type)}
           />
@@ -206,6 +211,8 @@ function ConnectedModeStatsCard({
   rating,
   seasonDelta,
   seasons,
+  axis,
+  onAxisChange,
   open,
   onToggle,
 }: {
@@ -216,6 +223,8 @@ function ConnectedModeStatsCard({
   rating?: number
   seasonDelta?: number
   seasons: ReadonlyArray<RatingChartSeason>
+  axis: RatingAxis
+  onAxisChange: (axis: RatingAxis) => void
   open: boolean
   onToggle: () => void
 }) {
@@ -232,6 +241,7 @@ function ConnectedModeStatsCard({
   })
 
   const points: RatingChartPoint[] = (data?.userRatingHistory.points ?? []).map(p => ({
+    gameNumber: p.gameNumber,
     changeDate: Number(new Date(p.changeDate)),
     rating: p.rating,
     points: p.points,
@@ -249,6 +259,8 @@ function ConnectedModeStatsCard({
       losses={losses}
       rating={rating}
       seasonDelta={seasonDelta}
+      axis={axis}
+      onAxisChange={onAxisChange}
       open={open}
       onToggle={onToggle}
       state={fetching && !data ? 'loading' : state}
