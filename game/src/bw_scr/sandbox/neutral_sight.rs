@@ -9,7 +9,7 @@
 //! [`STAND_IN`]'s and that player saw the target. A cloaked target stays hidden from it unless
 //! something of the neutral player's detects it. Only those orders do, and only for their own
 //! length: everything else a unit does goes by its real player. Within them its upgrades are still
-//! its real player's (see [`as_itself`]), and so is what it fires.
+//! its real player's (see [`as_itself`]), and so is what it fires (see [`take_back_shots`]).
 
 use std::ptr;
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -80,7 +80,7 @@ pub(in crate::bw_scr) unsafe fn hook(
         unsafe {
             exe.hook_closure_address(
                 hooks::OrderFn,
-                |unit, orig| with_target_seen(unit, || orig(unit)),
+                move |unit, orig| with_target_seen(bw, unit, || orig(unit)),
                 step.0 as usize - base,
             );
         }
@@ -89,10 +89,16 @@ pub(in crate::bw_scr) unsafe fn hook(
 
 /// Runs `order`, a step of one of the orders `unit` has to see its target for, with the target in
 /// its sight if it is a neutral unit of a sandbox game.
-pub(in crate::bw_scr) unsafe fn with_target_seen(unit: *mut bw::Unit, order: impl FnOnce()) {
+pub(in crate::bw_scr) unsafe fn with_target_seen(
+    bw: &BwScr,
+    unit: *mut bw::Unit,
+    order: impl FnOnce(),
+) {
     unsafe {
         if (*unit).player == NEUTRAL_PLAYER && game_thread::is_sandbox() {
             as_stand_in(unit, order);
+            let bullets = bw.rollback_list_head("first_active_bullet") as *mut bw::Bullet;
+            take_back_shots(unit, bullets);
         } else {
             order();
         }
@@ -127,6 +133,32 @@ unsafe fn as_stand_in(unit: *mut bw::Unit, order: impl FnOnce()) {
         if (*target).flingy.sprite == sprite {
             let mask = &mut (*sprite.cast::<scr::Sprite>()).visibility_mask;
             *mask = *mask & !bit | seen;
+        }
+    }
+}
+
+/// Makes what the neutral `unit` fired while it was the stand-in's the neutral player's, of all the
+/// bullets in flight from the `first` on.
+///
+/// A unit fires as its attack's animation gets to the shot. Most take a frame to, by when they are
+/// the neutral player's again, but an animation can start with it (a Goliath's guns), and then the
+/// step that starts the animation makes the bullet. A turret's shots are the unit's it is on.
+unsafe fn take_back_shots(unit: *mut bw::Unit, first: *mut bw::Bullet) {
+    unsafe {
+        let mut bullet = first;
+        while !bullet.is_null() {
+            let shooter = (*bullet).parent;
+            if (*bullet).player == STAND_IN
+                && !shooter.is_null()
+                && (shooter == unit || shooter == (*unit).subunit)
+            {
+                (*bullet).player = NEUTRAL_PLAYER;
+                let sprite = (*bullet).flingy.sprite.cast::<scr::Sprite>();
+                if !sprite.is_null() {
+                    (*sprite).player = NEUTRAL_PLAYER;
+                }
+            }
+            bullet = (*bullet).flingy.next.cast();
         }
     }
 }
@@ -193,6 +225,45 @@ mod test {
                 assert_eq!((*unit).player, NEUTRAL_PLAYER);
                 assert_eq!((*target).detection_status, detection);
                 assert_eq!(sprite.visibility_mask, mask);
+            }
+        }
+    }
+
+    #[test]
+    fn what_a_unit_or_its_turret_fired_as_the_stand_in_becomes_neutral() {
+        unsafe {
+            let mut units: [bw::Unit; 3] = mem::zeroed();
+            let [body, turret, other] = units.each_mut().map(|unit| &raw mut *unit);
+            (*body).subunit = turret;
+            (*turret).subunit = body;
+            // Who fired each bullet, as whose, and whose it is once the body and the turret had
+            // their steps.
+            let fired = [
+                (body, STAND_IN, NEUTRAL_PLAYER),
+                (other, STAND_IN, STAND_IN),
+                (ptr::null_mut(), STAND_IN, STAND_IN),
+                (body, 3, 3),
+                (body, NEUTRAL_PLAYER, NEUTRAL_PLAYER),
+            ];
+            for unit in [body, turret] {
+                let mut sprites: [scr::Sprite; 5] = mem::zeroed();
+                let mut bullets: [bw::Bullet; 5] = mem::zeroed();
+                let first = bullets.as_mut_ptr();
+                for (index, &(shooter, player, _)) in fired.iter().enumerate() {
+                    let bullet = first.add(index);
+                    (*bullet).parent = shooter;
+                    (*bullet).player = player;
+                    sprites[index].player = player;
+                    (*bullet).flingy.sprite = (&raw mut sprites[index]).cast();
+                    if index + 1 < fired.len() {
+                        (*bullet).flingy.next = first.add(index + 1).cast();
+                    }
+                }
+                take_back_shots(unit, first);
+                for (index, &(.., player)) in fired.iter().enumerate() {
+                    assert_eq!(bullets[index].player, player, "bullet {index}");
+                    assert_eq!(sprites[index].player, player, "bullet {index}'s sprite");
+                }
             }
         }
     }
