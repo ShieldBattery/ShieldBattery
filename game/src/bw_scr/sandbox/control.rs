@@ -21,20 +21,22 @@
 //!
 //! Selecting a unit of another player makes the person act as that player, so a click on one of
 //! their units is all it takes to command them, and a click on one of the person's own takes them
-//! back. Leaving the game makes them themselves again.
+//! back. The map's neutral units are commanded the same way, all but its minerals and geysers, which
+//! take no orders (see [`takes_orders`]). Leaving the game makes them themselves again.
 //!
 //! Of a box over units that aren't the player acted as's, the game selects just one, or a building
 //! or a geyser among them, and a double click or a Ctrl+click on one of them selects only it. So
-//! the press that made such a selection is kept (see [`note_gesture`]), and the selection that
-//! follows it is widened to the units of one owner the box covers (see [`preferred_owner`]), or to
-//! those of the clicked one's kind and owner on screen, before the person acts as them. A box that
-//! covers something of the player acted as keeps to that, as the game's own selection does. The
-//! map's neutral units are selected together the same way, critters among them, though nobody can
-//! be acted as to order them.
+//! the press that made such a selection is kept (see [`note_gesture`]), and the selection the game
+//! makes for it (see [`note_selected`]) is widened to the units of one owner the box covers (see
+//! [`preferred_owner`]), or to those of the clicked one's kind and owner on screen, before the person
+//! acts as them. A box that covers something of the player acted as keeps to that, as the game's own
+//! selection does. The map's neutral units are selected together the same way, critters among them.
 
 use std::cmp::Reverse;
 use std::time::{Duration, Instant};
 
+use bw_dat::UnitId;
+use overlay_ui::sandbox::NEUTRAL_PLAYER;
 use parking_lot::Mutex;
 
 use super::orders::SELECTION_SLOTS;
@@ -70,8 +72,19 @@ pub(in crate::bw_scr) enum SelectGesture {
     SameKind(MapArea),
 }
 
-/// The last press's gesture, and when it was made.
-static GESTURE: Mutex<Option<(SelectGesture, Instant)>> = Mutex::new(None);
+/// A press's gesture, and what came of it.
+#[derive(Copy, Clone)]
+struct NotedGesture {
+    gesture: SelectGesture,
+    at: Instant,
+    /// Whether the game has selected something since the press. Until it has, the selection is the
+    /// one from before the press: the game selects with the release, and a press that gives an
+    /// order or hits nothing selects nothing at all.
+    selected: bool,
+}
+
+/// The last press's gesture.
+static GESTURE: Mutex<Option<NotedGesture>> = Mutex::new(None);
 
 /// How long after a press the selection it made is still taken to come from it.
 const GESTURE_LIFETIME: Duration = Duration::from_secs(1);
@@ -79,15 +92,48 @@ const GESTURE_LIFETIME: Duration = Duration::from_secs(1);
 /// Keeps what the person's press on the map that the game is taking asks of its selection, or
 /// `None` for a plain click, which asks for just the unit clicked.
 pub(in crate::bw_scr) fn note_gesture(gesture: Option<SelectGesture>) {
-    *GESTURE.lock() = gesture.map(|x| (x, Instant::now()));
+    *GESTURE.lock() = gesture.map(|gesture| NotedGesture {
+        gesture,
+        at: Instant::now(),
+        selected: false,
+    });
 }
 
-/// The gesture of the last press, while it is fresh.
+/// Notes that the game selected something for the person, as opposed to a step or the sandbox
+/// changing what is selected.
+pub(in crate::bw_scr) fn note_selected() {
+    if let Some(noted) = &mut *GESTURE.lock() {
+        noted.selected = true;
+    }
+}
+
+/// The gesture of the last press, once the game has made its selection for it and while it is
+/// fresh.
 fn recent_gesture() -> Option<SelectGesture> {
     GESTURE
         .lock()
-        .filter(|&(_, at)| at.elapsed() < GESTURE_LIFETIME)
-        .map(|(gesture, _)| gesture)
+        .filter(|noted| noted.selected && noted.at.elapsed() < GESTURE_LIFETIME)
+        .map(|noted| noted.gesture)
+}
+
+/// Whether the person can act as `player`: one of the eight, or the one the map's neutral units
+/// belong to.
+pub(super) fn can_act_as(player: u8) -> bool {
+    player < 8 || player == NEUTRAL_PLAYER
+}
+
+/// Whether selecting `unit`, one of `owner`'s, makes the person act as `owner`. The map's minerals
+/// and geysers don't: they take no orders, and clicking one only looks at what it holds.
+fn takes_orders(unit: UnitId, owner: u8) -> bool {
+    use bw_dat::unit;
+    let is_resource = matches!(
+        unit,
+        unit::MINERAL_FIELD_1
+            | unit::MINERAL_FIELD_2
+            | unit::MINERAL_FIELD_3
+            | unit::VESPENE_GEYSER
+    );
+    can_act_as(owner) && !(owner == NEUTRAL_PLAYER && is_resource)
 }
 
 /// Whether `unit` can be selected with others: what the game would select together, and neutral
@@ -145,8 +191,12 @@ unsafe fn widened(bw: &BwScr, gesture: SelectGesture, picked: Unit) -> Vec<Unit>
                     && selected_with_others(unit)
             })
             .collect();
+        // Acting as the map's neutral units, the game takes a mineral field in the box for one of
+        // their own and picks it over everyone else's units.
+        let keeps_owner =
+            acting_as(bw) == Some(picked.player()) && takes_orders(picked.id(), picked.player());
         let owner = match kind {
-            None if acting_as(bw) != Some(picked.player()) => {
+            None if !keeps_owner => {
                 let owners: Vec<u8> = found.iter().map(|unit| unit.player()).collect();
                 preferred_owner(&owners, person(bw))
             }
@@ -193,9 +243,14 @@ pub(super) unsafe fn as_person<R>(bw: &BwScr, f: impl FnOnce() -> R) -> R {
         let outdated = outdated_selection(bw);
         let reselect = follow_selection(bw).or(outdated);
         apply(bw);
-        // Selected again only now, so the console is rebuilt for who the person acts as.
+        // Selected again only now, so the console is rebuilt for who the person acts as, and the
+        // command that selects them, which their next orders act on, is run as that player.
         if let Some(units) = reselect {
-            bw.engine_select(&units);
+            let acting_as = acting_as(bw);
+            match units.iter().all(|&unit| Some((*unit).player) == acting_as) {
+                true => bw.engine_select_and_send(&units),
+                false => bw.engine_select(&units),
+            }
         }
         result
     }
@@ -304,12 +359,11 @@ pub(super) unsafe fn act_as(bw: &BwScr, player: Option<u8>) {
 }
 
 /// Makes the person act as the owner of the units they have selected, when those are all one other
-/// player's. The owner's selection in the simulation is made the same units, since the selection
-/// command the game sent for them ran as the player acted as before. Returns the units to select
-/// again once the new identity is in place, which rebuilds the console for it.
+/// player's. Returns the units to select again once the new identity is in place, which rebuilds the
+/// console for it and makes them the owner's selection in the simulation: the selection command the
+/// game sent for them is run as the player acted as before.
 ///
-/// Nobody is acted as for the map's neutral units, which are only selected together where the press
-/// that picked one asked for more.
+/// Nobody is acted as for a unit that takes no orders (see [`takes_orders`]).
 unsafe fn follow_selection(bw: &BwScr) -> Option<Vec<*mut crate::bw::Unit>> {
     unsafe {
         if bw.game().is_null() {
@@ -328,35 +382,21 @@ unsafe fn follow_selection(bw: &BwScr) -> Option<Vec<*mut crate::bw::Unit>> {
             _ => None,
         }
         .filter(|units| *units != selected);
-        let owner = widen
+        let first = *widen
             .as_ref()
             .and_then(|units| units.first())
-            .unwrap_or(&picked)
-            .player();
-        if owner >= 8 {
-            return widen.map(|units| units.iter().map(|x| **x).collect());
-        }
-        if acting_as(bw) == Some(owner) {
+            .unwrap_or(&picked);
+        let owner = first.player();
+        if !takes_orders(first.id(), owner) || acting_as(bw) == Some(owner) {
             // The game widens a gesture over the units of who the person acts as itself, but not
             // a double click whose first click made them act as the owner.
-            let units = widen?;
-            // Queued behind the click's own selection command, which is queued too.
-            if let Some(commands) = super::orders::select_command(bw, &units) {
-                queue(SandboxAction::RunCommands {
-                    player: owner,
-                    commands,
-                });
-            }
-            return Some(units.iter().map(|x| **x).collect());
+            return widen.map(|units| units.iter().map(|x| **x).collect());
         }
         if let Some(units) = widen {
             selected = units;
         }
         let person = person(bw);
         CONTROL.lock().acting_as = (Some(owner) != person).then_some(owner);
-        if let Err(e) = super::orders::select_as(bw, owner, &selected) {
-            warn!("Sandbox: couldn't select the units of player {owner} as them: {e:?}");
-        }
         debug!(
             "Sandbox: the selection is {} units of player {owner}; acting as them (the person is \
              {person:?})",
@@ -413,8 +453,54 @@ pub(in crate::bw_scr) unsafe fn intercept(bw: &BwScr, command: &[u8]) -> bool {
 
 #[cfg(test)]
 mod test {
-    use super::{acts_on_units, preferred_owner};
+    use bw_dat::unit;
+    use overlay_ui::sandbox::NEUTRAL_PLAYER;
+
+    use super::{
+        SelectGesture, acts_on_units, note_gesture, note_selected, preferred_owner, recent_gesture,
+        takes_orders,
+    };
     use crate::bw::commands::id;
+    use crate::bw_scr::sandbox::MapArea;
+
+    #[test]
+    fn everything_neutral_takes_orders_but_minerals_and_geysers() {
+        for unit in [unit::MARINE, unit::KAKARU, unit::BARRACKS, unit::REFINERY] {
+            assert!(takes_orders(unit, NEUTRAL_PLAYER), "{unit:?}");
+        }
+        for unit in [
+            unit::MINERAL_FIELD_1,
+            unit::MINERAL_FIELD_2,
+            unit::MINERAL_FIELD_3,
+            unit::VESPENE_GEYSER,
+        ] {
+            assert!(!takes_orders(unit, NEUTRAL_PLAYER), "{unit:?}");
+            assert!(takes_orders(unit, 3), "{unit:?}");
+        }
+        // The players between the eight and the neutral one, which units of a map can belong to.
+        assert!(!takes_orders(unit::MARINE, 8));
+    }
+
+    #[test]
+    fn a_gesture_waits_for_the_selection_the_game_makes_for_it() {
+        let gesture = SelectGesture::SameKind(MapArea {
+            left: 0,
+            top: 0,
+            right: 640,
+            bottom: 400,
+        });
+        // A selection from before the press isn't the gesture's.
+        note_gesture(None);
+        note_selected();
+        note_gesture(Some(gesture));
+        assert_eq!(recent_gesture(), None);
+        note_selected();
+        assert_eq!(recent_gesture(), Some(gesture));
+        // A plain click takes the gesture before it back.
+        note_gesture(None);
+        note_selected();
+        assert_eq!(recent_gesture(), None);
+    }
 
     #[test]
     fn a_box_takes_the_persons_units_then_a_players_then_the_maps() {

@@ -40,6 +40,7 @@ pub use self::alliances::AllianceRules;
 use self::alliances::AlliancesState;
 use self::chat_history::ChatHistoryCache;
 use self::production::ProductionState;
+pub(super) use self::production::does_something_for;
 use self::stats::ObserverViewCache;
 
 pub use self::first_person::{

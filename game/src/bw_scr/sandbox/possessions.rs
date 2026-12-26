@@ -5,7 +5,7 @@ use bw_dat::{TechId, UpgradeId};
 use overlay_ui::sandbox::{Research, all_research};
 use parking_lot::Mutex;
 
-use super::{control, is_dying_or_erased, units_with_loaded};
+use super::{control, is_dying_or_erased, unit_upgrades, units_with_loaded};
 use crate::bw::Bw;
 use crate::bw_scr::BwScr;
 
@@ -115,6 +115,8 @@ pub(super) unsafe fn set_research(bw: &BwScr, player: u8, levels: &[(Research, u
                     let upgrade = UpgradeId(u16::from(id));
                     let level = level.min(game.upgrade_max_level(player, upgrade));
                     game.set_upgrade_level(player, upgrade, level);
+                    // The latest word on it goes for every unit of theirs.
+                    unit_upgrades::follow_player(player, upgrade);
                 }
                 Research::Tech(id) => {
                     game.set_tech_level(player, TechId(u16::from(id)), level.min(1));

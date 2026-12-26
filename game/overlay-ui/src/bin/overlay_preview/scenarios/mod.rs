@@ -200,7 +200,7 @@ impl Preset {
 /// translated strings, picked as the busiest state each one has, since that is where long text runs
 /// out of room first. The kitchen sink is left out — it is a specimen sheet of the kit, not a screen
 /// whose copy is translated.
-pub const PSEUDOLOCALE_PRESETS: [Preset; 20] = [
+pub const PSEUDOLOCALE_PRESETS: [Preset; 21] = [
     Preset::Disconnect(disconnect::Preset::Droppable),
     Preset::NetStat(netstat::Preset::Degraded),
     Preset::ChatHistory(chat_history::Preset::Busy),
@@ -233,6 +233,7 @@ pub const PSEUDOLOCALE_PRESETS: [Preset; 20] = [
     Preset::Sandbox(sandbox::Preset::Units),
     Preset::Sandbox(sandbox::Preset::Everything),
     Preset::Sandbox(sandbox::Preset::PausedEdited),
+    Preset::Sandbox(sandbox::Preset::UnitUpgrades),
 ];
 
 /// Every scenario preset, in selector order.

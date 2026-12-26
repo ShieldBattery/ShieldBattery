@@ -7,6 +7,7 @@ use super::bar::{BAND_START, MoreRow, RESOURCES_WIDTH, chip_id, more_row_id};
 use super::cheats::{Button, amount_id, button_id};
 use super::icons::Icon;
 use super::palette::{Tab, WHEEL_NOTCH, common_first_word, tab_id, tile_id};
+use super::research::unit_upgrade_id;
 use super::sides::{Side, side_id, square_id};
 use super::strip::{GIVE_SQUARES, StripControl, strip_id};
 use super::*;
@@ -192,7 +193,9 @@ fn everything_up_at_once_stands_clear_of_everything_else() {
         let mut ui = SandboxUi::default();
         let mut view = crowded();
         let mut templar = selected(0);
+        templar.shields = Some((40, 40));
         templar.energy = Some((50, 200));
+        templar.upgrades = vec![unit_upgrade(5, 0, 3)];
         view.selection = Some(templar);
         ui.set_palette_out(true);
         ui.palette.pick_enemy(1);
@@ -272,8 +275,27 @@ fn selected(owner: u8) -> SelectionView {
         owner,
         hit_points: 35,
         max_hit_points: 35,
+        shields: None,
         energy: None,
+        upgrades: Vec::new(),
         resources: None,
+    }
+}
+
+/// The upgrade `id` of the units selected, at `level` out of `most`.
+fn unit_upgrade(id: u8, level: u8, most: u8) -> SelectedUpgradeView {
+    SelectedUpgradeView {
+        upgrade: id,
+        name: "Ground Weapons".into(),
+        icon: ProductionIcon {
+            texture: None,
+            index: u16::from(id),
+            size: None,
+            margin: 0.0,
+            wireframe: None,
+        },
+        level,
+        most,
     }
 }
 
@@ -475,6 +497,36 @@ fn every_press_places_however_fast_and_far_the_pointer_moves() {
     assert_eq!(ui.hand, Some(Hand::Unit(37)), "still in hand");
 }
 
+/// How many units each of the spawns in `commands` makes.
+fn spawn_counts(commands: &[SandboxCommand]) -> Vec<u8> {
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            SandboxCommand::Spawn { count, .. } => Some(*count),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_count_is_for_one_press_that_places_something() {
+    let at = pos2(700.0, 300.0);
+    let (ctx, mut ui, view) = placing_at(at);
+    ui.take_in_hand(Some((37, 6)));
+    let press = || {
+        [
+            button(at, PointerButton::Primary, true),
+            button(at, PointerButton::Primary, false),
+        ]
+    };
+    // Two presses in one frame, the second of which comes after the count is used up.
+    let events = [press(), press()].concat();
+    let out = frame_with(&ctx, &mut ui, &view, SCREEN, events);
+    assert_eq!(spawn_counts(&out.commands), [6, 1]);
+    assert_eq!(ui.palette.count(), 1);
+    assert_eq!(ui.hand, Some(Hand::Unit(37)), "still in hand");
+}
+
 #[test]
 fn a_press_on_a_panel_places_nothing_and_a_right_press_lets_go_of_the_unit() {
     let on_map = pos2(700.0, 300.0);
@@ -593,6 +645,10 @@ fn a_building_goes_only_where_the_games_rules_let_it_unless_told_otherwise() {
         at: map_point(&SandboxView::default(), at),
         anywhere,
     };
+    ui.palette.set_count(2);
+    assert_eq!(press(&mut ui, refused), []);
+    assert_eq!(ui.palette.count(), 2, "for the next press to place");
+    ui.palette.set_count(1);
     assert_eq!(press(&mut ui, refused), []);
     assert_eq!(press(&mut ui, allowed), [spawn(allowed, false)]);
     ui.palette.anywhere = true;
@@ -1147,11 +1203,70 @@ fn units_are_given_to_anyone_but_their_owner_and_minerals_to_nobody() {
 }
 
 #[test]
-fn a_press_on_a_slider_sets_what_it_is_pressed_at() {
+fn a_press_on_a_selected_units_upgrade_asks_for_one_more_level_and_for_none_from_the_most() {
+    let press = |level, most, size| {
+        let mut ui = SandboxUi::default();
+        let mut zealot = selected(1);
+        zealot.upgrades = vec![unit_upgrade(5, 0, 3), unit_upgrade(13, level, most)];
+        let open = strip_id(StripControl::Upgrades);
+        assert_eq!(click_in_strip(&mut ui, zealot.clone(), size, open), []);
+        assert_eq!(ui.menu, Some(Menu::Upgrades));
+        let mut view = crowded();
+        view.selection = Some(zealot);
+        let tile = unit_upgrade_id(13);
+        let asked = click(&view, &mut ui, size, |ctx| widget(ctx, tile));
+        assert_eq!(ui.menu, Some(Menu::Upgrades));
+        asked
+    };
+    for size in [vec2(1024.0, 640.0), SCREEN] {
+        for (level, most, next) in [(0, 3, 1), (2, 3, 3), (3, 3, 0), (0, 1, 1), (1, 1, 0)] {
+            let asked = SandboxCommand::SetSelectionUpgrade {
+                upgrade: 13,
+                level: next,
+            };
+            assert_eq!(press(level, most, size), [asked]);
+        }
+    }
+}
+
+#[test]
+fn the_upgrades_close_once_what_is_selected_has_none() {
+    let ctx = context();
     let mut ui = SandboxUi::default();
-    let health = strip_id(StripControl::Health);
-    let commands = click_in_strip(&mut ui, selected(1), SCREEN, health);
-    assert_eq!(commands, [SandboxCommand::SetSelectionHealth(50)]);
+    let mut view = crowded();
+    let mut zealot = selected(1);
+    zealot.upgrades = vec![unit_upgrade(13, 0, 3)];
+    view.selection = Some(zealot);
+    ui.set_palette_out(true);
+    ui.open_unit_upgrades();
+    for _ in 0..2 {
+        frame(&ctx, &mut ui, &view, SCREEN);
+    }
+    assert_eq!(ui.menu, Some(Menu::Upgrades));
+    view.selection = Some(selected(1));
+    frame(&ctx, &mut ui, &view, SCREEN);
+    assert_eq!(ui.menu, None);
+}
+
+#[test]
+fn a_press_on_a_slider_sets_what_it_is_pressed_at() {
+    let press = |control| {
+        let mut ui = SandboxUi::default();
+        let mut templar = selected(1);
+        templar.shields = Some((40, 40));
+        templar.energy = Some((50, 200));
+        click_in_strip(&mut ui, templar, SCREEN, strip_id(control))
+    };
+    for (control, asked) in [
+        (
+            StripControl::Shields,
+            SandboxCommand::SetSelectionShields(50),
+        ),
+        (StripControl::Health, SandboxCommand::SetSelectionHealth(50)),
+        (StripControl::Energy, SandboxCommand::SetSelectionEnergy(50)),
+    ] {
+        assert_eq!(press(control), [asked]);
+    }
 }
 
 /// The units the remover is tried on: a Hatchery with a Drone before it, and a mineral field.

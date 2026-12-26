@@ -6,8 +6,8 @@ use bw_dat::{TechId, Unit, UnitId, UpgradeId};
 use egui::{Pos2, Rect};
 use overlay_ui::sandbox::{
     Cheat, MapUnitView, MapWindow, Mode, NEUTRAL_PLAYER, PlayerView, Research, ResearchState,
-    SandboxCommand, SandboxView, SelectionView, SpawnRace, StateUnavailable, research_views,
-    spawn_units,
+    SandboxCommand, SandboxView, SelectedUpgradeView, SelectionView, SpawnRace, StateUnavailable,
+    all_research, research_views, spawn_units,
 };
 
 use super::{BwVars, MapView, production, stats};
@@ -98,7 +98,7 @@ pub(super) fn build_view(
             })
             .collect(),
         units,
-        selection: selection(bw),
+        selection: selection(bw, state.can_upgrade_units),
         units_on_map: match shown.units_on_map {
             true => units_on_map(bw, state.visions),
             false => Vec::new(),
@@ -140,8 +140,9 @@ fn unit_name(bw: &BwVars, id: UnitId) -> String {
         .unwrap_or_default()
 }
 
-/// The units the local player has selected, as the controls that change them show them.
-fn selection(bw: &BwVars) -> Option<SelectionView> {
+/// The units the local player has selected, as the controls that change them show them, with their
+/// upgrades where they can have some of their own.
+fn selection(bw: &BwVars, can_upgrade: bool) -> Option<SelectionView> {
     let units: Vec<Unit> = bw.client_selection.iter().flatten().copied().collect();
     let first = *units.first()?;
     let is_resource = is_map_resource(first);
@@ -166,6 +167,14 @@ fn selection(bw: &BwVars) -> Option<SelectionView> {
             None => kinds.push((kind.0, 1)),
         }
     }
+    let shields = units
+        .iter()
+        .filter(|unit| unit.id().has_shields())
+        .map(|unit| {
+            let shown = |shields: i32| shields.max(0) as u32 / 256;
+            (shown(unit.shields()), shown(unit.id().shields()))
+        })
+        .reduce(|(shields, most), (x, y)| (shields + x, most + y));
     let energy = units
         .iter()
         .filter_map(|&unit| sandbox::energy(bw.game, unit))
@@ -177,9 +186,40 @@ fn selection(bw: &BwVars) -> Option<SelectionView> {
         owner: first.player(),
         hit_points,
         max_hit_points,
+        shields,
         energy,
+        upgrades: match can_upgrade && !is_resource {
+            true => unit_upgrades(bw, &units),
+            false => Vec::new(),
+        },
         resources: is_resource.then(|| u32::from(first.resource_amount())),
     })
+}
+
+/// The upgrades that do something for any of `units` and that a unit can have of its own.
+fn unit_upgrades(bw: &BwVars, units: &[Unit]) -> Vec<SelectedUpgradeView> {
+    all_research()
+        .filter_map(|research| match research {
+            Research::Upgrade(id) => Some(id),
+            Research::Tech(_) => None,
+        })
+        .filter_map(|id| {
+            let upgrade = UpgradeId(u16::from(id));
+            let level = units
+                .iter()
+                .filter(|&&unit| sandbox::can_have_upgrade(unit, upgrade))
+                .map(|&unit| sandbox::unit_upgrade_level(bw.game, unit, upgrade))
+                .min()?;
+            let subject = TimelineSubject::Upgrade(upgrade);
+            Some(SelectedUpgradeView {
+                upgrade: id,
+                name: production::timeline_name(subject, bw).unwrap_or_default(),
+                icon: production::timeline_icon(subject, bw),
+                level,
+                most: sandbox::most_levels(upgrade),
+            })
+        })
+        .collect()
 }
 
 /// Whether `unit` is a mineral field or a geyser nobody has built on.
@@ -350,8 +390,17 @@ pub(super) fn action_for(command: SandboxCommand) -> Option<SandboxAction> {
         SandboxCommand::SetSelectionHealth(percent) => {
             SandboxAction::SetSelectionHealth { percent }
         }
+        SandboxCommand::SetSelectionShields(percent) => {
+            SandboxAction::SetSelectionShields { percent }
+        }
         SandboxCommand::SetSelectionEnergy(percent) => {
             SandboxAction::SetSelectionEnergy { percent }
+        }
+        SandboxCommand::SetSelectionUpgrade { upgrade, level } => {
+            SandboxAction::SetSelectionUpgrade {
+                upgrade: UpgradeId(u16::from(upgrade)),
+                level,
+            }
         }
         SandboxCommand::SetSelectionResources(amount) => {
             SandboxAction::SetSelectionResources { amount }
@@ -380,6 +429,7 @@ mod tests {
             has_building_rules: true,
             can_kill: true,
             can_give: true,
+            can_upgrade_units: true,
             state: StatePanel::default(),
             map_revealed: conditions.cheats.reveal_map,
             speed: SPEEDS[2],

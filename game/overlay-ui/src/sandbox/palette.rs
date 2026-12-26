@@ -388,6 +388,14 @@ impl Tiles {
         }
     }
 
+    /// `count` tiles in a menu, in rows of at most seven, and how wide that is.
+    pub(super) fn in_menu(count: usize) -> (Tiles, f32) {
+        let size = vec2(42.0, 35.0);
+        let columns = count.clamp(1, 7);
+        let width = columns as f32 * (size.x + TILE_GAP) - TILE_GAP;
+        (Tiles { size, columns }, width)
+    }
+
     /// Where each of `count` tiles stands from the corner of their grid, and how tall that is.
     pub(super) fn places(self, count: usize) -> (impl Iterator<Item = Rect>, f32) {
         let step = self.size + Vec2::splat(TILE_GAP);

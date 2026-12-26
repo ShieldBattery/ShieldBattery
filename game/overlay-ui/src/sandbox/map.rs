@@ -55,7 +55,8 @@ pub(super) fn map_layer(ctx: &Context, add: impl FnOnce(&mut Ui, &Response)) -> 
 
 /// Takes presses on the map while units are in hand, and draws what a press will do. They stay in
 /// hand after a press, so they can be placed again and again; a right press or `Esc` lets go of
-/// them, and the wheel steps how many of a unit a press places.
+/// them. The wheel steps how many of a unit the next press places, and the one after it places one
+/// again.
 pub(super) fn placing_layer(
     ctx: &Context,
     view: &SandboxView,
@@ -72,7 +73,13 @@ pub(super) fn placing_layer(
         for (button, at) in presses_on(ctx, response.layer_id) {
             match button {
                 PointerButton::Primary => {
-                    commands.extend(place(view, palette, hand, screen, at));
+                    let placed = place(view, palette, hand, screen, at);
+                    // A press where nothing can go is one to make again somewhere else, with as
+                    // many.
+                    if !placed.is_empty() {
+                        palette.set_count(1);
+                    }
+                    commands.extend(placed);
                 }
                 PointerButton::Secondary => {
                     disarm = true;

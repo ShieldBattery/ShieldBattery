@@ -6943,6 +6943,25 @@ mod hooks {
         !0 => UpdateUnitVisibility(*mut bw::Unit);
     );
 
+    // What the game works out about a unit from its player's upgrades, all but the last methods on
+    // the unit, which is in ecx on 32-bit.
+    thiscall_hooks!(
+        // (target, bullet, damage divisor)
+        !0 => HitUnit(*mut bw::Unit, *mut bw_dat::structs::Bullet, u32);
+        // (target, damage, weapon id, damage divisor, direction, attacker, attacking player)
+        !0 => DoWeaponDamage(*mut bw::Unit, u32, u32, u32, u32, *mut bw::Unit, u32);
+        // (unit, weapon id) -> pixels
+        !0 => GetAttackRange(*mut bw::Unit, u32) -> u32;
+        !0 => GetTargetAcquisitionRange(*mut bw::Unit) -> u32;
+        !0 => GetSightRange(*mut bw::Unit, u32) -> u32;
+        !0 => UnitMaxEnergy(*mut bw::Unit) -> u32;
+        !0 => UnitApplySpeedUpgrades(*mut bw::Unit);
+    );
+    whack_hooks!(0, // cdecl
+        // (unit id, player, the unit to make it) -> 1 if it can
+        !0 => CheckUnitRequirements(u32, u32, *mut bw::Unit) -> u32;
+    );
+
     // What the client-only sprite pool hooks, all cdecl. The pool vectors' resizes take the new
     // element count (a dword on the stack on 32-bit, which the caller removes); the sprite pool's
     // init and the two pylon power field passes take nothing.

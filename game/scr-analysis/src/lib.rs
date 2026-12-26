@@ -1292,6 +1292,11 @@ impl<'e> Analysis<'e> {
         self.0.order_function(0xa)
     }
 
+    /// `(this = unit)`: the step of `order`, which some orders share.
+    pub fn order_step(&mut self, order: u8) -> Option<VirtualAddress> {
+        self.0.order_function(order)
+    }
+
     /// `(player, unit id, check supply, show error) -> can afford`; records the unit's costs for
     /// the player in the cached cost arrays before checking them.
     pub fn check_unit_resources_and_supply(&mut self) -> Option<VirtualAddress> {
@@ -1363,6 +1368,46 @@ impl<'e> Analysis<'e> {
     /// its player's upgrades, then its speed by those.
     pub fn unit_apply_speed_upgrades(&mut self) -> Option<VirtualAddress> {
         self.0.unit_apply_speed_upgrades()
+    }
+
+    /// `hit_unit(this = target, bullet, damage_divisor)`: works out the damage of the bullet's weapon
+    /// by its player's upgrades and deals it to the target.
+    pub fn hit_unit(&mut self) -> Option<VirtualAddress> {
+        self.0.hit_unit()
+    }
+
+    /// `do_weapon_damage(this = target, damage, weapon_id, damage_divisor, direction, attacker,
+    /// player)`: deals the damage of a weapon to a unit, less what its player's armor and shield
+    /// upgrades take off it.
+    pub fn do_weapon_damage(&mut self) -> Option<VirtualAddress> {
+        self.0.do_weapon_damage()
+    }
+
+    /// `get_attack_range(this = unit, weapon_id) -> pixels`, with its player's range upgrades.
+    pub fn get_attack_range(&mut self) -> Option<VirtualAddress> {
+        self.0.get_attack_range()
+    }
+
+    /// `get_target_acquisition_range(this = unit) -> tiles`, with its player's range upgrades.
+    pub fn get_target_acquisition_range(&mut self) -> Option<VirtualAddress> {
+        self.0.get_target_acquisition_range()
+    }
+
+    /// `get_sight_range(this = unit, ignore_blind) -> tiles`, with its player's sight upgrades.
+    pub fn get_sight_range(&mut self) -> Option<VirtualAddress> {
+        self.0.get_sight_range()
+    }
+
+    /// `unit_max_energy(this = unit)`, in 256ths, with its player's energy upgrades.
+    pub fn unit_max_energy(&mut self) -> Option<VirtualAddress> {
+        self.0.unit_max_energy()
+    }
+
+    /// `check_unit_requirements(unit_id, player, unit) -> 1 if the unit can make one`, which counts
+    /// what a Carrier or a Reaver holds against the most its player's upgrades let it; cdecl on
+    /// 32-bit.
+    pub fn check_unit_requirements(&mut self) -> Option<VirtualAddress> {
+        self.0.check_unit_requirements()
     }
 
     /// `order_init_pylon_power(this = pylon)`: the step of the order a Pylon is completed with,

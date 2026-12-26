@@ -488,11 +488,13 @@
     "restartPointSet": "Ahora Reiniciar vuelve aquí.",
     "setRestartPoint": "Fijar punto de reinicio",
     "setRestartPointNote": "Reiniciar volverá a este momento.",
+    "shields": "Escudos",
     "show": "Mostrar controles",
     "speed": "Velocidad del juego",
     "stateUnavailable": "No disponible en esta partida.",
     "stepTitle": "Avanzar un fotograma",
     "tabMap": "Mapa",
+    "unitUpgradesNote": "Cambia solo las mejoras de las unidades seleccionadas.",
     "upgradeLevel": "Nivel {{level}} de {{most}}",
     "upgrades": "Mejoras",
     "you": "Tú"
