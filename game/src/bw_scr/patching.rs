@@ -902,7 +902,7 @@ impl BwScr {
             exe.hook_closure_address(
                 OrderFn,
                 |unit, orig| {
-                    super::sandbox::with_target_seen(unit, || {
+                    super::sandbox::with_target_seen(self, unit, || {
                         game_thread::order_attack_unit(unit, orig);
                     });
                 },
