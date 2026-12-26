@@ -28,7 +28,7 @@ import { FilterChip } from '../material/filter-chip'
 import { SegmentedButtonGroup } from '../material/segmented-button'
 import { Tooltip } from '../material/tooltip'
 import { push } from '../navigation/routing'
-import { DotsIndicator, LoadingDotsArea } from '../progress/dots'
+import { LoadingDotsArea } from '../progress/dots'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
 import { healthChecked } from '../starcraft/health-checked'
 import { ContainerLevel, containerStyles, getRaceColor } from '../styles/colors'
@@ -59,6 +59,7 @@ import {
 import { SandboxStage, StageMark } from './sandbox-stage'
 import { cheatLabel, resourcesLabel } from './setup-labels'
 import { NamedStartLocation, nameStartLocations, startLocationLabel } from './start-locations'
+import { StartingEndIcon, StartingLabel } from './starting-label'
 import {
   SandboxStartFailure,
   sandboxStartFailure,
@@ -152,7 +153,7 @@ interface ComputerEntry extends SandboxComputer {
 
 type Phase =
   | { kind: 'ready' }
-  | { kind: 'starting'; controller: AbortController }
+  | { kind: 'starting' }
   | { kind: 'failed'; failure: SandboxStartFailure }
 
 function locationName(location: NamedStartLocation, t: TFunction) {
@@ -625,20 +626,7 @@ const StatusChanges = styled.span`
   color: var(--theme-on-surface);
 `
 
-const StatusDots = styled.div`
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-`
-
 const StatusFilledButton = styled(FilledButton)`
-  && {
-    min-width: 200px;
-    min-height: 48px;
-  }
-`
-
-const StatusOutlinedButton = styled(OutlinedButton)`
   && {
     min-width: 200px;
     min-height: 48px;
@@ -886,11 +874,9 @@ function SandboxSetupPage({
   }
 
   const launch = (setup: SandboxSetup) => {
-    const controller = new AbortController()
-    setPhase({ kind: 'starting', controller })
+    setPhase({ kind: 'starting' })
     dispatch(
       startSandboxGame(map, setup, {
-        signal: controller.signal,
         onSuccess: () => {
           if (mounted.current) {
             setPhase({ kind: 'ready' })
@@ -920,13 +906,6 @@ function SandboxSetupPage({
         }),
       )
     })()
-
-  const onCancel = () => {
-    if (phase.kind === 'starting') {
-      phase.controller.abort()
-    }
-    setPhase({ kind: 'ready' })
-  }
 
   // The stage
   const marks: StageMark[] = []
@@ -1233,7 +1212,10 @@ function SandboxSetupPage({
   const playerRows = melee ? meleeRows : umsRows
 
   const title = t('maps.page.demoMap', 'Demo map')
-  const startLabel = { label: title, iconEnd: 'arrow_outward' }
+  const startLabel = {
+    label: <StartingLabel starting={starting}>{title}</StartingLabel>,
+    iconEnd: <StartingEndIcon starting={starting} />,
+  }
 
   // The status bar
   let headline: string
@@ -1242,17 +1224,7 @@ function SandboxSetupPage({
   let changes: string[] = []
   let detailIsError = false
   let button: ReactNode
-  if (starting) {
-    headline = t('sandbox.page.starting', 'Starting the game…')
-    detail = t('sandbox.page.startingDetail', 'The game opens in a few seconds.')
-    button = (
-      <StatusOutlinedButton
-        label={t('common.actions.cancel', 'Cancel')}
-        testName='sandbox-cancel-button'
-        onClick={onCancel}
-      />
-    )
-  } else if (inNonSandboxGame) {
+  if (inNonSandboxGame) {
     headline = t('sandbox.page.cantStart', "Can't start right now")
     detail = t('sandbox.page.inGame', "You're in a game. You can start this once it's over.")
     button = <StatusFilledButton {...startLabel} testName='sandbox-start-button' disabled={true} />
@@ -1343,6 +1315,7 @@ function SandboxSetupPage({
     button = (
       <StatusFilledButton
         {...startLabel}
+        disabled={starting}
         testName='sandbox-start-button'
         onClick={() => onStart()}
       />
@@ -1374,7 +1347,6 @@ function SandboxSetupPage({
         <OutlinedButton
           label={t('common.actions.back', 'Back')}
           iconStart='arrow_back'
-          disabled={starting}
           testName='sandbox-back-button'
           onClick={() => push(backUrl)}
         />
@@ -1530,11 +1502,6 @@ function SandboxSetupPage({
             ) : null}
           </StatusDetail>
         </StatusText>
-        {starting ? (
-          <StatusDots>
-            <DotsIndicator showImmediately={true} />
-          </StatusDots>
-        ) : null}
         {button}
       </StatusBar>
     </Root>

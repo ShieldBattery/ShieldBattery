@@ -34,12 +34,14 @@ const TrailingButton = styled(IconButton)<{ $open: boolean }>`
 `
 
 export interface SplitButtonProps {
-  label: string
+  label: string | React.ReactNode
   /** An icon at the start or the end of the label (see `OutlinedButton`). */
   iconStart?: React.ReactNode
   iconEnd?: React.ReactNode
   /** Does the main action. */
   onClick: (event: React.MouseEvent) => void
+  /** Whether the main action can't be done. The arrow is disabled on its own. */
+  disabled?: boolean
   testName?: string
   /** What the arrow opens, as its tooltip and its name for assistive technology. */
   popoverLabel: string
@@ -59,6 +61,7 @@ export function SplitButton({
   iconStart,
   iconEnd,
   onClick,
+  disabled,
   testName,
   popoverLabel,
   popoverDisabled,
@@ -79,6 +82,7 @@ export function SplitButton({
           label={label}
           iconStart={iconStart}
           iconEnd={iconEnd}
+          disabled={disabled}
           testName={testName}
           onClick={onClick}
         />

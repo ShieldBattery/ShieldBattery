@@ -43,8 +43,8 @@ export function useOpenSandboxSetup(): (url: string) => void {
 
 /** Returns how a map is tried out right from where it's shown (see {@link useStartDemo}). */
 export function useMapDemoAction(): ReturnType<typeof useStartDemo> {
-  const { start, cancel, starting } = useStartDemo()
-  return { start: useAppOnlyAction(start), cancel, starting }
+  const { start, starting } = useStartDemo()
+  return { start: useAppOnlyAction(start), starting }
 }
 
 /**
