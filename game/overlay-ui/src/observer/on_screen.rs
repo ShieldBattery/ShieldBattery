@@ -62,10 +62,7 @@ use crate::kit::motion;
 use crate::kit::off_grid::paint_off_grid;
 use crate::kit::text;
 use crate::kit::theme;
-use crate::observer::{
-    ProductionIcon, owner_tint, paint_icon_glow, paint_owner_wash, paint_text, paint_tile_chrome,
-    unit_codes, vision_alpha,
-};
+use crate::observer::{ProductionIcon, paint_text, paint_unit_tile, vision_alpha};
 
 // A label's sizes, in points. They are set for a watcher of a 1080p game streamed at 720 lines,
 // where a point is under three quarters of a pixel, to still read the counts through the stream's
@@ -1497,34 +1494,16 @@ fn draw_label(ui: &Ui, label: &Label, rect: Rect, hovered: bool) {
             vec2(tile_width, tile_height),
         );
         edge(tile);
-        draw_tile(ui, tile, icon, player.color, alpha, scale);
-        draw_badge(ui, tile, *count, alpha, scale);
-    }
-}
-
-/// Draws one kind's tile: its icon washed in its `owner`'s color.
-fn draw_tile(ui: &Ui, rect: Rect, icon: &ProductionIcon, owner: Color32, alpha: f32, scale: f32) {
-    paint_tile_chrome(ui, rect, false);
-    paint_owner_wash(ui.painter(), rect, owner, alpha);
-    let icon_rect = rect.shrink(theme::HAIRLINE);
-    match icon.texture {
-        Some(texture) => {
-            paint_icon_glow(ui.painter(), icon_rect, alpha);
-            icon.paint(
-                ui.painter(),
-                texture,
-                icon_rect,
-                owner_tint(owner).gamma_multiply(alpha),
-            );
-        }
-        None => paint_text(
+        paint_unit_tile(
             ui,
-            icon_rect,
-            &text::body(TILE_TEXT_SIZE * scale, text::BodyWeight::Semibold)
-                .with_color(theme::TEXT_SECONDARY.gamma_multiply(alpha)),
-            &unit_codes::code_or_index(icon.index),
-            Align::Center,
-        ),
+            tile,
+            icon,
+            player.color,
+            false,
+            alpha,
+            TILE_TEXT_SIZE * scale,
+        );
+        draw_badge(ui, tile, *count, alpha, scale);
     }
 }
 

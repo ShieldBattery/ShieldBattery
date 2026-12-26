@@ -840,12 +840,13 @@ impl GameState {
 
             forge::start_process_events_dispatch();
 
-            if !info.is_replay() {
+            // Replays and sandbox games have no one to count down with; the game thread's StartGame
+            // handler steps lobby init to completion on its own.
+            if !info.is_replay() && !info.is_sandbox() {
                 unsafe {
                     do_countdown().await;
                 }
             }
-
 
             send_messages_to_state
                 .send(GameStateMessage::GameSetupDone)
@@ -1017,7 +1018,11 @@ impl GameState {
                     }
                     DebugControlCommand::QueryState => {
                         let turn_state = crate::netcode_v2::with_turn_state(|s| s.debug_snapshot());
-                        let response = crate::debug_control::DebugStateResponse { turn_state };
+                        let sandbox = crate::bw_scr::sandbox_debug::snapshot();
+                        let response = crate::debug_control::DebugStateResponse {
+                            turn_state,
+                            sandbox,
+                        };
                         return app_socket::send_message(
                             &self.ws_send,
                             "/game/debug/state",
@@ -1158,6 +1163,11 @@ impl GameState {
                             .await;
                         }
                         .boxed();
+                    }
+                    DebugControlCommand::Sandbox { action } => {
+                        // Queued like the overlay control's request, carried out at the start of
+                        // the next logic step. No reply — verify via queryState's `sandbox`.
+                        crate::bw_scr::sandbox_debug::act(action);
                     }
                     DebugControlCommand::Input { events } => {
                         // The sequence can sleep between events, so it runs off the async thread
@@ -2089,7 +2099,12 @@ mod tests {
     /// deserialized from JSON since `PlayerInfo`/`LobbyPlayerId` aren't constructible field-by-field
     /// outside their module.
     fn v2_setup_info() -> GameSetupInfo {
-        serde_json::from_value(serde_json::json!({
+        serde_json::from_value(v2_setup_info_json()).expect("valid GameSetupInfo fixture")
+    }
+
+    /// The JSON [`v2_setup_info`] is deserialized from, for a test that adds fields to it.
+    fn v2_setup_info_json() -> serde_json::Value {
+        serde_json::json!({
             "name": "test game",
             "map": {
                 "id": "map-id",
@@ -2120,8 +2135,7 @@ mod tests {
             ],
             "seed": 305419896,
             "gameId": "game-id"
-        }))
-        .expect("valid GameSetupInfo fixture")
+        })
     }
 
     #[test]
@@ -2154,6 +2168,46 @@ mod tests {
         assert!(name.starts_with(b"test game"));
         let map_name = data.map_name;
         assert!(map_name.starts_with(b"Fighting Spirit"));
+    }
+
+    #[test]
+    fn only_a_setup_that_says_so_is_a_sandbox() {
+        assert!(!v2_setup_info().is_sandbox());
+
+        let sandbox = |value: serde_json::Value| {
+            let mut json = v2_setup_info_json();
+            json["isSandbox"] = value;
+            serde_json::from_value::<GameSetupInfo>(json)
+                .expect("valid GameSetupInfo")
+                .is_sandbox()
+        };
+        assert!(sandbox(serde_json::json!(true)));
+        assert!(!sandbox(serde_json::json!(false)));
+        assert!(!sandbox(serde_json::Value::Null));
+    }
+
+    #[test]
+    fn a_sandbox_setup_carries_its_options() {
+        assert!(v2_setup_info().sandbox_options.start_locations.is_empty());
+
+        let mut json = v2_setup_info_json();
+        json["isSandbox"] = serde_json::json!(true);
+        json["sandboxOptions"] = serde_json::json!({
+            "startLocations": [{ "slot": 1, "location": 4 }],
+            "cheats": ["invincible"],
+        });
+        let info: GameSetupInfo = serde_json::from_value(json).expect("valid GameSetupInfo");
+        let options = &info.sandbox_options;
+        assert_eq!(options.start_locations.len(), 1);
+        assert_eq!(
+            (
+                options.start_locations[0].slot,
+                options.start_locations[0].location
+            ),
+            (1, 4)
+        );
+        assert_eq!(options.resources, None);
+        assert_eq!(options.cheats, ["invincible"]);
     }
 
     #[test]

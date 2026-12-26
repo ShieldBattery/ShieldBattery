@@ -80,21 +80,36 @@ pub struct GameMenuOutcome {
     /// Whether the player asked to leave the game: at once in a replay, and by way of the leave
     /// question otherwise (see [`leave_asks_first`]).
     pub leave: bool,
+    /// Whether the player asked for a sandbox game to go back to its setup.
+    pub back_to_setup: bool,
+}
+
+/// What the menu offers in a sandbox game, in place of what only a game with other players in it
+/// has: no alliances, no objectives, and once it has run on, the way back to its setup.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SandboxMenu {
+    /// The time the clock says on the setup, once the game has run on from it and can go back.
+    pub back_to: Option<String>,
 }
 
 /// Draws the in-game menu over the game.
 ///
 /// `playing` is whether the client is a player in the game rather than watching it, which decides
 /// whether there are alliances to set. `pause` is what the game offers for pausing, if anything.
+/// `sandbox` is what a sandbox game offers, for the menu of one.
 pub fn render_game_menu(
     ctx: &Context,
     game_seconds: u64,
     playing: bool,
     pause: Option<PauseControl>,
+    sandbox: Option<SandboxMenu>,
 ) -> tiers::DialogResponse<GameMenuOutcome> {
     tiers::tier2_dialog(ctx, Id::new("sb_game_menu"), MENU_WIDTH, |ui| {
         tiers::dialog_header(ui, |ui| draw_header(ui, game_seconds));
-        tiers::dialog_body(ui, |ui| draw_actions(ui, playing, pause))
+        tiers::dialog_body(ui, |ui| match sandbox {
+            Some(sandbox) => draw_sandbox_actions(ui, pause, sandbox),
+            None => draw_actions(ui, playing, pause),
+        })
     })
 }
 
@@ -197,6 +212,64 @@ fn draw_actions(ui: &mut Ui, playing: bool, pause: Option<PauseControl>) -> Game
     }
     ui.add_space(BUTTON_GAP);
     outcome.leave = leave_button(ui, LEAVE_KEY);
+    ui.add_space(BUTTON_GAP);
+    outcome.return_to_game = return_button(ui);
+    outcome
+}
+
+/// A sandbox game's stack: Options, pausing, back to the setup, leaving at once, and the way back to the
+/// game, in the order a game's own menu would have them.
+fn draw_sandbox_actions(
+    ui: &mut Ui,
+    pause: Option<PauseControl>,
+    sandbox: SandboxMenu,
+) -> GameMenuOutcome {
+    let width = ui.available_width();
+    let spec = text::button_label(BUTTON_LABEL_SIZE).with_letter_spacing(BUTTON_TRACKING);
+    let size = vec2(width, BUTTON_HEIGHT);
+    let mut outcome = GameMenuOutcome::default();
+    let options = widgets::plate_button(
+        ui,
+        &spec,
+        &tr!("gameMenu.options", "Options"),
+        size,
+        ButtonPlate::standard(),
+    );
+    widgets::paint_button_kbd(ui, options.rect, OPTIONS_KEY);
+    outcome.open_options = options.clicked();
+    if let Some(pause) = pause {
+        ui.add_space(BUTTON_GAP);
+        let (label, pausing) = match pause {
+            PauseControl::Pause { .. } => (tr!("gameMenu.pauseGame", "Pause game"), true),
+            PauseControl::Resume => (tr!("gameMenu.resumeGame", "Resume game"), false),
+        };
+        let button = widgets::plate_button(ui, &spec, &label, size, ButtonPlate::standard());
+        widgets::paint_button_kbd(ui, button.rect, PAUSE_KEY);
+        if button.clicked() {
+            outcome.set_paused = Some(pausing);
+        }
+    }
+    if let Some(time) = sandbox.back_to {
+        ui.add_space(BUTTON_GAP);
+        outcome.back_to_setup = widgets::plate_button(
+            ui,
+            &spec,
+            &tr!("gameMenu.backToSetup", "Back to {{time}}", time = time),
+            size,
+            ButtonPlate::standard(),
+        )
+        .clicked();
+    }
+    ui.add_space(BUTTON_GAP);
+    let leave = widgets::plate_button(
+        ui,
+        &spec,
+        &tr!("gameMenu.leaveGame", "Leave game"),
+        size,
+        ButtonPlate::destructive(),
+    );
+    widgets::paint_button_kbd(ui, leave.rect, LEAVE_KEY);
+    outcome.leave = leave.clicked();
     ui.add_space(BUTTON_GAP);
     outcome.return_to_game = return_button(ui);
     outcome

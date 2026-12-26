@@ -107,6 +107,9 @@ export interface GraphicsDeviceLostInfo {
   gpus: string[]
 }
 
+/** The message of the `error` status a game gets when its map couldn't be downloaded. */
+export const MAP_DOWNLOAD_FAILED_MESSAGE = 'Map download failed'
+
 export interface ReportedGameStatus {
   id: string
   state: GameStatusString
@@ -117,6 +120,8 @@ export interface ReportedGameStatus {
    */
   launchErrorKind?: GameLaunchErrorKind
   isReplay: boolean
+  /** Whether the game is a sandbox game, which the server has no record of. */
+  isSandbox?: boolean
   /**
    * Which turn transport the game ended up using, reported once via `/game/networkStatus` during
    * game init and carried on every subsequent status report for the game.

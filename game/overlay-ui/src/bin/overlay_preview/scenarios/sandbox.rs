@@ -1,0 +1,543 @@
+//! A sandbox game's controls ([`overlay_ui::sandbox`]): the bar, the unit palette, the cheats, the
+//! remover and the strip that changes the units selected, on the setup and after it, with one enemy
+//! and with seven.
+
+use egui::{Color32, Rect};
+use overlay_ui::observer::ProductionIcon;
+use overlay_ui::sandbox::{
+    BlockedTiles, Cheat, MapUnitView, MapWindow, Mode, NEUTRAL_PLAYER, PlayerView, Research,
+    ResearchState, SandboxUi, SandboxView, SelectedUpgradeView, SelectionView, SpawnRace,
+    StateUnavailable, research_views, spawn_units,
+};
+use serde::{Deserialize, Serialize};
+
+/// The sandbox controls' knobs.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Knobs {
+    /// Whether the game has run on from its setup.
+    pub run: bool,
+    /// Whether something was changed since.
+    pub edited: bool,
+    pub paused: bool,
+    pub open: OpenKnob,
+    /// The units selected.
+    pub selection: SelectionKnob,
+    /// How many players the game has, the person among them.
+    pub players: u8,
+    /// Whether the map runs EUD triggers, so it can't go back to its setup.
+    pub eud: bool,
+}
+
+impl Default for Knobs {
+    fn default() -> Knobs {
+        Knobs {
+            run: true,
+            edited: false,
+            paused: false,
+            open: OpenKnob::Nothing,
+            selection: SelectionKnob::Nothing,
+            players: 2,
+            eud: false,
+        }
+    }
+}
+
+/// The units selected, as the preview persists it.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SelectionKnob {
+    Nothing,
+    /// Twelve of an enemy's Zerglings.
+    Zerglings,
+    /// One High Templar of the person's.
+    Templar,
+    /// A mineral field.
+    Minerals,
+}
+
+/// What the controls have open or in hand, as the preview persists it.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OpenKnob {
+    Nothing,
+    /// The bar's menu.
+    More,
+    /// The unit palette, on the person's units.
+    Palette,
+    /// The unit palette, on the map's own.
+    Neutral,
+    /// The unit palette, with the menu of whom to give the units selected to.
+    Give,
+    /// The unit palette, with the upgrades of the units selected.
+    Upgrades,
+    /// Twelve of an enemy's Zerglings in hand to place.
+    Unit,
+    /// Two Barracks in hand to place.
+    Building,
+    /// A mineral field in hand to place.
+    Minerals,
+    Remover,
+    /// The cheats, on the person.
+    Cheats,
+    /// The cheats, on an enemy.
+    EnemyCheats,
+    /// The cheats, on every enemy.
+    AllEnemies,
+    /// The palette and the cheats, both on an enemy.
+    Both,
+}
+
+impl OpenKnob {
+    /// Whether the unit palette is out with it.
+    fn has_palette(self) -> bool {
+        !matches!(
+            self,
+            OpenKnob::Nothing
+                | OpenKnob::More
+                | OpenKnob::Remover
+                | OpenKnob::Cheats
+                | OpenKnob::EnemyCheats
+                | OpenKnob::AllEnemies
+        )
+    }
+
+    /// Opens it in a sandbox game's controls showing `view`, closing whatever else was open.
+    pub fn apply(self, sandbox: &mut SandboxUi, view: &SandboxView) {
+        sandbox.show_cheats(false);
+        sandbox.set_palette_out(self.has_palette());
+        sandbox.place_for(
+            match self {
+                OpenKnob::Unit | OpenKnob::Both => ENEMY,
+                OpenKnob::Neutral | OpenKnob::Minerals => NEUTRAL_PLAYER,
+                _ => 0,
+            },
+            view,
+        );
+        sandbox.take_in_hand(match self {
+            OpenKnob::Unit | OpenKnob::Both => Some((ZERGLING, 12)),
+            OpenKnob::Building => Some((BARRACKS, 2)),
+            OpenKnob::Minerals => Some((MINERAL_FIELD, 1)),
+            _ => None,
+        });
+        match self {
+            OpenKnob::More => sandbox.open_more(),
+            OpenKnob::Give => sandbox.open_give(),
+            OpenKnob::Upgrades => sandbox.open_unit_upgrades(),
+            OpenKnob::Remover => sandbox.take_remover(),
+            OpenKnob::Cheats => sandbox.show_research(0, true, SpawnRace::Terran),
+            OpenKnob::EnemyCheats | OpenKnob::Both => {
+                sandbox.show_research(ENEMY, false, SpawnRace::Terran);
+            }
+            OpenKnob::AllEnemies => sandbox.show_all_enemies(),
+            _ => (),
+        }
+    }
+}
+
+/// The enemy the controls are shown on.
+const ENEMY: u8 = 1;
+const MINERAL_FIELD: u16 = 176;
+const ZERGLING: u16 = 37;
+const BARRACKS: u16 = 111;
+
+/// Rules that keep buildings off the tiles right of the 13th.
+fn uneven_ground(_: u16, _: u8, at: (i32, i32)) -> BlockedTiles {
+    let mut blocked = BlockedTiles::default();
+    let (left, columns) = (at.0 / 32 - 2, 4);
+    for column in (0..columns).filter(|&x| left + x > 12) {
+        for row in 0..3 {
+            blocked.block(column as usize, row);
+        }
+    }
+    blocked
+}
+
+/// A one-click state of the sandbox controls.
+#[derive(Clone, Copy)]
+pub enum Preset {
+    /// Running, nothing but the bar up.
+    Running,
+    /// The bar's menu open.
+    More,
+    /// The unit palette on the person's units.
+    You,
+    /// Placing an enemy's Zerglings, the pointer over the map.
+    Units,
+    /// The same with seven enemies to pick from.
+    ManyEnemies,
+    /// Placing Barracks where one of them can't go.
+    Buildings,
+    /// Placing a mineral field.
+    Minerals,
+    /// Removing the unit under the pointer.
+    Remover,
+    /// An enemy's Zerglings selected.
+    Selection,
+    /// A caster selected, with the menu of whom to give it to.
+    Give,
+    /// An enemy's Zerglings selected, with their upgrades open.
+    UnitUpgrades,
+    /// A mineral field selected.
+    SelectedMinerals,
+    Cheats,
+    /// The cheats on one of seven enemies.
+    EnemyCheats,
+    AllEnemies,
+    /// Everything the controls can have up at once, with seven enemies.
+    Everything,
+    /// Standing on the setup, as after it is made the restart point.
+    Setup,
+    /// Paused after the setup with something changed since.
+    PausedEdited,
+    /// Paused on a map that can't go back to its setup.
+    NoReturn,
+}
+
+impl Preset {
+    pub const ALL: [Preset; 19] = [
+        Preset::Running,
+        Preset::More,
+        Preset::You,
+        Preset::Units,
+        Preset::ManyEnemies,
+        Preset::Buildings,
+        Preset::Minerals,
+        Preset::Remover,
+        Preset::Selection,
+        Preset::Give,
+        Preset::UnitUpgrades,
+        Preset::SelectedMinerals,
+        Preset::Cheats,
+        Preset::EnemyCheats,
+        Preset::AllEnemies,
+        Preset::Everything,
+        Preset::Setup,
+        Preset::PausedEdited,
+        Preset::NoReturn,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Preset::Running => "running",
+            Preset::More => "more",
+            Preset::You => "you",
+            Preset::Units => "units",
+            Preset::ManyEnemies => "many-enemies",
+            Preset::Buildings => "buildings",
+            Preset::Minerals => "minerals",
+            Preset::Remover => "remover",
+            Preset::Selection => "selection",
+            Preset::Give => "give",
+            Preset::UnitUpgrades => "unit-upgrades",
+            Preset::SelectedMinerals => "selected-minerals",
+            Preset::Cheats => "cheats",
+            Preset::EnemyCheats => "enemy-cheats",
+            Preset::AllEnemies => "all-enemies",
+            Preset::Everything => "everything",
+            Preset::Setup => "setup",
+            Preset::PausedEdited => "paused-edited",
+            Preset::NoReturn => "no-return",
+        }
+    }
+
+    pub fn apply(self, knobs: &mut crate::knobs::Knobs) {
+        const OVER_THE_MAP: (f32, f32) = (760.0, 330.0);
+        let sandbox = &mut knobs.sandbox;
+        *sandbox = Knobs::default();
+        knobs.host.pointer = None;
+        knobs.host.pointer_on = None;
+        let mut place = |sandbox: &mut Knobs, open| {
+            sandbox.open = open;
+            knobs.host.pointer = Some(OVER_THE_MAP);
+        };
+        match self {
+            Preset::Running => (),
+            Preset::More => sandbox.open = OpenKnob::More,
+            Preset::You => sandbox.open = OpenKnob::Palette,
+            Preset::Units => place(sandbox, OpenKnob::Unit),
+            Preset::ManyEnemies => {
+                place(sandbox, OpenKnob::Unit);
+                sandbox.players = 8;
+            }
+            Preset::Buildings => place(sandbox, OpenKnob::Building),
+            Preset::Minerals => place(sandbox, OpenKnob::Minerals),
+            Preset::Remover => place(sandbox, OpenKnob::Remover),
+            Preset::Selection => {
+                sandbox.open = OpenKnob::Palette;
+                sandbox.selection = SelectionKnob::Zerglings;
+            }
+            Preset::Give => {
+                sandbox.open = OpenKnob::Give;
+                sandbox.selection = SelectionKnob::Templar;
+                sandbox.players = 8;
+            }
+            Preset::UnitUpgrades => {
+                sandbox.open = OpenKnob::Upgrades;
+                sandbox.selection = SelectionKnob::Zerglings;
+            }
+            Preset::SelectedMinerals => {
+                sandbox.open = OpenKnob::Neutral;
+                sandbox.selection = SelectionKnob::Minerals;
+            }
+            Preset::Cheats => sandbox.open = OpenKnob::Cheats,
+            Preset::EnemyCheats => {
+                sandbox.open = OpenKnob::EnemyCheats;
+                sandbox.players = 8;
+            }
+            Preset::AllEnemies => {
+                sandbox.open = OpenKnob::AllEnemies;
+                sandbox.players = 8;
+            }
+            Preset::Everything => {
+                sandbox.open = OpenKnob::Both;
+                sandbox.selection = SelectionKnob::Templar;
+                sandbox.players = 8;
+                sandbox.paused = true;
+            }
+            Preset::Setup => {
+                sandbox.run = false;
+                sandbox.paused = true;
+            }
+            Preset::PausedEdited => {
+                sandbox.paused = true;
+                sandbox.edited = true;
+            }
+            Preset::NoReturn => {
+                sandbox.paused = true;
+                sandbox.eud = true;
+            }
+        }
+    }
+}
+
+/// The players of the biggest game, the person first.
+const PLAYERS: [(&str, [u8; 3], SpawnRace); 8] = [
+    ("claude-2", [112, 48, 20], SpawnRace::Terran),
+    ("Baelrog Brood", [244, 4, 4], SpawnRace::Zerg),
+    ("Auriga Tribe", [16, 128, 32], SpawnRace::Protoss),
+    ("Epsilon Squadron", [140, 156, 196], SpawnRace::Terran),
+    ("Tiamat Brood", [248, 140, 20], SpawnRace::Zerg),
+    ("Akilae Tribe", [252, 252, 56], SpawnRace::Protoss),
+    ("Mar Sara", [128, 128, 16], SpawnRace::Terran),
+    ("Jormungand Brood", [76, 111, 224], SpawnRace::Zerg),
+];
+
+/// The upgrade `id` of the units selected, at `level` out of `most`.
+fn unit_upgrade(id: u8, level: u8, most: u8) -> SelectedUpgradeView {
+    SelectedUpgradeView {
+        upgrade: id,
+        name: format!("Upgrade {id}"),
+        icon: ProductionIcon {
+            texture: None,
+            index: u16::from(id),
+            size: None,
+            margin: 0.0,
+            wireframe: None,
+        },
+        level,
+        most,
+    }
+}
+
+/// The view the knobs describe, as the game would build it for a game on The Gardens.
+pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
+    let player = |id: u8, name: &str, [r, g, b]: [u8; 3], race| PlayerView {
+        id,
+        name: name.into(),
+        color: Color32::from_rgb(r, g, b),
+        race: Some(race),
+        you: id == 0,
+        minerals: 50,
+        gas: 0,
+        research: {
+            let mut research = ResearchState::default();
+            for id in [0, 1, 2, 7, 8, 9] {
+                research.most[id] = 3;
+            }
+            if id == 0 {
+                research.levels[7] = 2;
+                research.levels[16] = 1;
+                research.techs = 1;
+            } else {
+                research.levels = research.most;
+                research.techs = u64::MAX;
+            }
+            research
+        },
+    };
+    let selection = |units: (u16, u8), owner, hit_points, energy: Option<(u32, u32)>, resources| {
+        SelectionView {
+            count: usize::from(units.1),
+            kinds: vec![units],
+            owner,
+            hit_points,
+            max_hit_points: hit_points,
+            // The one caster it shows is a Protoss one.
+            shields: energy.map(|_| (24, 40)),
+            energy,
+            upgrades: match resources {
+                Some(_) => Vec::new(),
+                None => vec![
+                    unit_upgrade(3, 2, 3),
+                    unit_upgrade(28, 1, 1),
+                    unit_upgrade(27, 0, 1),
+                ],
+            },
+            resources,
+        }
+    };
+    let units = spawn_units(|unit_id| {
+        let name = match unit_id {
+            0 => "Terran Marine",
+            7 => "Terran SCV",
+            37 => "Zerg Zergling",
+            38 => "Zerg Hydralisk",
+            41 => "Zerg Drone",
+            43 => "Zerg Mutalisk",
+            65 => "Protoss Zealot",
+            66 => "Protoss Dragoon",
+            _ => match unit_id {
+                0..=34 | 58 | 106..=125 => "Terran Unit",
+                37..=50 | 62 | 103 | 130..=149 => "Zerg Unit",
+                89..=96 => "Critter",
+                173..=175 | 189.. => "Map Building",
+                176..=178 => "Mineral Field",
+                188 => "Vespene Geyser",
+                _ => "Protoss Unit",
+            },
+        };
+        let footprint = match unit_id {
+            37 => (16, 16),
+            176..=178 => (64, 32),
+            106.. => (128, 96),
+            _ => (20, 20),
+        };
+        (name.to_string(), None, footprint, unit_id >= 106)
+    });
+    SandboxView {
+        mode: match knobs.run {
+            true => Mode::Run,
+            false => Mode::Setup,
+        },
+        clock: if knobs.run { 3254 } else { 0 },
+        setup_clock: 0,
+        edited: knobs.edited,
+        paused: knobs.paused,
+        speed: 2,
+        state_unavailable: knobs.eud.then_some(StateUnavailable::EudTriggers),
+        cheats: Cheat::ALL
+            .into_iter()
+            .map(|cheat| (cheat, cheat == Cheat::RevealMap))
+            .collect(),
+        players: PLAYERS
+            .into_iter()
+            .zip(0..knobs.players)
+            .map(|((name, color, race), id)| player(id, name, color, race))
+            .collect(),
+        units,
+        research: match knobs.open {
+            OpenKnob::Cheats | OpenKnob::EnemyCheats | OpenKnob::Both => {
+                research_views(SpawnRace::Terran, |research| {
+                    let (name, index) = match research {
+                        Research::Upgrade(id) => (format!("Upgrade {id}"), id),
+                        Research::Tech(id) => (format!("Technology {id}"), id),
+                    };
+                    let icon = ProductionIcon {
+                        texture: None,
+                        index: u16::from(index),
+                        size: None,
+                        margin: 0.0,
+                        wireframe: None,
+                    };
+                    (name, icon)
+                })
+            }
+            _ => Vec::new(),
+        },
+        selection: match knobs.selection {
+            SelectionKnob::Nothing => None,
+            SelectionKnob::Zerglings => Some(selection((ZERGLING, 12), ENEMY, 12 * 35, None, None)),
+            SelectionKnob::Templar => Some(selection((67, 1), 0, 40, Some((50, 200)), None)),
+            SelectionKnob::Minerals => {
+                let minerals = (MINERAL_FIELD, 1);
+                Some(selection(minerals, NEUTRAL_PLAYER, 0, None, Some(1492)))
+            }
+        },
+        units_on_map: vec![
+            MapUnitView {
+                id: 1,
+                area: [300, 120, 364, 152],
+                is_resource: true,
+            },
+            MapUnitView {
+                id: 2,
+                area: [310, 130, 380, 190],
+                is_resource: false,
+            },
+        ],
+        map_window: MapWindow {
+            origin: (0, 0),
+            points_per_pixel: screen.width() / 853.0,
+        },
+        building_rules: Some(uneven_ground),
+        ..SandboxView::default()
+    }
+}
+
+pub fn knobs_ui(knobs: &mut crate::knobs::Knobs, ui: &mut egui::Ui) -> bool {
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Preset:");
+        for preset in Preset::ALL {
+            if ui.button(preset.label()).clicked() {
+                preset.apply(knobs);
+                changed = true;
+            }
+        }
+    });
+    let sandbox = &mut knobs.sandbox;
+    ui.add_space(4.0);
+    changed |= ui.checkbox(&mut sandbox.run, "run on").changed();
+    changed |= ui.checkbox(&mut sandbox.edited, "changed since").changed();
+    changed |= ui.checkbox(&mut sandbox.paused, "paused").changed();
+    changed |= ui.checkbox(&mut sandbox.eud, "EUD map").changed();
+    changed |= ui
+        .add(egui::Slider::new(&mut sandbox.players, 1..=8).text("players"))
+        .changed();
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Open:");
+        for (open, label) in [
+            (OpenKnob::Nothing, "nothing"),
+            (OpenKnob::More, "more"),
+            (OpenKnob::Palette, "palette"),
+            (OpenKnob::Neutral, "neutral"),
+            (OpenKnob::Give, "give to"),
+            (OpenKnob::Upgrades, "unit upgrades"),
+            (OpenKnob::Unit, "unit in hand"),
+            (OpenKnob::Building, "building in hand"),
+            (OpenKnob::Minerals, "minerals in hand"),
+            (OpenKnob::Remover, "remover"),
+            (OpenKnob::Cheats, "cheats"),
+            (OpenKnob::EnemyCheats, "enemy's cheats"),
+            (OpenKnob::AllEnemies, "all enemies"),
+            (OpenKnob::Both, "palette and cheats"),
+        ] {
+            changed |= ui
+                .selectable_value(&mut sandbox.open, open, label)
+                .changed();
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Selected:");
+        for (selection, label) in [
+            (SelectionKnob::Nothing, "nothing"),
+            (SelectionKnob::Zerglings, "zerglings"),
+            (SelectionKnob::Templar, "high templar"),
+            (SelectionKnob::Minerals, "minerals"),
+        ] {
+            changed |= ui
+                .selectable_value(&mut sandbox.selection, selection, label)
+                .changed();
+        }
+    });
+    changed
+}

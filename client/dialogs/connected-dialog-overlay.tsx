@@ -233,6 +233,10 @@ const DiscordActivityPromptDialog = React.lazy(async () => ({
 const RenamePlaylistDialog = React.lazy(async () => ({
   default: (await import('../replays/playlist-dialogs')).RenamePlaylistDialog,
 }))
+const SandboxReplaceConfirmation = React.lazy(async () => ({
+  default: (await import('../sandbox/sandbox-replace-confirmation-dialog'))
+    .SandboxReplaceConfirmation,
+}))
 const ReplayInfoDialog = React.lazy(async () => ({
   default: (await import('../replays/replay-info-display')).ReplayInfoDialog,
 }))
@@ -470,6 +474,8 @@ function getDialog(dialogType: DialogType): {
       return { component: ReportGameDialog }
     case DialogType.ResolveGameResults:
       return { component: ResolveGameResultsDialog }
+    case DialogType.SandboxReplaceConfirmation:
+      return { component: SandboxReplaceConfirmation }
     case DialogType.Rules:
       return { component: RulesDialog }
     case DialogType.Simple:

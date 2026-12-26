@@ -147,7 +147,55 @@ export interface GameTurnStateSnapshot {
 export interface GameDebugState {
   /** `null` if there is no live session to report on. */
   turnState: GameTurnStateSnapshot | null
+  /**
+   * `null` outside a sandbox game. Optional so a still-running older DLL that predates this field
+   * doesn't fail to deserialize.
+   */
+  sandbox?: GameSandboxDebugState | null
 }
+
+/**
+ * What a sandbox game has done that a check compares. The simulation's state is given as the sync
+ * probe reads it, the same text the game log shows: equal states read the same. `positions` keeps
+ * only the most recent entries, numbered by `seq`, so a check can wait for an entry newer than the
+ * last it saw.
+ */
+export interface GameSandboxDebugState {
+  /** `setup` at 0:00, `run` once the game has run on from there, paused or not. */
+  mode: 'setup' | 'run'
+  /** How many frames the game has run on from the setup. */
+  clock: number
+  paused: boolean
+  /** The frame the last logic step left the simulation at, or `null` before the first. */
+  frame: number | null
+  /** The other player the local user acts as, or `null` while they are themselves. */
+  actingAs: number | null
+  /** Each time the setup was kept to come back to, as the game ran from it, or put back. */
+  positions: Array<{ seq: number; kind: 'kept' | 'putBack'; frame: number; state: string }>
+}
+
+/**
+ * What a `debugControl`/`sandbox` request asks of a sandbox game, queued the way the overlay control
+ * that asks the same queues it.
+ */
+export type GameDebugSandboxAction =
+  /** Goes back to the setup, running on from it if the game was running. */
+  | { kind: 'restart' }
+  /** Makes the moment the game has reached the setup, and stands the game on it. */
+  | { kind: 'startFromHere' }
+  /** Pauses, or resumes: on the setup, the game runs from it. */
+  | { kind: 'setPaused'; paused: boolean }
+  | { kind: 'stepFrame' }
+  | {
+      kind: 'spawn'
+      unitType: number
+      player: number
+      count: number
+      x: number
+      y: number
+      /** Whether buildings are made where the game's rules allow none too. */
+      anywhere?: boolean
+    }
 
 /** The reply payload for a `debugControl`/`screenshot` request, sent as `/game/debug/screenshot`. */
 export interface GameDebugScreenshotReply {

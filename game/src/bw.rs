@@ -333,6 +333,10 @@ pub const PLAYER_TYPE_NONE: u8 = 0x0;
 /// [`PLAYER_TYPE_LOBBY_COMPUTER`] until then.
 pub const PLAYER_TYPE_COMPUTER: u8 = 0x1;
 pub const PLAYER_TYPE_HUMAN: u8 = 0x2;
+/// A slot no one plays ("unused" in map editors). Its units are given the units.dat human idle
+/// orders, the computer AI never acts for it, and it is no active player for the victory
+/// triggers.
+pub const PLAYER_TYPE_UNUSED: u8 = 0x4;
 pub const PLAYER_TYPE_LOBBY_COMPUTER: u8 = 0x5;
 pub const PLAYER_TYPE_OPEN: u8 = 0x6;
 /// An observer slot (players[12..16]) with nobody in it. (SC:R itself distinguishes closed (0x8)

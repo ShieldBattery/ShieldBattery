@@ -118,6 +118,7 @@ impl Knobs {
             pause_control: (self.mode == Mode::Playing)
                 .then_some(PauseControl::Pause { left: Some(3) }),
             minimap_rect: None,
+            sandbox: false,
         }
     }
 

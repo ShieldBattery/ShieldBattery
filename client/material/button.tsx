@@ -350,13 +350,22 @@ function ButtonIcon({ icon, atEnd }: { icon: React.ReactNode; atEnd?: boolean })
   )
 }
 
-const FilledButtonRoot = styled.button<{ $hasIcon: boolean }>`
+const FilledButtonRoot = styled.button<{ $iconSide?: 'start' | 'end' }>`
   ${buttonReset};
   ${fastOutSlowInShort};
 
   min-width: 88px;
   min-height: 40px;
-  padding-inline: ${props => (props.$hasIcon ? '16px 24px' : '24px')};
+  padding-inline: ${props => {
+    switch (props.$iconSide) {
+      case 'start':
+        return '16px 24px'
+      case 'end':
+        return '24px 16px'
+      default:
+        return '24px'
+    }
+  }};
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -396,6 +405,11 @@ export interface FilledButtonProps {
    * sized to 20px for normally sized buttons.
    */
   iconStart?: React.ReactNode
+  /**
+   * An optional icon to place at the ending edge of the button, e.g. to show that the button opens
+   * something. Takes the same values as `iconStart`, and isn't meant to be used together with it.
+   */
+  iconEnd?: React.ReactNode
   className?: string
   disabled?: boolean
   onBlur?: React.FocusEventHandler
@@ -420,6 +434,7 @@ export interface FilledButtonProps {
 export function FilledButton({
   label,
   iconStart,
+  iconEnd,
   className,
   disabled,
   onBlur,
@@ -436,6 +451,12 @@ export function FilledButton({
   ref,
   styledAs,
 }: FilledButtonProps) {
+  let iconSide: 'start' | 'end' | undefined
+  if (iconStart) {
+    iconSide = 'start'
+  } else if (iconEnd) {
+    iconSide = 'end'
+  }
   const [buttonProps, rippleRef] = useButtonState({
     disabled,
     onBlur,
@@ -448,7 +469,7 @@ export function FilledButton({
   return (
     <FilledButtonRoot
       as={styledAs}
-      $hasIcon={!!iconStart}
+      $iconSide={iconSide}
       ref={ref}
       className={className}
       tabIndex={tabIndex}
@@ -461,6 +482,7 @@ export function FilledButton({
       <Label>
         {iconStart ? <ButtonIcon icon={iconStart} /> : null}
         {label}
+        {iconEnd ? <ButtonIcon icon={iconEnd} atEnd={true} /> : null}
       </Label>
       <Ripple ref={rippleRef} disabled={disabled} />
     </FilledButtonRoot>

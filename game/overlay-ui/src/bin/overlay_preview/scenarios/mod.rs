@@ -16,6 +16,8 @@ pub mod net_quality;
 pub mod netstat;
 pub mod observer;
 pub mod playback_controls;
+pub mod sandbox;
+pub mod sandbox_loading;
 pub mod shell;
 
 use egui::Context;
@@ -39,12 +41,14 @@ pub enum ScenarioKind {
     Alliances,
     PlaybackControls,
     Observer,
+    Sandbox,
+    SandboxLoading,
     Shell,
     KitchenSink,
 }
 
 impl ScenarioKind {
-    pub const ALL: [ScenarioKind; 9] = [
+    pub const ALL: [ScenarioKind; 11] = [
         ScenarioKind::Disconnect,
         ScenarioKind::NetQuality,
         ScenarioKind::NetStat,
@@ -52,6 +56,8 @@ impl ScenarioKind {
         ScenarioKind::Alliances,
         ScenarioKind::PlaybackControls,
         ScenarioKind::Observer,
+        ScenarioKind::Sandbox,
+        ScenarioKind::SandboxLoading,
         ScenarioKind::Shell,
         ScenarioKind::KitchenSink,
     ];
@@ -65,6 +71,8 @@ impl ScenarioKind {
             ScenarioKind::Alliances => "Alliances",
             ScenarioKind::PlaybackControls => "Playback controls",
             ScenarioKind::Observer => "Observer panels",
+            ScenarioKind::Sandbox => "Sandbox controls",
+            ScenarioKind::SandboxLoading => "Sandbox loading screen",
             ScenarioKind::Shell => "Shell",
             ScenarioKind::KitchenSink => "Kitchen sink",
         }
@@ -78,7 +86,7 @@ impl ScenarioKind {
             // screen at once, playback controls included, so that is what selecting them lands on.
             ScenarioKind::PlaybackControls | ScenarioKind::Observer => Some(Mode::Replay),
             // Alliances are between players, so there is nothing to set from the stands.
-            ScenarioKind::Alliances => Some(Mode::Playing),
+            ScenarioKind::Alliances | ScenarioKind::Sandbox => Some(Mode::Playing),
             _ => None,
         }
     }
@@ -93,6 +101,8 @@ impl ScenarioKind {
             ScenarioKind::Alliances => "alliances",
             ScenarioKind::PlaybackControls => "playback-controls",
             ScenarioKind::Observer => "observer",
+            ScenarioKind::Sandbox => "sandbox",
+            ScenarioKind::SandboxLoading => "sandbox-loading",
             ScenarioKind::Shell => "shell",
             ScenarioKind::KitchenSink => "kitchen-sink",
         }
@@ -109,6 +119,8 @@ pub enum Preset {
     Alliances(alliances::Preset),
     PlaybackControls(playback_controls::Preset),
     Observer(observer::Preset),
+    Sandbox(sandbox::Preset),
+    SandboxLoading(sandbox_loading::Preset),
     Shell(shell::Preset),
     KitchenSink(kitchen_sink::Preset),
 }
@@ -123,6 +135,8 @@ impl Preset {
             Preset::Alliances(_) => ScenarioKind::Alliances,
             Preset::PlaybackControls(_) => ScenarioKind::PlaybackControls,
             Preset::Observer(_) => ScenarioKind::Observer,
+            Preset::Sandbox(_) => ScenarioKind::Sandbox,
+            Preset::SandboxLoading(_) => ScenarioKind::SandboxLoading,
             Preset::Shell(_) => ScenarioKind::Shell,
             Preset::KitchenSink(_) => ScenarioKind::KitchenSink,
         }
@@ -138,6 +152,8 @@ impl Preset {
             Preset::Alliances(preset) => preset.label().to_string(),
             Preset::PlaybackControls(preset) => preset.label().to_string(),
             Preset::Observer(preset) => preset.label(),
+            Preset::Sandbox(preset) => preset.label().to_string(),
+            Preset::SandboxLoading(preset) => preset.label().to_string(),
             Preset::Shell(preset) => preset.label(),
             Preset::KitchenSink(preset) => preset.label().to_string(),
         }
@@ -172,6 +188,8 @@ impl Preset {
             Preset::Alliances(preset) => preset.apply(knobs),
             Preset::PlaybackControls(preset) => preset.apply(knobs),
             Preset::Observer(preset) => preset.apply(knobs),
+            Preset::Sandbox(preset) => preset.apply(knobs),
+            Preset::SandboxLoading(preset) => preset.apply(&mut knobs.sandbox_loading),
             Preset::Shell(preset) => preset.apply(knobs),
             Preset::KitchenSink(preset) => preset.apply(&mut knobs.kitchen_sink),
         }
@@ -182,7 +200,7 @@ impl Preset {
 /// translated strings, picked as the busiest state each one has, since that is where long text runs
 /// out of room first. The kitchen sink is left out — it is a specimen sheet of the kit, not a screen
 /// whose copy is translated.
-pub const PSEUDOLOCALE_PRESETS: [Preset; 16] = [
+pub const PSEUDOLOCALE_PRESETS: [Preset; 21] = [
     Preset::Disconnect(disconnect::Preset::Droppable),
     Preset::NetStat(netstat::Preset::Degraded),
     Preset::ChatHistory(chat_history::Preset::Busy),
@@ -211,6 +229,11 @@ pub const PSEUDOLOCALE_PRESETS: [Preset; 16] = [
     Preset::Shell(shell::Preset::Options(OptionsSection::Gameplay)),
     Preset::Shell(shell::Preset::Victory),
     Preset::Shell(shell::Preset::SettingToast),
+    Preset::SandboxLoading(sandbox_loading::Preset::LongName),
+    Preset::Sandbox(sandbox::Preset::Units),
+    Preset::Sandbox(sandbox::Preset::Everything),
+    Preset::Sandbox(sandbox::Preset::PausedEdited),
+    Preset::Sandbox(sandbox::Preset::UnitUpgrades),
 ];
 
 /// Every scenario preset, in selector order.
@@ -232,6 +255,12 @@ pub fn all_presets() -> Vec<Preset> {
                 .map(Preset::PlaybackControls),
         )
         .chain(observer::Preset::ALL.into_iter().map(Preset::Observer))
+        .chain(sandbox::Preset::ALL.into_iter().map(Preset::Sandbox))
+        .chain(
+            sandbox_loading::Preset::ALL
+                .into_iter()
+                .map(Preset::SandboxLoading),
+        )
         .chain(shell::Preset::ALL.into_iter().map(Preset::Shell))
         .chain(
             kitchen_sink::Preset::ALL
@@ -253,6 +282,8 @@ pub struct UiState {
     pub alliances: alliances::State,
     /// The setting-notice knob as the shell was last told it, so the knob shows the notice once.
     pub setting_toast_applied: bool,
+    /// What the sandbox controls were last given to have open, so what is opened on screen stays.
+    pub sandbox_open_applied: Option<sandbox::OpenKnob>,
 }
 
 impl UiState {
@@ -264,6 +295,7 @@ impl UiState {
             observer: observer::State::new(),
             alliances: alliances::State::new(),
             setting_toast_applied: false,
+            sandbox_open_applied: None,
         }
     }
 }
@@ -281,9 +313,11 @@ pub fn render(
     host_knobs::sync_native_dialogs(&knobs.host, shell);
 
     // The kitchen sink is not a shell surface: it is the kit laid out at once, drawn straight onto
-    // the context under whatever the shell puts on top of it.
-    if knobs.scenario == ScenarioKind::KitchenSink {
-        kitchen_sink::render(&knobs.kitchen_sink, ctx);
+    // the context under whatever the shell puts on top of it. Neither is the loading screen.
+    match knobs.scenario {
+        ScenarioKind::KitchenSink => kitchen_sink::render(&knobs.kitchen_sink, ctx),
+        ScenarioKind::SandboxLoading => sandbox_loading::render(&knobs.sandbox_loading, ctx),
+        _ => {}
     }
 
     let disconnect_view = (knobs.scenario == ScenarioKind::Disconnect)
@@ -376,6 +410,14 @@ pub fn render(
         ));
     }
     state.setting_toast_applied = knobs.shell.setting_toast;
+    let is_sandbox = knobs.scenario == ScenarioKind::Sandbox;
+    let sandbox_view = is_sandbox.then(|| sandbox::build_view(&knobs.sandbox, ctx.viewport_rect()));
+    if let Some(view) = &sandbox_view
+        && state.sandbox_open_applied != Some(knobs.sandbox.open)
+    {
+        state.sandbox_open_applied = Some(knobs.sandbox.open);
+        knobs.sandbox.open.apply(shell.sandbox_controls(), view);
+    }
     // The overlay's size is the emulated screen's knob in every scenario, so the controls offering
     // it light the size the screen is drawn at.
     let options_view = Some(overlay_ui::options::OptionsView {
@@ -401,12 +443,14 @@ pub fn render(
         observer: observer_view.as_ref(),
         options: options_view.as_ref(),
         option_lists: option_lists.as_ref(),
+        sandbox: sandbox_view.as_ref(),
     };
 
     // The game draws its own minimap under the overlay and tells the shell where it is, in every
     // mode; the preview has no minimap, so it reports where SC:R puts one, and paints a stand-in
     // there for a watcher, whose panels are framed around it.
     let mut host = knobs.host.host_frame();
+    host.sandbox = is_sandbox;
     let square = observer::minimap_square(ctx.viewport_rect());
     host.minimap_rect = Some(square);
     if knobs.scenario == ScenarioKind::Observer {
@@ -487,6 +531,8 @@ pub fn render(
             Intent::SelectProduction { player_id, item } => {
                 state.observer.note_selection(player_id, item as usize)
             }
+            // The emulated sandbox game has no simulation to carry out what its controls ask for.
+            Intent::Sandbox(_) => {}
         }
     }
     outcome
@@ -565,6 +611,8 @@ pub fn knobs_ui(knobs: &mut Knobs, state: &mut UiState, ui: &mut egui::Ui) -> bo
             playback_controls::knobs_ui(&mut knobs.playback_controls, ui)
         }
         ScenarioKind::Observer => observer::knobs_ui(&mut knobs.observer, &state.observer, ui),
+        ScenarioKind::Sandbox => sandbox::knobs_ui(knobs, ui),
+        ScenarioKind::SandboxLoading => sandbox_loading::knobs_ui(&mut knobs.sandbox_loading, ui),
         ScenarioKind::Shell => shell::knobs_ui(&mut knobs.shell, ui),
         ScenarioKind::KitchenSink => {
             kitchen_sink::knobs_ui(&mut knobs.kitchen_sink, &mut knobs.screen.size_percent, ui)

@@ -242,6 +242,14 @@ impl<'e> Analysis<'e> {
         self.0.building_placement_tile_states()
     }
 
+    /// `(unit or null, player, x tile, y tile, unit id, layer, check vision, also invisible,
+    /// without vision)`: whether building `unit id` can go with its top-left tile at the tile
+    /// given, 0 when it can. Leaves the state of each tile of its footprint in the layer of
+    /// [`Self::building_placement_tile_states`].
+    pub fn update_building_placement_state(&mut self) -> Option<VirtualAddress> {
+        self.0.update_building_placement_state()
+    }
+
     pub fn select_map_entry(&mut self) -> Option<VirtualAddress> {
         self.0.select_map_entry()
     }
@@ -379,6 +387,10 @@ impl<'e> Analysis<'e> {
 
     pub fn init_units(&mut self) -> Option<VirtualAddress> {
         self.0.init_units()
+    }
+
+    pub fn create_starting_units(&mut self) -> Option<VirtualAddress> {
+        self.0.create_starting_units()
     }
 
     pub fn file_hook(&mut self) -> Option<VirtualAddress> {
@@ -1280,6 +1292,11 @@ impl<'e> Analysis<'e> {
         self.0.order_function(0xa)
     }
 
+    /// `(this = unit)`: the step of `order`, which some orders share.
+    pub fn order_step(&mut self, order: u8) -> Option<VirtualAddress> {
+        self.0.order_function(order)
+    }
+
     /// `(player, unit id, check supply, show error) -> can afford`; records the unit's costs for
     /// the player in the cached cost arrays before checking them.
     pub fn check_unit_resources_and_supply(&mut self) -> Option<VirtualAddress> {
@@ -1320,6 +1337,121 @@ impl<'e> Analysis<'e> {
 
     pub fn move_unit(&mut self) -> Option<VirtualAddress> {
         self.0.move_unit()
+    }
+
+    /// `create_unit(unit_id, x, y, player, skin)`, which makes a unit that `finish_unit_pre` and
+    /// `finish_unit_post` (both `this = unit`) then complete.
+    pub fn create_unit(&mut self) -> Option<VirtualAddress> {
+        self.0.create_unit()
+    }
+
+    pub fn finish_unit_pre(&mut self) -> Option<VirtualAddress> {
+        self.0.finish_unit_pre()
+    }
+
+    pub fn finish_unit_post(&mut self) -> Option<VirtualAddress> {
+        self.0.finish_unit_post()
+    }
+
+    /// `kill_unit(this = unit)`.
+    pub fn kill_unit(&mut self) -> Option<VirtualAddress> {
+        self.0.kill_unit()
+    }
+
+    /// `give_unit(unit, player)`, which the Give Units trigger action runs for each unit it gives;
+    /// cdecl on 32-bit.
+    pub fn give_unit(&mut self) -> Option<VirtualAddress> {
+        self.0.give_unit()
+    }
+
+    /// `unit_apply_speed_upgrades(this = unit)`: sets the unit's speed and cooldown upgrade flags by
+    /// its player's upgrades, then its speed by those.
+    pub fn unit_apply_speed_upgrades(&mut self) -> Option<VirtualAddress> {
+        self.0.unit_apply_speed_upgrades()
+    }
+
+    /// `hit_unit(this = target, bullet, damage_divisor)`: works out the damage of the bullet's weapon
+    /// by its player's upgrades and deals it to the target.
+    pub fn hit_unit(&mut self) -> Option<VirtualAddress> {
+        self.0.hit_unit()
+    }
+
+    /// `do_weapon_damage(this = target, damage, weapon_id, damage_divisor, direction, attacker,
+    /// player)`: deals the damage of a weapon to a unit, less what its player's armor and shield
+    /// upgrades take off it.
+    pub fn do_weapon_damage(&mut self) -> Option<VirtualAddress> {
+        self.0.do_weapon_damage()
+    }
+
+    /// `get_attack_range(this = unit, weapon_id) -> pixels`, with its player's range upgrades.
+    pub fn get_attack_range(&mut self) -> Option<VirtualAddress> {
+        self.0.get_attack_range()
+    }
+
+    /// `get_target_acquisition_range(this = unit) -> tiles`, with its player's range upgrades.
+    pub fn get_target_acquisition_range(&mut self) -> Option<VirtualAddress> {
+        self.0.get_target_acquisition_range()
+    }
+
+    /// `get_sight_range(this = unit, ignore_blind) -> tiles`, with its player's sight upgrades.
+    pub fn get_sight_range(&mut self) -> Option<VirtualAddress> {
+        self.0.get_sight_range()
+    }
+
+    /// `unit_max_energy(this = unit)`, in 256ths, with its player's energy upgrades.
+    pub fn unit_max_energy(&mut self) -> Option<VirtualAddress> {
+        self.0.unit_max_energy()
+    }
+
+    /// `check_unit_requirements(unit_id, player, unit) -> 1 if the unit can make one`, which counts
+    /// what a Carrier or a Reaver holds against the most its player's upgrades let it; cdecl on
+    /// 32-bit.
+    pub fn check_unit_requirements(&mut self) -> Option<VirtualAddress> {
+        self.0.check_unit_requirements()
+    }
+
+    /// `order_init_pylon_power(this = pylon)`: the step of the order a Pylon is completed with,
+    /// which adds it to the pylons giving power.
+    pub fn order_init_pylon_power(&mut self) -> Option<VirtualAddress> {
+        self.0.order_function(0xa4)
+    }
+
+    /// `order_die(this = unit)`: the Die order's step, which a unit given Die runs at its next
+    /// order step. With order flag 4 set it hides the unit and destroys it at once, with no death
+    /// animation, leaving it on the dying list for the next unit step to free.
+    pub fn order_die(&mut self) -> Option<VirtualAddress> {
+        self.0.order_function(0x00)
+    }
+
+    /// `place_creep_rect(x_tile, y_tile, width_tiles, height_tiles, skip_corners)`; cdecl on
+    /// 32-bit. Places creep on each tile of the rectangle that is on the map, can take creep and
+    /// isn't occupied by a building, leaving the four corner tiles out when `skip_corners` is
+    /// nonzero.
+    pub fn place_creep_rect(&mut self) -> Option<VirtualAddress> {
+        self.0.place_creep_rect()
+    }
+
+    /// `for_each_surrounding_tile(x_tile, y_tile, callback, callback_param)`; cdecl on 32-bit. Calls
+    /// the callback for each of the tiles around one.
+    pub fn for_each_surrounding_tile(&mut self) -> Option<VirtualAddress> {
+        self.0.for_each_surrounding_tile()
+    }
+
+    /// The callback the game gives `for_each_surrounding_tile`, with 0 as its parameter, to update
+    /// the creep borders drawn on the tiles around one that changed.
+    pub fn creep_update_border_for_tile(&mut self) -> Option<VirtualAddress> {
+        self.0.creep_update_border_for_tile()
+    }
+
+    /// `stop_creep_disappearing_at_building(unit)`; cdecl on 32-bit. Stops the receding of the
+    /// creep in the unit's creep area, for its type and completed state.
+    pub fn stop_creep_disappearing_at_building(&mut self) -> Option<VirtualAddress> {
+        self.0.stop_creep_disappearing_at_building()
+    }
+
+    /// The `u32` of cheat flags the game checks its cheats against.
+    pub fn cheat_flags(&mut self) -> Option<Operand<'e>> {
+        self.0.cheat_flags()
     }
 
     pub fn pathing(&mut self) -> Option<Operand<'e>> {
@@ -1890,6 +2022,11 @@ impl<'e> Analysis<'e> {
     /// Pointer global holding the per-tile VX4 index array.
     pub fn vx4_map_tiles(&mut self) -> Option<Operand<'e>> {
         self.0.vx4_map_tiles()
+    }
+
+    /// Pointer global holding the map tileset's cv5 data: its tile groups, 52 bytes each.
+    pub fn tileset_cv5(&mut self) -> Option<Operand<'e>> {
+        self.0.tileset_cv5()
     }
 
     /// Pointer global holding the pre-creep terrain tiles, used to restore terrain when creep

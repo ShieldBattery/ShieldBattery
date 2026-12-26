@@ -13,6 +13,7 @@ use overlay_ui::net_quality::NetQualityView;
 use overlay_ui::observer::{MatchupPlayerView, MatchupView};
 use overlay_ui::options::{OptionsLists, OptionsView, SettingChange};
 use overlay_ui::playback_controls::{self, PlaybackView};
+use overlay_ui::sandbox::SandboxCommand;
 use overlay_ui::shell::{
     DisconnectSurface, FrameOutput, HostFrame, InputCapture, Intent, ModalId, Mode, NativeDialog,
     PanelPrefs, PauseControl, Shell, Views, hotkeys,
@@ -39,6 +40,7 @@ pub use self::alliances::AllianceRules;
 use self::alliances::AlliancesState;
 use self::chat_history::ChatHistoryCache;
 use self::production::ProductionState;
+pub(super) use self::production::does_something_for;
 use self::stats::ObserverViewCache;
 
 pub use self::first_person::{
@@ -60,6 +62,7 @@ mod netstat;
 pub mod options;
 mod production;
 mod resource_icons;
+mod sandbox_controls;
 mod stats;
 mod wireframe;
 
@@ -133,6 +136,10 @@ pub struct OverlayState {
     screen_size: (u32, u32),
     /// Winapi coords, egui coords
     last_mouse_pos: ((i16, i16), Pos2),
+    /// The part of the map on screen as of the last frame, in a sandbox game.
+    sandbox_map_view: Option<MapView>,
+    /// Where and when the game took the last primary press, in a sandbox game.
+    sandbox_last_press: Option<(Pos2, Instant)>,
     /// Whether SC:R's mouse scaling is on, which changes where a window position is in the game.
     mouse_scaling: bool,
     replay_ui_values: ReplayUiValues,
@@ -200,6 +207,23 @@ struct UiRect {
     area: Rect,
     /// Currently and probably forever only true for the debug window.
     capture_mouse_scroll: bool,
+}
+
+/// The mouse button a window message is of, with its index in the overlay's records of the buttons
+/// held, and whether it says the button went down; `None` for any other message.
+///
+/// The second press of a double click comes as a message of its own in place of the press, to a
+/// window whose class asks for it, and is a press like any other to the overlay: two quick clicks on
+/// one of its controls are two clicks.
+fn button_change(msg: u32) -> Option<(PointerButton, usize, bool)> {
+    use winapi::um::winuser::*;
+    match msg {
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => Some((PointerButton::Primary, 0, true)),
+        WM_LBUTTONUP => Some((PointerButton::Primary, 0, false)),
+        WM_RBUTTONDOWN | WM_RBUTTONDBLCLK => Some((PointerButton::Secondary, 1, true)),
+        WM_RBUTTONUP => Some((PointerButton::Secondary, 1, false)),
+        _ => None,
+    }
 }
 
 /// Where the game's own replay controls plate is nudged to, which is the one piece of BW's
@@ -395,6 +419,8 @@ pub struct BwVars {
     pub map_view: MapView,
     /// The map's size, in map pixels.
     pub map_size: (u32, u32),
+    /// The state of a sandbox game's powers, or `None` outside a sandbox game.
+    pub sandbox: Option<crate::bw_scr::sandbox::PanelState>,
 }
 
 /// A part of the map, in map pixels: where its top-left corner is and how much of the map it spans.
@@ -652,6 +678,8 @@ impl OverlayState {
             window_size: (100, 100),
             screen_size: (100, 100),
             last_mouse_pos: ((0, 0), Pos2 { x: 0.0, y: 0.0 }),
+            sandbox_map_view: None,
+            sandbox_last_press: None,
             mouse_scaling: false,
             replay_ui_values: ReplayUiValues {
                 statbtn_dialog_offset: (0, 0),
@@ -867,8 +895,16 @@ impl OverlayState {
                 bw.replay
                     .map_or(FASTEST_GAME_SPEED, |replay| replay.game_speed),
             ),
-            pause_control: bw.pause_control,
+            // A sandbox game pauses with its own controls, which keep the game's pauses unspent.
+            pause_control: match &bw.sandbox {
+                Some(sandbox) => Some(match sandbox.paused {
+                    true => PauseControl::Resume,
+                    false => PauseControl::Pause { left: None },
+                }),
+                None => bw.pause_control,
+            },
             minimap_rect: self.minimap_place(bw).map(|place| place.rect),
+            sandbox: bw.sandbox.is_some(),
         };
         if let Some(minimap) = host_frame.minimap_rect {
             let screen = self.ctx.viewport_rect();
@@ -1003,6 +1039,19 @@ impl OverlayState {
             lists.brightness_fullscreen_only = brightness_fullscreen_only;
             *option_lists.lock() = option_lists_view.clone();
         }
+        self.sandbox_map_view = bw.sandbox.is_some().then_some(bw.map_view);
+        let sandbox_view = bw.sandbox.as_ref().map(|state| {
+            sandbox_controls::build_view(
+                bw,
+                state,
+                setup_info,
+                sandbox_controls::Shown {
+                    research: self.shell.sandbox_research_race(),
+                    units_on_map: self.shell.sandbox_removing(),
+                },
+                self.ctx.viewport_rect(),
+            )
+        });
         let mut views = Views {
             disconnect: (!disconnect_view.is_empty()).then(|| DisconnectSurface {
                 view: &disconnect_view,
@@ -1017,6 +1066,7 @@ impl OverlayState {
             observer: observer_view.as_ref().map(ObserverViewCache::view),
             options: Some(&options_view),
             option_lists: Some(&option_lists_view),
+            sandbox: sandbox_view.as_ref(),
         };
         // Left at its default on a frame the shell doesn't draw, which is a frame that takes none
         // of the player's input and asks nothing of the game.
@@ -1063,7 +1113,8 @@ impl OverlayState {
                         );
                     }
                 }
-                if self.show_debug_ui {
+                // Hiding a sandbox game's controls hides the "Debug" window along with them.
+                if self.show_debug_ui && !self.shell.sandbox_hidden() {
                     self.add_debug_ui(bw, &ctx);
                 }
             } else {
@@ -1501,6 +1552,13 @@ impl OverlayState {
             // given up on, so no other player can be told through the game and the session's own
             // leave handling speaks for it.
             Intent::LeaveGame | Intent::AbandonGame => self.out_state.leave_game = true,
+            // A sandbox game has nobody else in it to tell, so leaving one just ends its loop.
+            Intent::Sandbox(SandboxCommand::Leave) => self.out_state.leave_game = true,
+            Intent::Sandbox(command) => {
+                if let Some(action) = sandbox_controls::action_for(command) {
+                    crate::bw_scr::sandbox::queue(action);
+                }
+            }
             Intent::QuitGame => dialog_hook::begin_quit(bw.dialogs.first()),
             Intent::SetPaused(paused) => {
                 dialog_hook::set_paused(bw.dialogs.first(), paused, bw.pause_control)
@@ -1840,19 +1898,23 @@ impl OverlayState {
                     self.events.push(Event::PointerMoved(pos));
                     None
                 }
-                WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP => {
-                    crate::first_person::viewer_used_mouse();
-                    let (button, button_idx) = match msg {
-                        WM_LBUTTONUP | WM_LBUTTONDOWN => (PointerButton::Primary, 0),
-                        WM_RBUTTONUP | WM_RBUTTONDOWN => (PointerButton::Secondary, 1),
-                        _ => return None,
-                    };
-                    let pressed = matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN);
+                WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN
+                | WM_RBUTTONUP | WM_RBUTTONDBLCLK => {
+                    let (button, button_idx, pressed) = button_change(msg)?;
                     let x = lparam as i16;
                     let y = (lparam >> 16) as i16;
                     let pos = self.window_pos_to_egui(x as i32, y as i32);
+                    let over_ui = self.ui_rects.iter().any(|x| x.area.contains(pos));
+                    // A double click's second press off the overlay goes to the game untouched.
+                    if matches!(msg, WM_LBUTTONDBLCLK | WM_RBUTTONDBLCLK) && !over_ui {
+                        if button == PointerButton::Primary && !self.capture.blocks_game_pointer() {
+                            self.sandbox_selection_press(true, pos);
+                        }
+                        return None;
+                    }
+                    crate::first_person::viewer_used_mouse();
                     let handle = if pressed {
-                        self.ui_rects.iter().any(|x| x.area.contains(pos))
+                        over_ui
                     } else {
                         self.captured_mouse_down[button_idx]
                     };
@@ -1877,6 +1939,9 @@ impl OverlayState {
                                 _ => MouseButton::Right,
                             };
                             crate::first_person::record_button(button, pressed);
+                        }
+                        if deliver && button == PointerButton::Primary {
+                            self.sandbox_selection_press(pressed, pos);
                         }
                         return if deliver { None } else { Some(0) };
                     }
@@ -1939,6 +2004,14 @@ impl OverlayState {
                     let is_syskey = matches!(msg, WM_SYSKEYDOWN | WM_SYSKEYUP);
                     let pressed = matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN);
                     let vkey = wparam as i32;
+                    // In a sandbox game Pause pauses it with its own controls, and the game doesn't
+                    // see the key: its own pause would spend one of the player's pauses.
+                    if vkey == VK_PAUSE && crate::game_thread::is_sandbox() {
+                        if pressed && lparam & (1 << 30) == 0 {
+                            self.shell.sandbox_pause_key();
+                        }
+                        return Some(0);
+                    }
                     // Windows sends an Alt chord as a system key, and F10 too, Alt or not: it is the
                     // key that opens a window's menu bar.
                     modifiers.alt |= is_syskey && vkey != VK_F10;
@@ -2054,6 +2127,32 @@ impl OverlayState {
                     Some(0)
                 }
                 _ => None,
+            }
+        }
+    }
+
+    /// Tells a sandbox game what a primary press or release the game takes on the map asks of
+    /// its selection (see [`sandbox_controls::game_pressed`]).
+    unsafe fn sandbox_selection_press(&mut self, pressed: bool, pos: Pos2) {
+        unsafe {
+            let Some(view) = self.sandbox_map_view else {
+                return;
+            };
+            let screen = self.ctx.viewport_rect();
+            let now = Instant::now();
+            if pressed {
+                let double_click =
+                    Duration::from_millis(winapi::um::winuser::GetDoubleClickTime().into());
+                let double = self.sandbox_last_press.is_some_and(|(at, when)| {
+                    now.duration_since(when) < double_click && at.distance(pos) < 4.0
+                });
+                let ctrl = winapi::um::winuser::GetKeyState(winapi::um::winuser::VK_CONTROL) as u16
+                    & 0x8000
+                    != 0;
+                sandbox_controls::game_pressed(view, screen, double || ctrl);
+                self.sandbox_last_press = Some((pos, now));
+            } else if let Some((from, _)) = self.sandbox_last_press {
+                sandbox_controls::game_released(view, screen, from, pos);
             }
         }
     }
@@ -2629,11 +2728,26 @@ fn vkey_to_egui_key(key: i32) -> Option<Key> {
 #[cfg(test)]
 mod tests {
     use super::{
-        MinimapMap, MinimapPlace, numbered_from_one, of_same_kind, scaled_mouse_pos_to_egui,
-        without_unit,
+        MinimapMap, MinimapPlace, button_change, numbered_from_one, of_same_kind,
+        scaled_mouse_pos_to_egui, without_unit,
     };
 
     use egui::pos2;
+
+    #[test]
+    fn the_second_press_of_a_double_click_is_a_press() {
+        use winapi::um::winuser::*;
+        for (down, double, up) in [
+            (WM_LBUTTONDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONUP),
+            (WM_RBUTTONDOWN, WM_RBUTTONDBLCLK, WM_RBUTTONUP),
+        ] {
+            let (button, index, pressed) = button_change(down).unwrap();
+            assert!(pressed);
+            assert_eq!(button_change(double), Some((button, index, true)));
+            assert_eq!(button_change(up), Some((button, index, false)));
+        }
+        assert_eq!(button_change(WM_MOUSEMOVE), None);
+    }
 
     #[test]
     fn the_control_the_game_draws_the_map_in_is_all_map() {

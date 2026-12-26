@@ -1,11 +1,12 @@
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
-import styled from 'styled-components'
+import styled, { css } from 'styled-components'
 import { labelLarge } from '../styles/typography'
 import { useButtonState } from './button'
 import { buttonReset } from './button-reset'
 import { fastOutSlowInShort } from './curves'
 import { Ripple } from './ripple'
+import { Tooltip } from './tooltip'
 
 /** One choice in a `SegmentedButtonGroup`. */
 export interface Segment<T> {
@@ -18,6 +19,8 @@ export interface Segment<T> {
    * the primary color, so a row of groups shows at a glance which things are in use.
    */
   neutral?: boolean
+  /** Text shown in a tooltip over this choice. */
+  tooltip?: string
   testName?: string
 }
 
@@ -31,7 +34,12 @@ const Root = styled.div<{ $disabled?: boolean }>`
   opacity: ${props => (props.$disabled ? 'var(--theme-disabled-opacity)' : '1')};
 `
 
-const SegmentRoot = styled.button<{ $selected: boolean; $neutral: boolean }>`
+const SegmentRoot = styled.button<{
+  $selected: boolean
+  $neutral: boolean
+  $first: boolean
+  $last: boolean
+}>`
   ${buttonReset};
   ${fastOutSlowInShort};
   ${labelLarge};
@@ -45,15 +53,21 @@ const SegmentRoot = styled.button<{ $selected: boolean; $neutral: boolean }>`
   border-radius: 0;
   contain: content;
 
-  &:first-child {
-    border-start-start-radius: 4px;
-    border-end-start-radius: 4px;
-  }
+  ${props =>
+    props.$first
+      ? css`
+          border-start-start-radius: 4px;
+          border-end-start-radius: 4px;
+        `
+      : ''}
 
-  &:last-child {
-    border-start-end-radius: 4px;
-    border-end-end-radius: 4px;
-  }
+  ${props =>
+    props.$last
+      ? css`
+          border-start-end-radius: 4px;
+          border-end-end-radius: 4px;
+        `
+      : ''}
 
   background-color: ${props => {
     if (!props.$selected) return 'transparent'
@@ -76,15 +90,24 @@ const SegmentContent = styled.span`
   gap: 6px;
 `
 
+/** Holds a segment that has a tooltip, taking its place in the group. */
+const SegmentTooltip = styled(Tooltip)`
+  display: flex;
+`
+
 function SegmentButton<T>({
   segment,
   selected,
   disabled,
+  first,
+  last,
   onSelect,
 }: {
   segment: Segment<T>
   selected: boolean
   disabled?: boolean
+  first: boolean
+  last: boolean
   onSelect: (value: T) => void
 }) {
   const [buttonProps, rippleRef] = useButtonState({
@@ -92,12 +115,14 @@ function SegmentButton<T>({
     onClick: () => onSelect(segment.value),
   })
 
-  return (
+  const button = (
     <SegmentRoot
       type='button'
       aria-pressed={selected}
       $selected={selected}
       $neutral={!!segment.neutral}
+      $first={first}
+      $last={last}
       data-testid={segment.testName}
       {...buttonProps}>
       {segment.icon ? (
@@ -110,6 +135,14 @@ function SegmentButton<T>({
       )}
       <Ripple ref={rippleRef} disabled={disabled} />
     </SegmentRoot>
+  )
+
+  return segment.tooltip ? (
+    <SegmentTooltip text={segment.tooltip} position='top' tabIndex={-1}>
+      {button}
+    </SegmentTooltip>
+  ) : (
+    button
   )
 }
 
@@ -157,6 +190,8 @@ export function SegmentedButtonGroup<T>({
           segment={segment}
           selected={compareValues(segment.value, value)}
           disabled={disabled}
+          first={i === 0}
+          last={i === segments.length - 1}
           onSelect={onChange}
         />
       ))}
