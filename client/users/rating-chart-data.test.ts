@@ -386,6 +386,15 @@ describe('plotPoints', () => {
     ])
   })
 
+  test("by date, a day's count includes hidden placement games but its range does not", () => {
+    const history = at(...[18, 19, 20, 21].map(hour => new Date(2025, 0, 5, hour)))
+    history[0].rating = null
+    history[1].rating = null
+
+    const [day] = plotPoints(history, 'rating', 'date', seasons)
+    expect(day.day).toEqual({ games: 4, low: 1520, high: 1530 })
+  })
+
   test.each([9, 18])('by date, a season roll at %i:00 splits the day it falls on', hour => {
     const roll = Number(new Date(2025, 0, 5, hour))
     const rollingSeasons = [season(1, true), { ...season(2, false), startDate: roll }]

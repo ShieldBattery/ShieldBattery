@@ -70,7 +70,10 @@ export function pointsForMetric(
 export interface PlottedPoint extends RatingChartPoint {
   /** A game number or a timestamp, depending on the axis. */
   x: number
-  /** What a point standing for a whole day covers. Only set on the date axis. */
+  /**
+   * What a point standing for a whole day covers. Only set on the date axis. `games` includes
+   * placement games, but `low` and `high` only cover games with a value for the metric.
+   */
   day?: { games: number; low: number; high: number }
 }
 
@@ -91,20 +94,28 @@ export function plotPoints(
     return visible.map(p => ({ ...p, x: p.gameNumber - points[0].gameNumber + 1 }))
   }
 
+  // The viewer's calendar day. A season that rolls over mid-day splits it, since a day can't belong
+  // to both.
+  const dayOf = (point: RatingChartPoint) =>
+    `${point.seasonId}|${new Date(point.changeDate).toDateString()}`
+  const gamesByDay = new Map<string, number>()
+  for (const point of points) {
+    const day = dayOf(point)
+    gamesByDay.set(day, (gamesByDay.get(day) ?? 0) + 1)
+  }
+
   const days: PlottedPoint[] = []
   let currentDay: string | undefined
   for (const point of visible) {
     const value = metric === 'points' ? point.points : point.rating!
-    // The viewer's calendar day. A season that rolls over mid-day splits it, since a day can't
-    // belong to both.
-    const day = `${point.seasonId}|${new Date(point.changeDate).toDateString()}`
+    const day = dayOf(point)
     const previous = days[days.length - 1]
     if (day === currentDay && previous?.day) {
       days[days.length - 1] = {
         ...point,
         x: previous.x,
         day: {
-          games: previous.day.games + 1,
+          games: previous.day.games,
           low: Math.min(previous.day.low, value),
           high: Math.max(previous.day.high, value),
         },
@@ -119,7 +130,7 @@ export function plotPoints(
         Math.max(midday, seasons[seasonIndex]?.startDate ?? -Infinity),
         seasons[seasonIndex + 1]?.startDate ?? Infinity,
       )
-      days.push({ ...point, x, day: { games: 1, low: value, high: value } })
+      days.push({ ...point, x, day: { games: gamesByDay.get(day)!, low: value, high: value } })
       currentDay = day
     }
   }
