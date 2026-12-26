@@ -51,7 +51,7 @@ export interface MatchmakingModeInfo {
   /** Ruleset/map family within the format. */
   variant: MatchmakingVariant
   /** Number of players per team. */
-  teamSize: number
+  teamSize: 1 | 2 | 3
   /** How maps are chosen for this mode. */
   mapSelectionStyle: MapSelectionStyle
   /** Whether players can pick an alternate race for mirror matchups (1v1-style modes only). */
@@ -178,10 +178,7 @@ export function hasVetoes(type: MatchmakingType): boolean {
   return MATCHMAKING_MODES[type].mapSelectionStyle === 'veto'
 }
 
-/**
- * Returns whether the matchmaking type is a solo (one player per team) mode, which we have different
- * division handling for.
- */
+/** Returns whether the matchmaking type is a solo (one player per team) mode. */
 export function isSoloType(type: MatchmakingType): boolean {
   return MATCHMAKING_MODES[type].teamSize === 1
 }
@@ -387,26 +384,45 @@ const V2_DIVISIONS_TO_POINTS_SOLO: ReadonlyArray<MatchmakingDivisionWithBoundsAn
   [MatchmakingDivision.Champion, 8480, Infinity, 1, 1],
 ]
 
-// Team ratings spread less widely than 1v1 ratings, so the divisions from Gold up are narrower
-// steps of rating, with Gold starting around the 35th percentile of active team players. The lower
-// divisions are the 1v1 bounds scaled to match.
-const V2_DIVISIONS_TO_POINTS_TEAM: ReadonlyArray<MatchmakingDivisionWithBoundsAndBonusFactor> = [
+// Ratings spread less widely the bigger the teams, so each team size has its own table, with
+// narrower steps of rating from Gold up than 1v1. 3v3 ratings also center lower than 2v2 ratings, so
+// Gold starts lower there. The divisions below Gold are the 1v1 bounds scaled by where Gold starts.
+const V2_DIVISIONS_TO_POINTS_2V2: ReadonlyArray<MatchmakingDivisionWithBoundsAndBonusFactor> = [
   [MatchmakingDivision.Bronze1, -Infinity, 860, 0, 0],
   [MatchmakingDivision.Bronze2, 860, 1710, 0, 0],
   [MatchmakingDivision.Bronze3, 1710, 2570, 0, 0],
   [MatchmakingDivision.Silver1, 2570, 4710, 0, 0.75],
   [MatchmakingDivision.Silver2, 4710, 5360, 0.75, 1],
   [MatchmakingDivision.Silver3, 5360, 6000, 1, 1],
-  [MatchmakingDivision.Gold1, 6000, 6240, 1, 1],
-  [MatchmakingDivision.Gold2, 6240, 6480, 1, 1],
-  [MatchmakingDivision.Gold3, 6480, 6720, 1, 1],
-  [MatchmakingDivision.Platinum1, 6720, 6960, 1, 1],
-  [MatchmakingDivision.Platinum2, 6960, 7200, 1, 1],
-  [MatchmakingDivision.Platinum3, 7200, 7440, 1, 1],
-  [MatchmakingDivision.Diamond1, 7440, 7680, 1, 1],
-  [MatchmakingDivision.Diamond2, 7680, 7920, 1, 1],
-  [MatchmakingDivision.Diamond3, 7920, 8160, 1, 1],
-  [MatchmakingDivision.Champion, 8160, Infinity, 1, 1],
+  [MatchmakingDivision.Gold1, 6000, 6200, 1, 1],
+  [MatchmakingDivision.Gold2, 6200, 6400, 1, 1],
+  [MatchmakingDivision.Gold3, 6400, 6600, 1, 1],
+  [MatchmakingDivision.Platinum1, 6600, 6800, 1, 1],
+  [MatchmakingDivision.Platinum2, 6800, 7000, 1, 1],
+  [MatchmakingDivision.Platinum3, 7000, 7200, 1, 1],
+  [MatchmakingDivision.Diamond1, 7200, 7400, 1, 1],
+  [MatchmakingDivision.Diamond2, 7400, 7600, 1, 1],
+  [MatchmakingDivision.Diamond3, 7600, 7800, 1, 1],
+  [MatchmakingDivision.Champion, 7800, Infinity, 1, 1],
+]
+
+const V2_DIVISIONS_TO_POINTS_3V3: ReadonlyArray<MatchmakingDivisionWithBoundsAndBonusFactor> = [
+  [MatchmakingDivision.Bronze1, -Infinity, 810, 0, 0],
+  [MatchmakingDivision.Bronze2, 810, 1620, 0, 0],
+  [MatchmakingDivision.Bronze3, 1620, 2430, 0, 0],
+  [MatchmakingDivision.Silver1, 2430, 4460, 0, 0.75],
+  [MatchmakingDivision.Silver2, 4460, 5070, 0.75, 1],
+  [MatchmakingDivision.Silver3, 5070, 5680, 1, 1],
+  [MatchmakingDivision.Gold1, 5680, 5860, 1, 1],
+  [MatchmakingDivision.Gold2, 5860, 6040, 1, 1],
+  [MatchmakingDivision.Gold3, 6040, 6220, 1, 1],
+  [MatchmakingDivision.Platinum1, 6220, 6400, 1, 1],
+  [MatchmakingDivision.Platinum2, 6400, 6580, 1, 1],
+  [MatchmakingDivision.Platinum3, 6580, 6760, 1, 1],
+  [MatchmakingDivision.Diamond1, 6760, 6940, 1, 1],
+  [MatchmakingDivision.Diamond2, 6940, 7120, 1, 1],
+  [MatchmakingDivision.Diamond3, 7120, 7300, 1, 1],
+  [MatchmakingDivision.Champion, 7300, Infinity, 1, 1],
 ]
 
 // Version 1 of the division bounds, used by seasons whose points were earned under a fixed per-win
@@ -468,28 +484,38 @@ export interface DivisionContext {
 }
 
 function getDivisionTable(
-  solo: boolean,
+  matchmakingType: MatchmakingType,
   context: Readonly<DivisionContext>,
 ): ReadonlyArray<MatchmakingDivisionWithBoundsAndBonusFactor> {
+  const { teamSize } = MATCHMAKING_MODES[matchmakingType]
   const version = context.tableVersion ?? CURRENT_DIVISION_TABLE_VERSION
   switch (version) {
     case 1:
-      return solo ? V1_DIVISIONS_TO_POINTS_SOLO : V1_DIVISIONS_TO_POINTS_TEAM
+      return teamSize === 1 ? V1_DIVISIONS_TO_POINTS_SOLO : V1_DIVISIONS_TO_POINTS_TEAM
     case 2:
-      return solo ? V2_DIVISIONS_TO_POINTS_SOLO : V2_DIVISIONS_TO_POINTS_TEAM
+      switch (teamSize) {
+        case 1:
+          return V2_DIVISIONS_TO_POINTS_SOLO
+        case 2:
+          return V2_DIVISIONS_TO_POINTS_2V2
+        case 3:
+          return V2_DIVISIONS_TO_POINTS_3V3
+        default:
+          return assertUnreachable(teamSize)
+      }
     default:
       return assertUnreachable(version)
   }
 }
 
 function binarySearchPoints(
-  solo: boolean,
+  matchmakingType: MatchmakingType,
   points: number,
   context: Readonly<DivisionContext>,
 ): number {
   const { bonusPool } = context
   return binarySearch(
-    getDivisionTable(solo, context),
+    getDivisionTable(matchmakingType, context),
     points,
     ([_, low, high, bonusFactorLow, bonusFactorHigh], points) => {
       if (low + bonusPool * bonusFactorLow > points) {
@@ -526,22 +552,24 @@ function addBonusPoolToDivisionBounds(
  * rather than the division a particular value falls in.
  */
 export function getAllDivisionsWithBounds(
-  solo: boolean,
+  matchmakingType: MatchmakingType,
   context: Readonly<DivisionContext>,
 ): Array<Readonly<MatchmakingDivisionWithBounds>> {
-  return getDivisionTable(solo, context).map(b =>
+  return getDivisionTable(matchmakingType, context).map(b =>
     addBonusPoolToDivisionBounds(b, context.bonusPool),
   )
 }
 
 /** Converts a given points value into a matching `MatchmakingDivision`. */
 export function pointsToMatchmakingDivision(
-  solo: boolean,
+  matchmakingType: MatchmakingType,
   points: number,
   context: Readonly<DivisionContext>,
 ): MatchmakingDivision {
-  const index = binarySearchPoints(solo, points, context)
-  return index >= 0 ? getDivisionTable(solo, context)[index][0] : MatchmakingDivision.Unrated
+  const index = binarySearchPoints(matchmakingType, points, context)
+  return index >= 0
+    ? getDivisionTable(matchmakingType, context)[index][0]
+    : MatchmakingDivision.Unrated
 }
 
 /**
@@ -549,13 +577,16 @@ export function pointsToMatchmakingDivision(
  * the low (inclusive) and high (exclusive) points bound for the division.
  */
 export function pointsToMatchmakingDivisionAndBounds(
-  solo: boolean,
+  matchmakingType: MatchmakingType,
   points: number,
   context: Readonly<DivisionContext>,
 ): Readonly<MatchmakingDivisionWithBounds> {
-  const index = binarySearchPoints(solo, points, context)
+  const index = binarySearchPoints(matchmakingType, points, context)
   return index >= 0
-    ? addBonusPoolToDivisionBounds(getDivisionTable(solo, context)[index], context.bonusPool)
+    ? addBonusPoolToDivisionBounds(
+        getDivisionTable(matchmakingType, context)[index],
+        context.bonusPool,
+      )
     : UNRATED_BOUNDS
 }
 
@@ -566,14 +597,14 @@ export function pointsToMatchmakingDivisionAndBounds(
  * is last.
  */
 export function getDivisionsForPointsChange(
-  solo: boolean,
+  matchmakingType: MatchmakingType,
   startingPoints: number,
   endingPoints: number,
   context: Readonly<DivisionContext>,
 ): Array<Readonly<MatchmakingDivisionWithBounds>> {
-  const startingIndex = binarySearchPoints(solo, startingPoints, context)
-  const endingIndex = binarySearchPoints(solo, endingPoints, context)
-  const divisionsToPoints = getDivisionTable(solo, context)
+  const startingIndex = binarySearchPoints(matchmakingType, startingPoints, context)
+  const endingIndex = binarySearchPoints(matchmakingType, endingPoints, context)
+  const divisionsToPoints = getDivisionTable(matchmakingType, context)
   const withBounds = (b: Readonly<MatchmakingDivisionWithBoundsAndBonusFactor>) =>
     addBonusPoolToDivisionBounds(b, context.bonusPool)
 
@@ -871,7 +902,7 @@ export function getDivisionBeforeRatingChange(
     return MatchmakingDivision.Unrated
   }
   return pointsToMatchmakingDivision(
-    isSoloType(change.matchmakingType),
+    change.matchmakingType,
     change.points - change.pointsChange,
     context,
   )

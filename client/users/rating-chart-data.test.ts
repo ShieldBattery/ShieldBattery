@@ -6,6 +6,7 @@ import {
   MATCHMAKING_BONUS_FREEZE_PERIOD_MS,
   MatchmakingDivision,
   MatchmakingSeasonJson,
+  MatchmakingType,
 } from '../../common/matchmaking'
 import {
   bandOpacity,
@@ -119,18 +120,18 @@ describe('buildSeasonBands', () => {
   const now = START + 3 * SEASON_LENGTH
 
   test('produces one group per season present in the data', () => {
-    const groups = buildSeasonBands(history, seasons, true, now)
+    const groups = buildSeasonBands(history, seasons, MatchmakingType.Match1v1, now)
     expect(groups.map(g => g.seasonId)).toEqual([1, 2, 3])
   })
 
   test('skips seasons the player did not play', () => {
     const onlyLast = games(3, 4, () => 1700)
-    const groups = buildSeasonBands(onlyLast, seasons, true, now)
+    const groups = buildSeasonBands(onlyLast, seasons, MatchmakingType.Match1v1, now)
     expect(groups.map(g => g.seasonId)).toEqual([3])
   })
 
   test('spans tile without gaps, so bands meet at the boundary', () => {
-    const groups = buildSeasonBands(history, seasons, true, now)
+    const groups = buildSeasonBands(history, seasons, MatchmakingType.Match1v1, now)
     for (let i = 0; i < groups.length - 1; i++) {
       expect(groups[i].to).toBe(groups[i + 1].from)
     }
@@ -141,7 +142,7 @@ describe('buildSeasonBands', () => {
     // season ten days old has accrued almost none of its pool. Drawing it against a
     // completed season's bounds would place the player a division or two too low.
     const tenDaysIn = START + 2 * SEASON_LENGTH + 10 * DAY
-    const groups = buildSeasonBands(history, seasons, true, tenDaysIn)
+    const groups = buildSeasonBands(history, seasons, MatchmakingType.Match1v1, tenDaysIn)
     const goldOf = (g: (typeof groups)[number]) =>
       g.bands.find(b => b.division === MatchmakingDivision.Gold1)!.low
 
@@ -149,7 +150,7 @@ describe('buildSeasonBands', () => {
   })
 
   test('completed seasons of equal length share bounds', () => {
-    const groups = buildSeasonBands(history, seasons, true, now)
+    const groups = buildSeasonBands(history, seasons, MatchmakingType.Match1v1, now)
     const goldOf = (g: (typeof groups)[number]) =>
       g.bands.find(b => b.division === MatchmakingDivision.Gold1)!.low
     expect(goldOf(groups[0])).toBe(goldOf(groups[1]))
@@ -161,7 +162,7 @@ describe('buildSeasonBands', () => {
     const freezeStart = end - MATCHMAKING_BONUS_FREEZE_PERIOD_MS
     const scheduled = [season(1, true), season(2, false), { ...season(3, true), endDate: end }]
     const bandsOf = (seasonList: RatingChartSeason[], at: number) =>
-      buildSeasonBands(history, seasonList, true, at)[2].bands
+      buildSeasonBands(history, seasonList, MatchmakingType.Match1v1, at)[2].bands
 
     test('bands stop growing once the freeze starts', () => {
       expect(bandsOf(scheduled, end - 1)).toEqual(bandsOf(scheduled, freezeStart))
@@ -179,7 +180,7 @@ describe('buildSeasonBands', () => {
       }
       for (const at of [freezeStart, end - 1]) {
         const expected = getAllDivisionsWithBounds(
-          true,
+          MatchmakingType.Match1v1,
           getDivisionContext(new Date(at), placementSeason),
         ).map(([division, low, high]) => ({ division, low, high }))
         expect(bandsOf(scheduled, at)).toEqual(expected)
@@ -193,16 +194,21 @@ describe('buildSeasonBands', () => {
     })
   })
 
-  test('solo and team ladders have different bounds', () => {
-    const solo = buildSeasonBands(history, seasons, true, now)
-    const team = buildSeasonBands(history, seasons, false, now)
-    const lowOf = (groups: typeof solo) =>
-      groups[0].bands.find(b => b.division === MatchmakingDivision.Gold1)!.low
-    expect(lowOf(solo)).not.toBe(lowOf(team))
+  test('each team size has its own bounds', () => {
+    const goldLow = (type: MatchmakingType) =>
+      buildSeasonBands(history, seasons, type, now)[0].bands.find(
+        b => b.division === MatchmakingDivision.Gold1,
+      )!.low
+    const lows = [
+      MatchmakingType.Match1v1,
+      MatchmakingType.Match2v2,
+      MatchmakingType.Match3v3Bgh,
+    ].map(goldLow)
+    expect(new Set(lows).size).toBe(3)
   })
 
   test('covers the whole ladder, Bronze through Champion', () => {
-    const groups = buildSeasonBands(history, seasons, true, now)
+    const groups = buildSeasonBands(history, seasons, MatchmakingType.Match1v1, now)
     const divisions = groups[0].bands.map(b => b.division)
     expect(divisions[0]).toBe(MatchmakingDivision.Bronze1)
     expect(divisions[divisions.length - 1]).toBe(MatchmakingDivision.Champion)
@@ -214,7 +220,12 @@ describe('buildSeasonBands', () => {
     // 17 seasons is roughly five years of ladder, which is what a veteran profile hits.
     const many = Array.from({ length: 17 }, (_, i) => season(i + 1, i % 3 === 0))
     const longHistory = many.flatMap(s => games(s.id, 40, () => 1500 + s.id * 10))
-    const groups = buildSeasonBands(longHistory, many, true, START + 17 * SEASON_LENGTH)
+    const groups = buildSeasonBands(
+      longHistory,
+      many,
+      MatchmakingType.Match1v1,
+      START + 17 * SEASON_LENGTH,
+    )
 
     expect(groups).toHaveLength(17)
     expect(new Set(groups.map(g => g.seasonId)).size).toBe(17)

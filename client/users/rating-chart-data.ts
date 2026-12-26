@@ -3,6 +3,7 @@ import {
   getAllDivisionsWithBounds,
   getTotalBonusPool,
   MatchmakingDivision,
+  MatchmakingType,
 } from '../../common/matchmaking'
 
 /**
@@ -110,7 +111,7 @@ export function splitOnDiscontinuity(
 export function buildSeasonBands(
   points: ReadonlyArray<RatingChartPoint>,
   seasons: ReadonlyArray<RatingChartSeason>,
-  solo: boolean,
+  matchmakingType: MatchmakingType,
   now = Date.now(),
 ): SeasonBands[] {
   const groups: SeasonBands[] = []
@@ -133,7 +134,7 @@ export function buildSeasonBands(
       seasonId: season.id,
       from: inSeason[0].changeDate,
       to: inSeason[inSeason.length - 1].changeDate,
-      bands: getAllDivisionsWithBounds(solo, {
+      bands: getAllDivisionsWithBounds(matchmakingType, {
         bonusPool: pool,
         tableVersion: season.divisionTableVersion,
       }).map(([division, low, high]) => ({
