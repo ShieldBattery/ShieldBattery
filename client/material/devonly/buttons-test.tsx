@@ -76,6 +76,14 @@ export function ButtonsTest() {
             onClick={() => {}}>
             {() => null}
           </SplitButton>
+          <SplitButton
+            label='Split disabled'
+            disabled={true}
+            popoverLabel='Split options'
+            popoverDisabled={true}
+            onClick={() => {}}>
+            {() => null}
+          </SplitButton>
         </Row>
         <Row>
           <TextButton label='Text' />

@@ -48,25 +48,21 @@ export function sandboxStartFailureText(failure: SandboxStartFailure, t: TFuncti
 /**
  * Returns how a game is started on a map to try it out with nothing asked first: set up as the last
  * sandbox game was, as far as the map allows it. `starting` is whether one started here isn't
- * playing yet, which `cancel` gives up on.
+ * playing yet.
  */
 export function useStartDemo(): {
   start: (mapId: SbMapId) => void
-  cancel: () => void
   starting: boolean
 } {
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
   const snackbarController = useSnackbarController()
-  /** Gives up on the game being started, while one is. */
-  const [startingController, setStartingController] = useState<AbortController>()
+  const [starting, setStarting] = useState(false)
 
   const start = (mapId: SbMapId) => {
-    const controller = new AbortController()
-    const { signal } = controller
-    const finish = () => setStartingController(c => (c === controller ? undefined : c))
+    const onSuccess = () => setStarting(false)
     const onError = (err: Error) => {
-      finish()
+      setStarting(false)
       const failure = sandboxStartFailure(err, mapId)
       if (failure) {
         snackbarController.showSnackbar(sandboxStartFailureText(failure, t))
@@ -86,10 +82,9 @@ export function useStartDemo(): {
       }
       dispatch(
         confirmReplacingSandbox(() => {
-          setStartingController(controller)
+          setStarting(true)
           dispatch(
             getMapInfo(mapId, {
-              signal,
               onSuccess: () => {
                 const map = getState().maps.byId.get(mapId)
                 if (!map) {
@@ -98,7 +93,7 @@ export function useStartDemo(): {
                 }
                 const choices = rememberedChoicesFor(map, readRememberedSetup(self.user.id))
                 const setup = setupFromChoices(map, choices)
-                dispatch(startSandboxGame(map, setup, { signal, onSuccess: finish, onError }))
+                dispatch(startSandboxGame(map, setup, { onSuccess, onError }))
               },
               onError,
             }),
@@ -110,10 +105,6 @@ export function useStartDemo(): {
 
   return {
     start: mapId => healthChecked(start)(mapId),
-    cancel: () => {
-      startingController?.abort()
-      setStartingController(undefined)
-    },
-    starting: startingController !== undefined,
+    starting,
   }
 }

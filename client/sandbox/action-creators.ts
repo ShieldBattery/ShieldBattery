@@ -285,8 +285,7 @@ export function sandboxOptionsFor(sandbox: SandboxSetup): SandboxOptions {
  *
  * Succeeds once the game is playing. Fails with an `ActiveGameError` if the game reported an error,
  * an `ActiveGameQuitError` if the app quit it before it got that far, or another error if it
- * couldn't be launched or took too long. Aborting `spec.signal` before then quits the game that's
- * being launched.
+ * couldn't be launched or took too long.
  */
 export function startSandboxGame(
   map: ReadonlyDeep<MapInfoJson>,
@@ -294,12 +293,8 @@ export function startSandboxGame(
   spec: RequestHandlingSpec<void>,
 ): ThunkAction {
   return abortableThunk(spec, async (dispatch, getState) => {
-    const signal = spec.signal ?? new AbortController().signal
     // The block list resets on reconnect, so make sure it's loaded before reading it.
-    await raceAbort(
-      signal,
-      new Promise<void>(resolve => dispatch(ensureRelationshipsLoaded(resolve))),
-    )
+    await new Promise<void>(resolve => dispatch(ensureRelationshipsLoaded(resolve)))
     const {
       auth: { self },
       relationships,
@@ -373,16 +368,14 @@ export function startSandboxGame(
       throw err
     }
 
-    const timeout = AbortSignal.timeout(START_TIMEOUT_MS)
     try {
-      await raceAbort(AbortSignal.any([signal, timeout]), waitForActiveGame(setup.gameId))
+      await raceAbort(AbortSignal.timeout(START_TIMEOUT_MS), waitForActiveGame(setup.gameId))
     } catch (err) {
       if (isAbortError(err)) {
-        // Whether it was given up on or took too long, a game that's still launching would only
-        // open later, after it no longer counts.
+        // A game that's still launching would only open later, after it no longer counts.
         ipcRenderer.invoke('activeGameClearConfig', setup.gameId)?.catch(swallowNonBuiltins)
         forgetGame()
-        throw signal.aborted ? err : new Error('Timed out waiting for the sandbox game to start')
+        throw new Error('Timed out waiting for the sandbox game to start', { cause: err })
       }
       throw err
     }

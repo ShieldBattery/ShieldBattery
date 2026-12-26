@@ -7,46 +7,26 @@ import { Divider } from '../material/menu/divider'
 import { MenuItem } from '../material/menu/item'
 import { SplitButton } from '../material/split-button'
 import { DemoOptions } from '../sandbox/demo-options'
+import { StartingEndIcon, StartingLabel } from '../sandbox/starting-label'
 import { useMapDemoAction, useOpenSandboxSetup } from './map-host-action'
 
-/** What the button that tries a map out shows and does, which depends on whether it was clicked. */
+/**
+ * What the button that tries a map out shows and does. From when it's clicked until the game is
+ * playing, it shows that it's working on it and can't be clicked.
+ */
 function useDemoButtonProps(mapId: SbMapId) {
   const { t } = useTranslation()
-  const { start, cancel, starting } = useMapDemoAction()
+  const { start, starting } = useMapDemoAction()
 
-  const props = starting
-    ? {
-        label: t('common.actions.cancel', 'Cancel'),
-        iconStart: 'close',
-        testName: 'demo-map-cancel-button',
-        onClick: (event: React.MouseEvent) => {
-          // The second click of a double click on the button lands here.
-          if (event.detail < 2) {
-            cancel()
-          }
-        },
-      }
-    : {
-        label: t('maps.page.demoMap', 'Demo map'),
-        iconEnd: 'arrow_outward',
-        testName: 'demo-map-button',
-        onClick: () => start(mapId),
-      }
+  const props = {
+    label: <StartingLabel starting={starting}>{t('maps.page.demoMap', 'Demo map')}</StartingLabel>,
+    iconEnd: <StartingEndIcon starting={starting} />,
+    disabled: starting,
+    testName: 'demo-map-button',
+    onClick: () => start(mapId),
+  }
   return { props, starting }
 }
-
-/** Wide enough for either of its labels, so what's next to it stays put as they trade places. */
-const LEADING_WIDTH = 140
-
-const PageSplitButton = styled(SplitButton)`
-  & > button:first-child {
-    min-width: ${LEADING_WIDTH}px;
-  }
-`
-
-const PageButton = styled(OutlinedButton)`
-  min-width: ${LEADING_WIDTH}px;
-`
 
 const RelatedActions = styled.div`
   display: flex;
@@ -74,11 +54,11 @@ export function DemoMapButton({
 
   if (!IS_ELECTRON) {
     // The options are for a game that only the app can start.
-    return <PageButton {...props} />
+    return <OutlinedButton {...props} />
   }
 
   return (
-    <PageSplitButton
+    <SplitButton
       {...props}
       popoverLabel={t('maps.page.demoOptions', 'Demo options')}
       popoverDisabled={starting}
@@ -100,7 +80,7 @@ export function DemoMapButton({
           </RelatedActions>
         </>
       )}
-    </PageSplitButton>
+    </SplitButton>
   )
 }
 
@@ -119,13 +99,19 @@ const TileOverlay = styled.div<{ $raised: boolean }>`
 `
 
 const TileButton = styled(OutlinedButton)<{ $shown: boolean }>`
-  padding-inline: ${props => (props.iconStart ? '12px 16px' : '16px 12px')};
+  padding-inline: 16px 12px;
   background-color: var(--theme-container-low);
   opacity: ${props => (props.$shown ? 1 : 0)};
   pointer-events: ${props => (props.$shown ? 'auto' : 'none')};
 
   *:hover > ${TileOverlay} > &, &:focus-visible {
     opacity: 1;
+    pointer-events: auto;
+  }
+
+  &:disabled {
+    background-color: var(--theme-container-low);
+    /* Keeps the second click of a double click off the link to the map, which lies under it. */
     pointer-events: auto;
   }
 `
