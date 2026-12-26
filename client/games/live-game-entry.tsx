@@ -5,7 +5,6 @@ import swallowNonBuiltins from '../../common/async/swallow-non-builtins'
 import {
   DivisionContext,
   getDivisionContext,
-  isSoloType,
   makeSeasonId,
   MatchmakingDivision,
   matchmakingDivisionToLabel,
@@ -102,7 +101,7 @@ export function getCurrentDivision(
   if (rank.lifetimeGames < NUM_PLACEMENT_MATCHES) {
     return MatchmakingDivision.Unrated
   }
-  return pointsToMatchmakingDivision(isSoloType(rank.matchmakingType), rank.points, divisionContext)
+  return pointsToMatchmakingDivision(rank.matchmakingType, rank.points, divisionContext)
 }
 
 const EntryRoot = styled(LinkButton)`
