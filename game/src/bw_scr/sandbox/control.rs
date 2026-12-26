@@ -219,19 +219,22 @@ unsafe fn widened(bw: &BwScr, gesture: SelectGesture, picked: Unit) -> Vec<Unit>
     }
 }
 
-/// Has the console rebuilt for the units selected once the person is back to who they act as. The
-/// game looks at what a selection's buttons can do again only when something of its own changes it.
+/// Has the units selected selected again once the person is back to who they act as, which rebuilds
+/// the console for them: the game looks at what a selection's buttons can do again only when
+/// something of its own changes it. The game's command that selects them goes with it, for none as
+/// well, so what the game last sent as selected is what is selected from then on.
 pub(super) fn rebuild_console() {
     CONTROL.lock().console_outdated = true;
 }
 
-/// The units to select again so that the console is rebuilt, if it has to be.
+/// The units to select again so that the console is rebuilt, if it has to be: none if nothing is
+/// selected.
 unsafe fn outdated_selection(bw: &BwScr) -> Option<Vec<*mut crate::bw::Unit>> {
     if !std::mem::take(&mut CONTROL.lock().console_outdated) {
         return None;
     }
     let units = unsafe { super::selected(bw) };
-    (!units.is_empty()).then(|| units.iter().map(|unit| **unit).collect())
+    Some(units.iter().map(|unit| **unit).collect())
 }
 
 /// Puts the person's own identity back for as long as `f` runs, and the identity of the player
