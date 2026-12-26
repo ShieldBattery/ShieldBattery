@@ -434,6 +434,9 @@ pub(super) unsafe fn save(bw: &BwScr) -> bool {
 /// back. Were the position's own selection kept, selecting the same units again would send
 /// nothing, and the next orders would reach the units the position had selected instead of the
 /// ones the person sees selected.
+///
+/// Units the position doesn't have are gone from the selection, but still among what the game last
+/// sent, and the next units made can be the same ones to it. So the selection is also sent again.
 pub(super) unsafe fn restore(bw: &BwScr) -> bool {
     unsafe {
         let player = super::control::acting_as(bw);
@@ -443,6 +446,7 @@ pub(super) unsafe fn restore(bw: &BwScr) -> bool {
         let restored = restore_position(bw);
         if let (true, Some(player)) = (restored, player) {
             keep_selection(bw, player, selected);
+            super::control::rebuild_console();
         }
         restored
     }
