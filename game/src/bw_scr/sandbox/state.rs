@@ -9,7 +9,8 @@
 //! as long as the game runs the way replay seeking keeps its keyframes ([`crate::replay_seek`]),
 //! together with what the layout leaves out but the simulation's own records depend on: the unit
 //! and sprite skin maps, which are kept by pool slot outside the pools, ShieldBattery's APM counts,
-//! and the bytes the replay recorder has recorded so far. States are taken and put back only
+//! the upgrades units have of their own ([`super::unit_upgrades`]), and the bytes the replay
+//! recorder has recorded so far. States are taken and put back only
 //! between logic steps, where the sandbox carries out everything the player asks for.
 //!
 //! Putting a state back keeps what is the player's rather than the simulation's: where the camera
@@ -28,6 +29,7 @@ use std::time::Instant;
 
 use parking_lot::Mutex;
 
+use super::unit_upgrades::{self, UnitUpgrades};
 use crate::app_messages::GameSetupInfo;
 use crate::bw::Bw;
 use crate::bw::apm_stats::ApmStats;
@@ -56,6 +58,7 @@ struct SavedState {
     /// whatever unit the state has there.
     skins: ReplaySkinSnapshot,
     apm: Option<ApmStats>,
+    unit_upgrades: UnitUpgrades,
     /// The replay recorder's bytes up to where the snapshot's replay cursor points. The cursor
     /// alone is enough to carry on recording from a state a few frames old, whose bytes are still
     /// in the buffer as they were; a state put back after an older one has been has had them
@@ -71,6 +74,7 @@ impl SavedState {
             + self.extras.heap_bytes()
             + self.skins.heap_bytes()
             + self.apm.as_ref().map_or(0, ApmStats::heap_bytes)
+            + self.unit_upgrades.heap_bytes()
             + self.recorded_commands.as_ref().map_or(0, |x| x.len())
     }
 }
@@ -188,6 +192,7 @@ impl States {
                 extras,
                 skins,
                 apm: bw.apm_stats(),
+                unit_upgrades: unit_upgrades::all(),
                 recorded_commands: recorded_commands(bw),
             })
         }
@@ -250,6 +255,7 @@ impl States {
             if let Some(apm) = &state.apm {
                 bw.set_apm_stats(apm.clone());
             }
+            unit_upgrades::put_back(state.unit_upgrades.clone());
             if let (Some(is_paused), Some(paused)) = (&bw.is_paused, paused) {
                 is_paused.write(paused);
             }
@@ -431,7 +437,9 @@ pub(super) unsafe fn save(bw: &BwScr) -> bool {
 pub(super) unsafe fn restore(bw: &BwScr) -> bool {
     unsafe {
         let player = super::control::acting_as(bw);
-        let selected = player.map_or_else(Vec::new, |x| bw.simulated_selection_of(x.into()));
+        let selected = player.map_or_else(Vec::new, |x| {
+            bw.simulated_selection_of(super::orders::selection_owner(bw, x) as usize)
+        });
         let restored = restore_position(bw);
         if let (true, Some(player)) = (restored, player) {
             keep_selection(bw, player, selected);

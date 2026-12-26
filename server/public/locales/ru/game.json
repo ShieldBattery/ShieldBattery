@@ -505,11 +505,13 @@
     "restartPointSet": "Теперь «Заново» возвращает сюда.",
     "setRestartPoint": "Задать точку возврата",
     "setRestartPointNote": "«Заново» будет возвращать к этому моменту.",
+    "shields": "Щиты",
     "show": "Показать панель",
     "speed": "Скорость игры",
     "stateUnavailable": "Недоступно в этой игре.",
     "stepTitle": "Шаг на один кадр",
     "tabMap": "Карта",
+    "unitUpgradesNote": "Меняет улучшения только выбранных юнитов.",
     "upgradeLevel": "Уровень {{level}} из {{most}}",
     "upgrades": "Улучшения",
     "you": "Вы"

@@ -454,11 +454,13 @@
     "restartPointSet": "이제 다시 시작하면 여기로 돌아옵니다.",
     "setRestartPoint": "다시 시작 지점 설정",
     "setRestartPointNote": "다시 시작하면 이 순간으로 돌아옵니다.",
+    "shields": "보호막",
     "show": "컨트롤 표시",
     "speed": "게임 속도",
     "stateUnavailable": "이 게임에서는 사용할 수 없습니다.",
     "stepTitle": "한 프레임 진행",
     "tabMap": "맵",
+    "unitUpgradesNote": "선택한 유닛의 업그레이드만 바꿉니다.",
     "upgradeLevel": "{{level}} / {{most}}단계",
     "upgrades": "업그레이드",
     "you": "나"

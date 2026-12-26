@@ -37,8 +37,7 @@ pub(in crate::bw_scr) fn running_commands() -> bool {
 /// Why commands weren't run.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum OrderRefused {
-    /// The unit belongs to a player with no selection in the simulation (11, the map's neutral
-    /// units, or another past the eighth).
+    /// The commands are for a player nobody can act as (see [`super::control::can_act_as`]).
     NotAPlayersUnit,
     /// The game's unit array or selections weren't found.
     NoGame,
@@ -62,7 +61,7 @@ pub(super) unsafe fn run_commands(
     commands: &[u8],
 ) -> Result<(), OrderRefused> {
     unsafe {
-        if player >= 8 {
+        if !super::control::can_act_as(player) {
             return Err(OrderRefused::NotAPlayersUnit);
         }
         let id = *commands.first().ok_or(OrderRefused::NoGame)?;
@@ -91,7 +90,7 @@ pub(super) unsafe fn select_as(bw: &BwScr, player: u8, units: &[Unit]) -> Result
 }
 
 /// The game's command that selects `units`, or `None` outside a game.
-pub(super) unsafe fn select_command(bw: &BwScr, units: &[Unit]) -> Option<Vec<u8>> {
+unsafe fn select_command(bw: &BwScr, units: &[Unit]) -> Option<Vec<u8>> {
     unsafe {
         let array = bw.unit_array()?;
         let units = &units[..units.len().min(SELECTION_SLOTS)];
@@ -103,12 +102,23 @@ pub(super) unsafe fn select_command(bw: &BwScr, units: &[Unit]) -> Option<Vec<u8
     }
 }
 
+/// The player whose selection and control groups in the simulation `player`'s commands use: their
+/// own for one of the eight players, and the person's for the map's neutral units, for whom the
+/// game keeps none. The game itself has players share the units of one that way, each with a
+/// selection of their own, and still lets a command order only the units of `player`.
+pub(super) unsafe fn selection_owner(bw: &BwScr, player: u8) -> u32 {
+    match player < 8 {
+        true => u32::from(player),
+        false => unsafe { bw.local_unique_player_id.resolve() },
+    }
+}
+
 /// Runs `commands` through the game's command processor as `player`, with the synced RNG on.
 unsafe fn process_as(bw: &BwScr, player: u8, commands: &[u8]) {
     unsafe {
         let rng = SyncedRngEnabled::new(&bw.enable_rng);
         bw.command_user.write(u32::from(player));
-        bw.unique_command_user.write(u32::from(player));
+        bw.unique_command_user.write(selection_owner(bw, player));
         RUNNING_COMMANDS.store(true, Ordering::Relaxed);
         // Already recorded: a replay of the game is never kept, and must not hold them.
         (bw.process_game_commands)(commands.as_ptr(), commands.len(), 1);

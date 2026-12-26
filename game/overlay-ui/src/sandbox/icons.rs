@@ -43,6 +43,8 @@ pub(crate) enum Icon {
     Give,
     /// `pause`.
     Pause,
+    /// `upgrade`.
+    Upgrades,
 }
 
 impl Icon {
@@ -83,6 +85,9 @@ impl Icon {
             }
             Icon::Pause => {
                 "M520 760V200H760V760ZM200 760V200H440V760ZM600 680H680V280H600ZM280 680H360V280H280ZM280 280V680ZM600 280V680Z"
+            }
+            Icon::Upgrades => {
+                "M280 800V720H680V800ZM440 640V313L336 416L280 360L480 160L680 360L624 416L520 313V640Z"
             }
         }
     }
@@ -169,7 +174,7 @@ pub(crate) fn paint_icon(painter: &Painter, center: Pos2, size: f32, icon: Icon,
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 13] = [
+    const ALL: [Icon; 14] = [
         Icon::Cheats,
         Icon::Step,
         Icon::Add,
@@ -183,6 +188,7 @@ mod tests {
         Icon::Copy,
         Icon::Give,
         Icon::Pause,
+        Icon::Upgrades,
     ];
 
     #[test]

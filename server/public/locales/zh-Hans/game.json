@@ -454,11 +454,13 @@
     "restartPointSet": "现在重新开始会回到这里。",
     "setRestartPoint": "设置重新开始点",
     "setRestartPointNote": "重新开始将回到这一刻。",
+    "shields": "护盾",
     "show": "显示控件",
     "speed": "游戏速度",
     "stateUnavailable": "此游戏中不可用。",
     "stepTitle": "前进一帧",
     "tabMap": "地图",
+    "unitUpgradesNote": "只更改所选单位的升级。",
     "upgradeLevel": "等级 {{level}} / {{most}}",
     "upgrades": "升级",
     "you": "我"

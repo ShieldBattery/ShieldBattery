@@ -6,8 +6,8 @@ use egui::{Color32, Rect};
 use overlay_ui::observer::ProductionIcon;
 use overlay_ui::sandbox::{
     BlockedTiles, Cheat, MapUnitView, MapWindow, Mode, NEUTRAL_PLAYER, PlayerView, Research,
-    ResearchState, SandboxUi, SandboxView, SelectionView, SpawnRace, StateUnavailable,
-    research_views, spawn_units,
+    ResearchState, SandboxUi, SandboxView, SelectedUpgradeView, SelectionView, SpawnRace,
+    StateUnavailable, research_views, spawn_units,
 };
 use serde::{Deserialize, Serialize};
 
@@ -67,6 +67,8 @@ pub enum OpenKnob {
     Neutral,
     /// The unit palette, with the menu of whom to give the units selected to.
     Give,
+    /// The unit palette, with the upgrades of the units selected.
+    Upgrades,
     /// Twelve of an enemy's Zerglings in hand to place.
     Unit,
     /// Two Barracks in hand to place.
@@ -119,6 +121,7 @@ impl OpenKnob {
         match self {
             OpenKnob::More => sandbox.open_more(),
             OpenKnob::Give => sandbox.open_give(),
+            OpenKnob::Upgrades => sandbox.open_unit_upgrades(),
             OpenKnob::Remover => sandbox.take_remover(),
             OpenKnob::Cheats => sandbox.show_research(0, true, SpawnRace::Terran),
             OpenKnob::EnemyCheats | OpenKnob::Both => {
@@ -171,6 +174,8 @@ pub enum Preset {
     Selection,
     /// A caster selected, with the menu of whom to give it to.
     Give,
+    /// An enemy's Zerglings selected, with their upgrades open.
+    UnitUpgrades,
     /// A mineral field selected.
     SelectedMinerals,
     Cheats,
@@ -188,7 +193,7 @@ pub enum Preset {
 }
 
 impl Preset {
-    pub const ALL: [Preset; 18] = [
+    pub const ALL: [Preset; 19] = [
         Preset::Running,
         Preset::More,
         Preset::You,
@@ -199,6 +204,7 @@ impl Preset {
         Preset::Remover,
         Preset::Selection,
         Preset::Give,
+        Preset::UnitUpgrades,
         Preset::SelectedMinerals,
         Preset::Cheats,
         Preset::EnemyCheats,
@@ -221,6 +227,7 @@ impl Preset {
             Preset::Remover => "remover",
             Preset::Selection => "selection",
             Preset::Give => "give",
+            Preset::UnitUpgrades => "unit-upgrades",
             Preset::SelectedMinerals => "selected-minerals",
             Preset::Cheats => "cheats",
             Preset::EnemyCheats => "enemy-cheats",
@@ -262,6 +269,10 @@ impl Preset {
                 sandbox.open = OpenKnob::Give;
                 sandbox.selection = SelectionKnob::Templar;
                 sandbox.players = 8;
+            }
+            Preset::UnitUpgrades => {
+                sandbox.open = OpenKnob::Upgrades;
+                sandbox.selection = SelectionKnob::Zerglings;
             }
             Preset::SelectedMinerals => {
                 sandbox.open = OpenKnob::Neutral;
@@ -310,6 +321,23 @@ const PLAYERS: [(&str, [u8; 3], SpawnRace); 8] = [
     ("Jormungand Brood", [76, 111, 224], SpawnRace::Zerg),
 ];
 
+/// The upgrade `id` of the units selected, at `level` out of `most`.
+fn unit_upgrade(id: u8, level: u8, most: u8) -> SelectedUpgradeView {
+    SelectedUpgradeView {
+        upgrade: id,
+        name: format!("Upgrade {id}"),
+        icon: ProductionIcon {
+            texture: None,
+            index: u16::from(id),
+            size: None,
+            margin: 0.0,
+            wireframe: None,
+        },
+        level,
+        most,
+    }
+}
+
 /// The view the knobs describe, as the game would build it for a game on The Gardens.
 pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
     let player = |id: u8, name: &str, [r, g, b]: [u8; 3], race| PlayerView {
@@ -336,14 +364,26 @@ pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
             research
         },
     };
-    let selection = |units: (u16, u8), owner, hit_points, energy, resources| SelectionView {
-        count: usize::from(units.1),
-        kinds: vec![units],
-        owner,
-        hit_points,
-        max_hit_points: hit_points,
-        energy,
-        resources,
+    let selection = |units: (u16, u8), owner, hit_points, energy: Option<(u32, u32)>, resources| {
+        SelectionView {
+            count: usize::from(units.1),
+            kinds: vec![units],
+            owner,
+            hit_points,
+            max_hit_points: hit_points,
+            // The one caster it shows is a Protoss one.
+            shields: energy.map(|_| (24, 40)),
+            energy,
+            upgrades: match resources {
+                Some(_) => Vec::new(),
+                None => vec![
+                    unit_upgrade(3, 2, 3),
+                    unit_upgrade(28, 1, 1),
+                    unit_upgrade(27, 0, 1),
+                ],
+            },
+            resources,
+        }
     };
     let units = spawn_units(|unit_id| {
         let name = match unit_id {
@@ -471,6 +511,7 @@ pub fn knobs_ui(knobs: &mut crate::knobs::Knobs, ui: &mut egui::Ui) -> bool {
             (OpenKnob::Palette, "palette"),
             (OpenKnob::Neutral, "neutral"),
             (OpenKnob::Give, "give to"),
+            (OpenKnob::Upgrades, "unit upgrades"),
             (OpenKnob::Unit, "unit in hand"),
             (OpenKnob::Building, "building in hand"),
             (OpenKnob::Minerals, "minerals in hand"),

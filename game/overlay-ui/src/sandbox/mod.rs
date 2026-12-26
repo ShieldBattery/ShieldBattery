@@ -49,7 +49,9 @@ use palette::Palette;
 pub use palette::{SpawnRace, resources_when_new, spawn_units};
 pub use placement::{BlockedTiles, BuildingRules, spawn_positions};
 use removal::RemovalUi;
-pub use research::{Research, ResearchState, ResearchView, all_research, research_views};
+pub use research::{
+    Research, ResearchState, ResearchView, SelectedUpgradeView, all_research, research_views,
+};
 use sides::Side;
 
 /// The speeds the game can run at, slowest first, as the bar's stepper names them.
@@ -226,8 +228,15 @@ pub enum SandboxCommand {
     RemoveSelection,
     /// Set the selected units' health to this percent of their most.
     SetSelectionHealth(u8),
+    /// Set the shields of the selected units that have any to this percent of their most.
+    SetSelectionShields(u8),
     /// Set the selected casters' energy to this percent of their most.
     SetSelectionEnergy(u8),
+    /// Set the level of an upgrade of the selected units' own, those it does something for.
+    SetSelectionUpgrade {
+        upgrade: u8,
+        level: u8,
+    },
     /// Set what the selected mineral fields and geysers hold.
     SetSelectionResources(u16),
     /// Give the selected units to player `to`.
@@ -275,9 +284,15 @@ pub struct SelectionView {
     /// map's minerals and gas.
     pub hit_points: u32,
     pub max_hit_points: u32,
+    /// The shields those among them that have any hold together and the most they can hold, in whole
+    /// points, or `None` with none that do.
+    pub shields: Option<(u32, u32)>,
     /// The energy the casters among them have together and the most they can have, in whole points,
     /// or `None` with no caster among them.
     pub energy: Option<(u32, u32)>,
+    /// The upgrades that do something for any of them, each of which a unit can have at another
+    /// level than its owner.
+    pub upgrades: Vec<SelectedUpgradeView>,
     /// What is left in the first of them, for mineral fields and geysers.
     pub resources: Option<u32>,
 }
@@ -622,6 +637,11 @@ impl SandboxUi {
         self.menu = Some(Menu::More);
     }
 
+    /// Opens the upgrades of the units selected, as a click on it would.
+    pub fn open_unit_upgrades(&mut self) {
+        self.menu = Some(Menu::Upgrades);
+    }
+
     /// Opens the menu of whom to give the units selected to, as a click on it would.
     pub fn open_give(&mut self) {
         self.menu = Some(Menu::GiveTo);
@@ -727,7 +747,7 @@ impl SandboxUi {
             let room = strip::strip_room(screen, palette.right(), cheats.map(|x| x.left()));
             let strip = self.draw_strip(ctx, view, selection, room, &mut asked);
             out.hit_rects.extend(strip);
-        } else if self.menu == Some(Menu::GiveTo) {
+        } else if self.menu.is_some_and(Menu::is_of_strip) {
             self.menu = None;
         }
         if let Some(hand) = self.hand.clone() {

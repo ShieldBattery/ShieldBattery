@@ -676,6 +676,26 @@ fn unit_research(id: UnitId) -> &'static [Research] {
     }
 }
 
+/// Whether `upgrade` does something for units of kind `id`: it improves their armor, shields or
+/// weapons, those of the interceptors or scarabs they make among them, or is one [`unit_research`]
+/// lists for them.
+pub(in crate::bw_scr) fn does_something_for(upgrade: UpgradeId, id: UnitId) -> bool {
+    use bw_dat::{unit, upgrade as upgrades};
+    let fights_with = |weapon: WeaponId| weapon.upgrade() == Some(upgrade);
+    match upgrade {
+        upgrades::PLASMA_SHIELDS => id.has_shields(),
+        upgrades::CHITINOUS_PLATING => id == unit::ULTRALISK,
+        _ => {
+            id.armor_upgrade() == Some(upgrade)
+                || unit_weapons(id).any(fights_with)
+                || id
+                    .fighter_id()
+                    .is_some_and(|x| unit_weapons(x).any(fights_with))
+                || unit_research(id).contains(&Research::Upgrade(upgrade))
+        }
+    }
+}
+
 /// Carriers count interceptors both in the hangar and deployed; reavers count loaded scarabs.
 /// Both counters remain visible at zero, and hero variants follow the same rules.
 fn selected_fighters(unit: Unit) -> Option<(UnitId, u8)> {

@@ -471,11 +471,13 @@
     "restartPointSet": "Restart now comes back here.",
     "setRestartPoint": "Set restart point",
     "setRestartPointNote": "Restart will come back to this moment.",
+    "shields": "Shields",
     "show": "Show controls",
     "speed": "Game speed",
     "stateUnavailable": "Not available in this game.",
     "stepTitle": "Step one frame",
     "tabMap": "Map",
+    "unitUpgradesNote": "Changes the upgrades of just the selected units.",
     "upgradeLevel": "Level {{level}} of {{most}}",
     "upgrades": "Upgrades",
     "you": "You"

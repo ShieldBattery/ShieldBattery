@@ -68,6 +68,20 @@ pub struct ResearchView {
     pub icon: ProductionIcon,
 }
 
+/// An upgrade units can have of their own, as the host names and draws it, and how far those
+/// selected have got with it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct SelectedUpgradeView {
+    /// The game's id of it.
+    pub upgrade: u8,
+    pub name: String,
+    pub icon: ProductionIcon,
+    /// The lowest level any of the units it does something for has it at.
+    pub level: u8,
+    /// The most levels it has.
+    pub most: u8,
+}
+
 use Research::{Tech, Upgrade};
 
 /// What each race can research: the upgrades of several levels, then what it researches once, in
@@ -199,41 +213,79 @@ pub(super) fn research_grid(
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     for (item, place) in view.research.iter().zip(places) {
         let tile = place.translate(rect.min.to_vec2());
-        let (level, most) = player.research.level(item.research);
-        let response = ui.interact(
-            tile,
-            Id::new(("sb_sandbox_research", item.research)),
-            Sense::click(),
-        );
-        research_tile(ui, tile, &response, item, level, most);
-        let note = match most {
-            0 | 1 => None,
-            _ => Some(tr!(
-                "sandbox.upgradeLevel",
-                "Level {{level}} of {{most}}",
-                level = level,
-                most = most
-            )),
-        };
-        hint(ui, &response, &item.name, note.as_deref(), &[]);
-        if response.clicked() {
+        let id = Id::new(("sb_sandbox_research", item.research));
+        let level = player.research.level(item.research);
+        if let Some(level) = research_tile(ui, id, tile, &item.name, &item.icon, level) {
             asked.push(SandboxCommand::SetResearch {
                 player: player.id,
                 research: item.research,
-                level: match level >= most {
-                    true => 0,
-                    false => level + 1,
-                },
+                level,
             });
         }
     }
 }
 
+/// The id the tile of `upgrade` answers to among the upgrades of the units selected.
+pub(super) fn unit_upgrade_id(upgrade: u8) -> Id {
+    Id::new(("sb_sandbox_unit_upgrade", upgrade))
+}
+
+/// The upgrades of the units selected as their icons, which work as a player's do (see
+/// [`research_grid`]).
+pub(super) fn unit_upgrade_grid(
+    ui: &mut Ui,
+    upgrades: &[SelectedUpgradeView],
+    tiles: Tiles,
+    asked: &mut Vec<SandboxCommand>,
+) {
+    let (places, height) = tiles.places(upgrades.len());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    for (item, place) in upgrades.iter().zip(places) {
+        let tile = place.translate(rect.min.to_vec2());
+        let id = unit_upgrade_id(item.upgrade);
+        let level = (item.level, item.most);
+        if let Some(level) = research_tile(ui, id, tile, &item.name, &item.icon, level) {
+            asked.push(SandboxCommand::SetSelectionUpgrade {
+                upgrade: item.upgrade,
+                level,
+            });
+        }
+    }
+}
+
+/// Draws `icon` on `tile`, lit at any `level` out of `most` but none. Returns the level a press asks
+/// for: one more, and none from the most.
 fn research_tile(
+    ui: &Ui,
+    id: Id,
+    tile: Rect,
+    name: &str,
+    icon: &ProductionIcon,
+    (level, most): (u8, u8),
+) -> Option<u8> {
+    let response = ui.interact(tile, id, Sense::click());
+    paint_research(ui, tile, &response, icon, level, most);
+    let note = match most {
+        0 | 1 => None,
+        _ => Some(tr!(
+            "sandbox.upgradeLevel",
+            "Level {{level}} of {{most}}",
+            level = level,
+            most = most
+        )),
+    };
+    hint(ui, &response, name, note.as_deref(), &[]);
+    response.clicked().then_some(match level >= most {
+        true => 0,
+        false => level + 1,
+    })
+}
+
+fn paint_research(
     ui: &Ui,
     tile: Rect,
     response: &Response,
-    item: &ResearchView,
+    icon: &ProductionIcon,
     level: u8,
     most: u8,
 ) {
@@ -249,7 +301,7 @@ fn research_tile(
     paint_unit_tile(
         ui,
         tile,
-        &item.icon,
+        icon,
         Color32::WHITE,
         response.hovered(),
         alpha,

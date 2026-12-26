@@ -95,8 +95,20 @@ pub(super) enum Menu {
     Speed,
     /// What is needed now and then.
     More,
-    /// Whom to give the units selected to, over the strip that changes them.
+    /// The upgrades of the units selected, over the strip that changes them.
+    Upgrades,
+    /// Whom to give the units selected to, over the same strip.
     GiveTo,
+}
+
+impl Menu {
+    /// Whether it hangs off the strip that changes the units selected, rather than off the bar.
+    pub(super) fn is_of_strip(self) -> bool {
+        match self {
+            Menu::Speed | Menu::More => false,
+            Menu::Upgrades | Menu::GiveTo => true,
+        }
+    }
 }
 
 /// A row of the menu of what is needed now and then.
@@ -560,7 +572,7 @@ impl SandboxUi {
         let anchor = match menu {
             Menu::Speed => bar.speed,
             Menu::More => bar.more,
-            Menu::GiveTo => return None,
+            Menu::Upgrades | Menu::GiveTo => return None,
         };
         let (rect, outside) = match menu {
             Menu::Speed => {
@@ -588,7 +600,7 @@ impl SandboxUi {
                 }
                 (menu.rect, menu.clicked_outside)
             }
-            Menu::More | Menu::GiveTo => {
+            Menu::More | Menu::Upgrades | Menu::GiveTo => {
                 let menu = widgets::popup_menu(
                     ctx,
                     Id::new("sb_sandbox_more_menu"),

@@ -108,10 +108,10 @@ impl SelectionState {
         }
     }
 
-    unsafe fn select(&self, units: &[*mut bw::Unit]) {
+    unsafe fn select(&self, units: &[*mut bw::Unit], send: bool) {
         unsafe {
             self.engine_selecting.store(true, Ordering::Relaxed);
-            (self.select_units)(units.len(), units.as_ptr(), 0, 0);
+            (self.select_units)(units.len(), units.as_ptr(), 0, u32::from(send));
             self.engine_selecting.store(false, Ordering::Relaxed);
         }
     }
@@ -1129,7 +1129,20 @@ impl BwScr {
     }
 
     pub(super) unsafe fn engine_select(&self, units: &[*mut bw::Unit]) {
-        unsafe { self.selection.select(units) };
+        unsafe { self.selection.select(units, false) };
+    }
+
+    /// Makes `units` the local selection and sends the game's command that selects them.
+    ///
+    /// The game keeps the units it last sent as selected, apart from the local selection: it sends
+    /// a later selection as what differs from them, and takes a right click for an order only when
+    /// the first of them is the local player's. A unit that changes owner is dropped from them. So
+    /// the selection is emptied first, which has all of `units` sent whatever was sent before.
+    pub(super) unsafe fn engine_select_and_send(&self, units: &[*mut bw::Unit]) {
+        unsafe {
+            self.selection.select(&[], true);
+            self.selection.select(units, true);
+        }
     }
 
     /// What the simulation has the person watching selecting, or nothing for an observer, who has

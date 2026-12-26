@@ -843,6 +843,8 @@ impl BwScr {
                     address.0 as usize - base,
                 );
             }
+            super::sandbox::hook_unit_upgrades(self, &mut exe, base);
+            super::sandbox::hook_target_orders(self, &mut exe, base);
             let address = self.step_replay_commands.0 as usize - base;
             exe.hook_closure_address(
                 StepReplayCommands,
@@ -900,7 +902,9 @@ impl BwScr {
             exe.hook_closure_address(
                 OrderFn,
                 |unit, orig| {
-                    game_thread::order_attack_unit(unit, orig);
+                    super::sandbox::with_target_seen(unit, || {
+                        game_thread::order_attack_unit(unit, orig);
+                    });
                 },
                 address,
             );
@@ -1203,6 +1207,9 @@ impl BwScr {
                             let before = (person_selecting && (during_tick || sends_command))
                                 .then(|| self.rollback_local_selection());
                             orig(count, units, play_sound, send_command);
+                            if person_selecting {
+                                super::sandbox::note_selected();
+                            }
                             let Some(before) = before else {
                                 return;
                             };
@@ -1518,7 +1525,9 @@ impl BwScr {
                                 // Show full unit info for observers
                                 bw.local_player_id.write(selected.player() as u32);
                             }
-                            bw.call_original_status_screen_fn(selected.id(), status_screen);
+                            super::sandbox::with_unit_upgrades(bw, selected, || {
+                                bw.call_original_status_screen_fn(selected.id(), status_screen);
+                            });
                             if local_id >= 0x80 {
                                 bw.local_player_id.write(local_id);
                             }
