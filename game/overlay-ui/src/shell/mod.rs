@@ -1644,6 +1644,7 @@ mod tests {
     /// One other player, not yet an ally, on a screen that lets alliances change.
     fn one_enemy_view() -> AlliancesView {
         AlliancesView {
+            map_name: None,
             players: vec![crate::alliances::AlliancePlayerView {
                 team: 0,
                 user_id: Some(1),

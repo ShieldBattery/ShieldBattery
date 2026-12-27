@@ -12,7 +12,7 @@ use overlay_ui::alliances::{
 use overlay_ui::observer::RaceView;
 use parking_lot::Mutex;
 
-use crate::app_messages::{self, GameSetupInfo, SbUserId};
+use crate::app_messages::{self, GameSetupInfo, MapInfo, SbUserId};
 use crate::bw::commands;
 use crate::bw_scr::chat::{ChatManager, OtherPlayer, ReportStatus};
 use crate::game_thread::{GameThreadMessage, send_game_msg_to_async};
@@ -162,6 +162,10 @@ impl AlliancesState {
             false => ChatTargetChoice::All,
         };
         AlliancesView {
+            map_name: setup.and_then(|setup| match &setup.map {
+                MapInfo::Game(map) => shown_map_name(&map.name),
+                MapInfo::Replay(_) => None,
+            }),
             players: rows.into_iter().map(|(_, player)| player).collect(),
             alliances_open: rules.alliances_open,
             allied_victory: usize::from(local) < ALLIANCE_SLOTS
@@ -372,6 +376,14 @@ fn player_view(
     }
 }
 
+/// A map's name as the screen shows it: without the control characters that color it in the game's
+/// own text, and `None` if that leaves nothing to show.
+fn shown_map_name(name: &str) -> Option<String> {
+    let name = name.replace(|c: char| c.is_control(), "");
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
 /// The race a player chose in the lobby, which is Random for one who left it to the game: the
 /// screen is where players check what they are up against, and the race a Random pick resolved to
 /// is not theirs to know from here.
@@ -470,6 +482,15 @@ mod tests {
         alliances[0] = ALLIED;
         alliances[11] = ALLIED;
         alliances
+    }
+
+    #[test]
+    fn a_map_name_loses_its_color_codes() {
+        assert_eq!(
+            shown_map_name("\u{4}Fighting \u{6}Spirit ").as_deref(),
+            Some("Fighting Spirit")
+        );
+        assert_eq!(shown_map_name("\u{3} "), None);
     }
 
     #[test]
