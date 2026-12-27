@@ -1534,12 +1534,17 @@ impl BwScr {
             let record = build_chat_record(sender_id, text);
             // `0`: a live command not yet on the replay's command log, so the native command
             // processor appends it (`add_to_replay_data`) the same as any other in-game command —
-            // see `process_injected_game_command`'s doc comment for the full reasoning. `1` shows
-            // it without recording it.
+            // see `process_injected_game_command`'s doc comment for the full reasoning. `1` keeps
+            // that from happening for every command but this one, which the native chat handler
+            // appends by itself whatever it is told. So chat that is only shown has the log put
+            // back to where it was.
             let recorded = match injection {
                 ChatInjection::ShowWhileStalled => 1,
                 ChatInjection::Live | ChatInjection::RecordShown => 0,
             };
+            let replay = self.replay_data();
+            let log_before = (recorded != 0 && !replay.is_null())
+                .then(|| crate::rollback::snapshot::ReplayCursor::capture(replay));
             let observer_tag = chat::ObserverChatTag::for_line(
                 BwPlayerId(self.local_unique_player_id.resolve() as u8).is_observer(),
                 BwPlayerId(unique_player).is_observer(),
@@ -1550,6 +1555,9 @@ impl BwScr {
             self.chat_observer_tag
                 .store(observer_tag as u8, Ordering::Relaxed);
             let injected = self.process_injected_game_command(&record, storm_player, recorded);
+            if let Some(log) = log_before {
+                log.restore(replay);
+            }
             self.chat_observer_tag
                 .store(chat::ObserverChatTag::None as u8, Ordering::Relaxed);
             self.chat_injection

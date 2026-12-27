@@ -384,7 +384,7 @@ struct SlotLine([u8; SLOT_ALIGN]);
 /// it are kept as offsets and put back relative to wherever the buffer is now. Bytes past the
 /// restored length are overwritten as the re-simulated frames append their commands again.
 #[derive(Copy, Clone, Default)]
-struct ReplayCursor {
+pub(crate) struct ReplayCursor {
     data_length: u32,
     /// Offset of the open record's command bytes, or `None` when no record was open.
     current_frame_data_start: Option<usize>,
@@ -393,7 +393,7 @@ struct ReplayCursor {
 }
 
 impl ReplayCursor {
-    unsafe fn capture(replay: *const bw::ReplayData) -> ReplayCursor {
+    pub(crate) unsafe fn capture(replay: *const bw::ReplayData) -> ReplayCursor {
         unsafe {
             let start = (*replay).data_start as usize;
             let open = (*replay).current_frame_data_start;
@@ -406,7 +406,7 @@ impl ReplayCursor {
         }
     }
 
-    unsafe fn restore(&self, replay: *mut bw::ReplayData) {
+    pub(crate) unsafe fn restore(&self, replay: *mut bw::ReplayData) {
         unsafe {
             let start = (*replay).data_start;
             (*replay).data_length = self.data_length;
