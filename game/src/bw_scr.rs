@@ -1532,14 +1532,6 @@ impl BwScr {
             // replay) truncated; the history holds that same truncation rather than the original.
             let text = commands::truncate_utf8(text, commands::CHAT_TEXT_CAPACITY);
             let record = build_chat_record(sender_id, text);
-            // `0`: a live command not yet on the replay's command log, so the native command
-            // processor appends it (`add_to_replay_data`) the same as any other in-game command —
-            // see `process_injected_game_command`'s doc comment for the full reasoning. `1` shows
-            // it without recording it.
-            let recorded = match injection {
-                ChatInjection::ShowWhileStalled => 1,
-                ChatInjection::Live | ChatInjection::RecordShown => 0,
-            };
             let observer_tag = chat::ObserverChatTag::for_line(
                 BwPlayerId(self.local_unique_player_id.resolve() as u8).is_observer(),
                 BwPlayerId(unique_player).is_observer(),
@@ -1549,13 +1541,17 @@ impl BwScr {
                 .store(injection as u8, Ordering::Relaxed);
             self.chat_observer_tag
                 .store(observer_tag as u8, Ordering::Relaxed);
-            let injected = self.process_injected_game_command(&record, storm_player, recorded);
+            let inject = || self.process_injected_game_command(&record, storm_player);
+            let injected = match injection {
+                ChatInjection::ShowWhileStalled => self.with_replay_recording_disabled(inject),
+                ChatInjection::Live | ChatInjection::RecordShown => inject(),
+            };
             self.chat_observer_tag
                 .store(chat::ObserverChatTag::None as u8, Ordering::Relaxed);
             self.chat_injection
                 .store(ChatInjection::Live as u8, Ordering::Relaxed);
             if injected
-                && recorded == 0
+                && injection != ChatInjection::ShowWhileStalled
                 && let Some((_, false)) = rollback_step()
             {
                 let step = self.netcode_v2.game_frame_count.resolve();
@@ -1627,7 +1623,7 @@ impl BwScr {
                 .store(ChatInjection::RecordShown as u8, Ordering::Relaxed);
             for line in crate::replay::notice_lines(env!("SHIELDBATTERY_VERSION")) {
                 let record = build_chat_record(commands::REPLAY_NOTICE_SENDER, &line);
-                if !self.process_injected_game_command(&record, local_storm, 0) {
+                if !self.process_injected_game_command(&record, local_storm) {
                     warn!("Replay notice not recorded; local storm id unresolved");
                     break;
                 }
@@ -1899,13 +1895,10 @@ impl BwScr {
     /// re-deriving a saved replay's RNG draws, and every command this helper injects (chat, so far)
     /// consumes no RNG — there is nothing here for it to gate.
     ///
-    /// `are_recorded_replay_commands` is the third argument the native processor (and its
-    /// `ProcessGameCommands` hook) takes: `1` means "these commands are already on the replay
-    /// log" — the value `process_replay_commands` passes when re-feeding a saved replay's own
-    /// commands back through, so the native processor's `add_to_replay_data` does not double-write
-    /// them. `0` means a live, not-yet-recorded command, which the processor *does* append to the
-    /// growing replay log. A message produced live during this game wants the latter, so it lands
-    /// in the replay the same way it would have if the native chat gateway still worked.
+    /// The commands are passed as live ones, not yet in the replay, so the native processor appends
+    /// them to it the same way it would have if the native chat gateway still worked. Passing them
+    /// as already recorded would not keep chat out: its handler appends whatever that argument
+    /// says. [`with_replay_recording_disabled`](Self::with_replay_recording_disabled) does.
     ///
     /// One side effect worth naming: the `ProcessGameCommands` hook's "didn't see a sync command
     /// this call" bookkeeping is gated only on `is_replay` (never true here — this only runs
@@ -1922,7 +1915,6 @@ impl BwScr {
         &self,
         commands: &[u8],
         storm_player: StormPlayerId,
-        are_recorded_replay_commands: u32,
     ) -> bool {
         unsafe {
             let Some(unique_player) = self.unique_player_for_storm(storm_player) else {
@@ -1931,11 +1923,7 @@ impl BwScr {
             let game_player = self.command_game_player(unique_player);
             self.command_user.write(game_player as u32);
             self.unique_command_user.write(unique_player as u32);
-            (self.process_game_commands)(
-                commands.as_ptr(),
-                commands.len(),
-                are_recorded_replay_commands,
-            );
+            (self.process_game_commands)(commands.as_ptr(), commands.len(), 0);
             self.command_user.write(self.local_player_id.resolve());
             self.unique_command_user
                 .write(self.local_unique_player_id.resolve());
@@ -4302,6 +4290,21 @@ impl BwScr {
             // TODO(tec27): add analysis for this instead
             let seed = self.rng_seed.resolve_as_ptr();
             seed.add(1).read_unaligned()
+        }
+    }
+
+    /// Runs `f` with SC:R's replay recorder off, so no command it processes is written to the
+    /// replay.
+    unsafe fn with_replay_recording_disabled<T>(&self, f: impl FnOnce() -> T) -> T {
+        unsafe {
+            let replay = self.replay_data();
+            if replay.is_null() {
+                return f();
+            }
+            let recording = std::mem::replace(&mut (*replay).recording, 0);
+            let result = f();
+            (*replay).recording = recording;
+            result
         }
     }
 
