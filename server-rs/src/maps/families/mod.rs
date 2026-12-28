@@ -21,6 +21,8 @@ pub mod tag_list;
 pub mod tags;
 pub mod tags_graphql;
 
+use std::collections::HashMap;
+
 use color_eyre::eyre::{self, WrapErr};
 use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -221,39 +223,56 @@ pub struct ResolvedFamilyId {
 /// Resolves an id from a map page URL, trying in order: a family id, a family alias, a file id, and
 /// a file alias.
 pub async fn resolve_map_page_id(db: &PgPool, id: Uuid) -> eyre::Result<Option<ResolvedFamilyId>> {
-    let row = sqlx::query!(
+    Ok(resolve_map_page_ids(db, &[id]).await?.remove(&id))
+}
+
+/// Resolves several ids from map page URLs with one query, each the way [`resolve_map_page_id`]
+/// does. Ids that name nothing are left out of the result.
+pub async fn resolve_map_page_ids(
+    db: &PgPool,
+    ids: &[Uuid],
+) -> eyre::Result<HashMap<Uuid, ResolvedFamilyId>> {
+    let rows = sqlx::query!(
         r#"
-            SELECT r.family_id as "family_id!", r.file_id as "file_id: SbMapId"
+            SELECT DISTINCT ON (r.id) r.id as "id!", r.family_id as "family_id!",
+                r.file_id as "file_id: SbMapId"
             FROM (
-                SELECT f.id AS family_id, NULL::uuid AS file_id, 1 AS priority
+                SELECT f.id, f.id AS family_id, NULL::uuid AS file_id, 1 AS priority
                 FROM map_families f
-                WHERE f.id = $1
+                WHERE f.id = ANY($1)
                 UNION ALL
-                SELECT a.family_id, NULL::uuid, 2
+                SELECT a.old_id, a.family_id, NULL::uuid, 2
                 FROM map_family_aliases a
-                WHERE a.old_id = $1
+                WHERE a.old_id = ANY($1)
                 UNION ALL
-                SELECT m.family_id, m.id, 3
+                SELECT m.id, m.family_id, m.id, 3
                 FROM maps m
-                WHERE m.id = $1
+                WHERE m.id = ANY($1)
                 UNION ALL
-                SELECT m.family_id, m.id, 4
+                SELECT a.old_id, m.family_id, m.id, 4
                 FROM map_id_aliases a
                 INNER JOIN maps m ON m.id = a.map_id
-                WHERE a.old_id = $1
+                WHERE a.old_id = ANY($1)
             ) r
-            ORDER BY r.priority
-            LIMIT 1
+            ORDER BY r.id, r.priority
         "#,
-        id,
+        ids,
     )
-    .fetch_optional(db)
+    .fetch_all(db)
     .await
-    .wrap_err("Failed to resolve map page id")?;
-    Ok(row.map(|row| ResolvedFamilyId {
-        family_id: row.family_id,
-        file_id: row.file_id,
-    }))
+    .wrap_err("Failed to resolve map page ids")?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            (
+                row.id,
+                ResolvedFamilyId {
+                    family_id: row.family_id,
+                    file_id: row.file_id,
+                },
+            )
+        })
+        .collect())
 }
 
 /// Resolves a family id that may be an alias of a family that was merged into another one. Takes

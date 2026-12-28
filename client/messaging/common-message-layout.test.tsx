@@ -3,6 +3,7 @@ import i18next from 'i18next'
 import { initReactI18next } from 'react-i18next'
 import { Provider as ReduxProvider } from 'react-redux'
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import { MapPageTarget } from '../../common/map-url'
 import { encodePrettyId } from '../../common/pretty-id'
 import { RolledOutcome } from '../../common/rolled-outcomes'
 import { makeSbUserId } from '../../common/users/sb-user-id'
@@ -76,6 +77,18 @@ vi.mock('../leagues/league-link-card', async importOriginal => {
   }
 })
 
+vi.mock('../maps/map-link-card', async importOriginal => {
+  const actual = await importOriginal<typeof import('../maps/map-link-card')>()
+  return {
+    ...actual,
+    MapLinkCard: ({ target }: { target: MapPageTarget }) => (
+      <div data-testid='map-link-card'>
+        {[target.id, target.subPage ?? '', target.fileId ?? ''].join(' ')}
+      </div>
+    ),
+  }
+})
+
 vi.mock('../users/user-card', async importOriginal => {
   const actual = await importOriginal<typeof import('../users/user-card')>()
   return {
@@ -93,6 +106,9 @@ const GAME_ID = '9a3e0000-0000-0000-0000-000000000077'
 const ROUTE_GAME_ID = encodePrettyId(GAME_ID)
 const LEAGUE_ID = '5eed0000-0000-4000-8000-0000000000a1'
 const ROUTE_LEAGUE_ID = encodePrettyId(LEAGUE_ID)
+const MAP_ID = '5eed0000-0000-0000-0000-00000000ffff'
+const ROUTE_MAP_ID = encodePrettyId(MAP_ID)
+const MAP_FILE_ID = '5eed0000-0000-0000-0000-00000000aaaa'
 
 describe('client/messaging/common-message-layout/TextMessage', () => {
   beforeEach(() => {
@@ -658,6 +674,75 @@ describe('client/messaging/common-message-layout/TextMessage', () => {
       expect(screen.queryByTestId('user-link-card')).toBeNull()
       expect(screen.queryByTestId('channel-invite-card')).toBeNull()
       expect(screen.queryByTestId('channel-link-card')).toBeNull()
+    })
+  })
+
+  describe('map links', () => {
+    test('message with a map link renders exactly one map card and keeps the link', () => {
+      const link =
+        `https://shieldbattery.net/maps/${ROUTE_MAP_ID}/polypoid/games` +
+        `?file=${encodePrettyId(MAP_FILE_ID)}`
+      doRender(`try this one: ${link}`)
+
+      expect(screen.getByTestId('map-link-card').textContent).toBe(`${MAP_ID} games ${MAP_FILE_ID}`)
+      expect(screen.getByRole('link', { name: link })).toBeTruthy()
+    })
+
+    test('message with multiple map links renders only the first map card', () => {
+      doRender(
+        `https://shieldbattery.net/maps/${MAP_ID} or ` +
+          `https://shieldbattery.net/maps/${encodePrettyId(MAP_FILE_ID)}/_`,
+      )
+
+      expect(screen.getAllByTestId('map-link-card')).toHaveLength(1)
+      expect(screen.getByTestId('map-link-card').textContent).toBe(`${MAP_ID}  `)
+    })
+
+    test('a map link and a game link in one message render both cards', () => {
+      doRender(
+        `https://shieldbattery.net/maps/${ROUTE_MAP_ID}/polypoid and ` +
+          `https://shieldbattery.net/games/${ROUTE_GAME_ID}`,
+      )
+
+      expect(screen.getAllByTestId('map-link-card')).toHaveLength(1)
+      expect(screen.getAllByTestId('game-link-card')).toHaveLength(1)
+    })
+
+    test('the other pages under /maps and bad ids render no map card', () => {
+      for (const path of [
+        '/maps',
+        '/maps/all',
+        '/maps/favorites',
+        `/maps/compare/${ROUTE_MAP_ID}/${ROUTE_MAP_ID}`,
+        `/maps/collections/${ROUTE_MAP_ID}/ums-night`,
+        '/maps/not-an-id/x',
+      ]) {
+        const link = `https://shieldbattery.net${path}`
+        doRender(link)
+        expect(screen.queryByTestId('map-link-card')).toBeNull()
+        expect(screen.getByRole('link', { name: link })).toBeTruthy()
+        cleanup()
+      }
+    })
+
+    test('a map-shaped path on a foreign origin renders no map card', () => {
+      doRender(`https://example.com/maps/${ROUTE_MAP_ID}/polypoid`)
+      expect(screen.queryByTestId('map-link-card')).toBeNull()
+    })
+
+    test('a map link renders no map card where navigation is unavailable', () => {
+      doRender(`https://shieldbattery.net/maps/${ROUTE_MAP_ID}`, { navigationAvailable: false })
+      expect(screen.queryByTestId('map-link-card')).toBeNull()
+    })
+
+    test('a map link renders no other kind of link card', () => {
+      doRender(`https://shieldbattery.net/maps/${ROUTE_MAP_ID}/polypoid/games`)
+      expect(screen.queryByTestId('lobby-invite-card')).toBeNull()
+      expect(screen.queryByTestId('game-link-card')).toBeNull()
+      expect(screen.queryByTestId('user-link-card')).toBeNull()
+      expect(screen.queryByTestId('channel-invite-card')).toBeNull()
+      expect(screen.queryByTestId('channel-link-card')).toBeNull()
+      expect(screen.queryByTestId('league-link-card')).toBeNull()
     })
   })
 

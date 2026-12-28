@@ -1,4 +1,5 @@
 import prettyBytes from 'pretty-bytes'
+import { Client } from 'urql'
 import { getErrorStack } from '../../common/errors'
 import { FilesErrorCode } from '../../common/files'
 import { GetGamesQueryParams, GetGamesResponse } from '../../common/games/games'
@@ -13,6 +14,7 @@ import {
 } from '../../common/maps'
 import { UploadMapResponse } from '../../common/typeshare'
 import { apiUrl, urlPath } from '../../common/urls'
+import { makeSbUserId } from '../../common/users/sb-user-id'
 import { openDialog } from '../dialogs/action-creators'
 import {
   DialogType,
@@ -24,6 +26,7 @@ import {
 } from '../dialogs/dialog-type'
 import { ThunkAction } from '../dispatch-registry'
 import { buildGameListSearchParams } from '../games/game-filter-url'
+import { graphql } from '../gql'
 import i18n from '../i18n/i18next'
 import logger from '../logging/logger'
 import { abortableThunk, RequestHandlingSpec } from '../network/abortable-thunk'
@@ -169,7 +172,11 @@ export function updateMap(
   })
 }
 
-const MAX_BATCH_MAP_REQUESTS = 50
+/** How long a map's info, or what a map page's id names, is used before it's requested again. */
+const MAP_CACHE_MILLIS = 60 * 1000
+
+/** The most maps the server takes in one `maps/batch-info` request. */
+const MAX_BATCH_MAP_REQUESTS = 40
 
 const mapsBatchRequester = new MicrotaskBatchRequester<SbMapId>(
   MAX_BATCH_MAP_REQUESTS,
@@ -189,9 +196,11 @@ const mapsBatchRequester = new MicrotaskBatchRequester<SbMapId>(
 
 /**
  * Queues a request to the server for map information, if necessary. This will batch multiple
- * requests that happen close together into one request to the server.
+ * requests that happen close together into one request to the server. Calls `onUnavailable` if that
+ * leaves nothing to show: the map couldn't be loaded or the server doesn't have it, and no older
+ * info about it is stored.
  */
-export function batchGetMapInfo(mapId: SbMapId, maxCacheAgeMillis = 60000): ThunkAction {
+export function batchGetMapInfo(mapId: SbMapId, onUnavailable?: () => void): ThunkAction {
   return (dispatch, getState) => {
     const {
       maps: { byId, lastRetrieved },
@@ -200,10 +209,122 @@ export function batchGetMapInfo(mapId: SbMapId, maxCacheAgeMillis = 60000): Thun
     if (
       !byId.has(mapId) ||
       !lastRetrieved.has(mapId) ||
-      window.performance.now() - lastRetrieved.get(mapId)! > maxCacheAgeMillis
+      window.performance.now() - lastRetrieved.get(mapId)! > MAP_CACHE_MILLIS
     ) {
-      mapsBatchRequester.request(dispatch, mapId)
+      mapsBatchRequester.request(
+        dispatch,
+        mapId,
+        onUnavailable
+          ? () => {
+              if (!getState().maps.byId.has(mapId)) {
+                onUnavailable()
+              }
+            }
+          : undefined,
+      )
     }
+  }
+}
+
+const MapPageLookupsQuery = graphql(/* GraphQL */ `
+  query MapPageLookups($ids: [UUID!]!) {
+    mapFamilyLookups(ids: $ids) {
+      id
+      file {
+        id
+      }
+      family {
+        id
+        current {
+          id
+        }
+        owner {
+          id
+        }
+        ownerKind
+        credit
+      }
+    }
+  }
+`)
+
+/** The most ids the server takes in one `mapFamilyLookups` query. */
+const MAX_BATCH_PAGE_ID_LOOKUPS = 40
+
+function createMapPageLookupRequester(client: Client): MicrotaskBatchRequester<MapPageId> {
+  return new MicrotaskBatchRequester<MapPageId>(
+    MAX_BATCH_PAGE_ID_LOOKUPS,
+    async (dispatch, ids) => {
+      const { data, error } = await client
+        .query(MapPageLookupsQuery, { ids: [...ids] }, { requestPolicy: 'network-only' })
+        .toPromise()
+      if (!data) {
+        logger.error(`error while looking up map page ids: ${error?.message}`)
+        return
+      }
+
+      const found = new Map(data.mapFamilyLookups.map(lookup => [lookup.id, lookup]))
+      dispatch({
+        type: '@maps/lookUpMapPageIds',
+        payload: {
+          lookups: ids.map(id => {
+            const lookup = found.get(id)
+            return [
+              id,
+              lookup
+                ? {
+                    fileId: lookup.file?.id,
+                    currentFileId: lookup.family.current.id,
+                    ownerId: lookup.family.owner ? makeSbUserId(lookup.family.owner.id) : undefined,
+                    ownerKind: lookup.family.ownerKind ?? undefined,
+                    credit: lookup.family.credit ?? undefined,
+                  }
+                : null,
+            ]
+          }),
+        },
+      })
+    },
+    err => {
+      logger.error('error while looking up map page ids: ' + getErrorStack(err))
+    },
+  )
+}
+
+/** Each GraphQL client's own queue, since a queue's requests are made as that client's user. */
+const mapPageLookupRequesters = new WeakMap<Client, MicrotaskBatchRequester<MapPageId>>()
+
+/**
+ * Looks up which map an id from a map page's URL names, unless that was done recently. An id that
+ * named no map is never looked up again. Lookups that happen close together are batched into one
+ * request. Calls `onError` if the lookup failed and no older one is stored. Naming no map doesn't
+ * count as a failure.
+ */
+export function batchLookUpMapPageId(
+  client: Client,
+  id: MapPageId,
+  onError: () => void,
+): ThunkAction {
+  return (dispatch, getState) => {
+    const { pageLookups, pageLookupsRetrieved } = getState().maps
+    const known = pageLookups.get(id)
+    if (
+      known === null ||
+      (known && window.performance.now() - pageLookupsRetrieved.get(id)! <= MAP_CACHE_MILLIS)
+    ) {
+      return
+    }
+
+    let requester = mapPageLookupRequesters.get(client)
+    if (!requester) {
+      requester = createMapPageLookupRequester(client)
+      mapPageLookupRequesters.set(client, requester)
+    }
+    requester.request(dispatch, id, () => {
+      if (!getState().maps.pageLookups.has(id)) {
+        onError()
+      }
+    })
   }
 }
 

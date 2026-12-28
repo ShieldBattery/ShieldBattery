@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT DISTINCT ON (r.id) r.id as \"id!\", r.family_id as \"family_id!\",\n                r.file_id as \"file_id: SbMapId\"\n            FROM (\n                SELECT f.id, f.id AS family_id, NULL::uuid AS file_id, 1 AS priority\n                FROM map_families f\n                WHERE f.id = ANY($1)\n                UNION ALL\n                SELECT a.old_id, a.family_id, NULL::uuid, 2\n                FROM map_family_aliases a\n                WHERE a.old_id = ANY($1)\n                UNION ALL\n                SELECT m.id, m.family_id, m.id, 3\n                FROM maps m\n                WHERE m.id = ANY($1)\n                UNION ALL\n                SELECT a.old_id, m.family_id, m.id, 4\n                FROM map_id_aliases a\n                INNER JOIN maps m ON m.id = a.map_id\n                WHERE a.old_id = ANY($1)\n            ) r\n            ORDER BY r.id, r.priority\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "family_id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "file_id: SbMapId",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "a36331ff0330714442eb520f7440382d154a6536dc3ffb949de9653680aae606"
+}

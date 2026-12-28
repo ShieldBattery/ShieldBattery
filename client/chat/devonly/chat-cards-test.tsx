@@ -18,6 +18,7 @@ import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
 import { UserProfileJson } from '../../../common/users/user-network'
 import { ReduxAction } from '../../action-types'
 import { GameLinkCardContent, GameLinkLoadState } from '../../games/game-link-card'
+import { MapOwnerKind } from '../../gql/graphql'
 import { LeagueLinkCardContent } from '../../leagues/league-link-card'
 import { IsolatedReduxProvider } from '../../lobbies/devonly/isolated-redux'
 import {
@@ -30,6 +31,7 @@ import {
   LobbyInviteJoinedCard,
 } from '../../lobbies/lobby-invite-card'
 import { LobbySummaryLoadState } from '../../lobbies/lobby-summary'
+import { MapLinkCardContent } from '../../maps/map-link-card'
 import { makeServerUrl } from '../../network/server-url'
 import { useAppSelector } from '../../redux-hooks'
 import { labelLarge, titleLarge } from '../../styles/typography'
@@ -817,6 +819,68 @@ function LeagueRow({ scenario }: { scenario: LeagueScenario }) {
 }
 
 // ---------------------------------------------------------------------------
+// Map card
+// ---------------------------------------------------------------------------
+
+const MAP_CARD_MAP = makeMapInfo(ECLIPSE_HASH, 'Eclipse')
+
+type MapScenario = { label: string } & Omit<
+  React.ComponentProps<typeof MapLinkCardContent>,
+  'onClick' | 'onPreview' | 'onPlay'
+>
+
+const MAP_SCENARIOS: MapScenario[] = [
+  { label: 'Loading', map: undefined, isLobbyHost: false },
+  {
+    label: 'Verified maker',
+    map: MAP_CARD_MAP,
+    ownerId: makeSbUserId(1),
+    ownerKind: MapOwnerKind.Staff,
+    isLobbyHost: false,
+  },
+  {
+    label: 'Credited maker, hosting a lobby',
+    map: makeMapInfo(BGH_HASH, 'Big Game Hunters'),
+    credit: 'Blizzard Entertainment',
+    isLobbyHost: true,
+  },
+  { label: 'Publisher only', map: MAP_CARD_MAP, isLobbyHost: false },
+  {
+    label: 'Unlisted EUD map with nobody to name',
+    map: {
+      ...MAP_CARD_MAP,
+      kind: 'ums',
+      mapData: { ...MAP_CARD_MAP.mapData, umsSlots: 6, isEud: true },
+      publishedBy: undefined,
+      publishedAt: undefined,
+      visibility: MapVisibility.Unlisted,
+    },
+    isLobbyHost: false,
+  },
+  {
+    label: 'Long names, no image',
+    map: {
+      ...MAP_CARD_MAP,
+      name: '\x03The Extraordinarily \x04Long Named Map of Many Versions 1.75b',
+      image256Url: undefined,
+      image512Url: undefined,
+    },
+    credit:
+      'The Extraordinarily Long Named Collective of Mapmakers Who All Worked on This One Map Together',
+    isLobbyHost: false,
+  },
+]
+
+function MapRow({ scenario: { label, ...props } }: { scenario: MapScenario }) {
+  return (
+    <Cell>
+      <RowLabel>{label}</RowLabel>
+      <MapLinkCardContent {...props} onClick={() => {}} onPreview={() => {}} onPlay={() => {}} />
+    </Cell>
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Page
 // ---------------------------------------------------------------------------
 
@@ -907,6 +971,15 @@ export function ChatCardsTest() {
           <Grid>
             {LEAGUE_SCENARIOS.map(scenario => (
               <LeagueRow key={scenario.label} scenario={scenario} />
+            ))}
+          </Grid>
+        </Column>
+
+        <Column>
+          <SectionHeading>Map card</SectionHeading>
+          <Grid>
+            {MAP_SCENARIOS.map(scenario => (
+              <MapRow key={scenario.label} scenario={scenario} />
             ))}
           </Grid>
         </Column>

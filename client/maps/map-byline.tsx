@@ -56,11 +56,14 @@ const CreditedMaker = styled.span`
   color: var(--theme-on-surface);
 `
 
-/** The Verified icon of a maker staff confirmed, with `tooltip` saying what staff confirmed. */
-export function VerifiedMakerIcon({ tooltip }: { tooltip: string }) {
+/**
+ * The Verified icon of a maker staff confirmed, with `tooltip` saying what staff confirmed. It's a
+ * tab stop unless `tabIndex` says otherwise.
+ */
+export function VerifiedMakerIcon({ tooltip, tabIndex }: { tooltip: string; tabIndex?: number }) {
   const { t } = useTranslation()
   return (
-    <Tooltip text={tooltip} position='bottom'>
+    <Tooltip text={tooltip} position='bottom' tabIndex={tabIndex}>
       <VerifiedMark role='img' aria-label={t('maps.page.verified', 'Verified')}>
         <MaterialIcon icon='verified' size={16} filled={true} />
       </VerifiedMark>

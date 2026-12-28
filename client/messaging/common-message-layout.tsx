@@ -3,6 +3,7 @@ import { Trans, useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { makeSbChannelId, SbChannelId } from '../../common/chat'
 import { SbLobbyId } from '../../common/lobbies/sb-lobby-id'
+import { MapPageTarget } from '../../common/map-url'
 import { RolledOutcome } from '../../common/rolled-outcomes'
 import { matchChannelMentionsMarkup } from '../../common/text/channel-mentions'
 import { matchLinks } from '../../common/text/links'
@@ -27,6 +28,7 @@ import {
   lobbyIdFromMessageLink,
   LobbyInviteCard,
 } from '../lobbies/lobby-invite-card'
+import { mapFromMessageLink, MapLinkCard } from '../maps/map-link-card'
 import { Tooltip } from '../material/tooltip'
 import { ExternalLink } from '../navigation/external-link'
 import { useIsNavigationAvailable } from '../navigation/navigation-available'
@@ -293,6 +295,8 @@ export interface ParsedMessageText {
   linkedChannelId: SbChannelId | undefined
   /** The league the first league link in the text points at, if it holds one. */
   linkedLeague: LeagueLinkTarget | undefined
+  /** The map page the first map link in the text points at, if it holds one. */
+  linkedMap: MapPageTarget | undefined
 }
 
 /**
@@ -318,6 +322,7 @@ export function parseMessageText(
   let channelInviteToken: string | undefined
   let linkedChannelId: SbChannelId | undefined
   let linkedLeague: LeagueLinkTarget | undefined
+  let linkedMap: MapPageTarget | undefined
   const matches = getAllMatches(text)
   const sortedMatches = Array.from(matches).sort((a, b) => a.index - b.index)
   const jumboEmoji = allowJumboEmoji && isJumboEmojiMessage(text, sortedMatches)
@@ -385,6 +390,10 @@ export function parseMessageText(
         // And only the first league link gets a league card.
         linkedLeague = leagueFromMessageLink(match.text)
       }
+      if (linkedMap === undefined) {
+        // And only the first map link gets a map card.
+        linkedMap = mapFromMessageLink(match.text)
+      }
 
       const messageLink = messageLinkFromHref(match.text)
       if (messageLink) {
@@ -423,6 +432,7 @@ export function parseMessageText(
     channelInviteToken,
     linkedChannelId,
     linkedLeague,
+    linkedMap,
   }
 }
 
@@ -487,6 +497,7 @@ export function TextMessage({
   const channelInviteToken = parsed?.channelInviteToken
   const linkedChannelId = parsed?.linkedChannelId
   const linkedLeague = parsed?.linkedLeague
+  const linkedMap = parsed?.linkedMap
 
   // An outcome is always announced as an action line, whatever flag the message carries.
   const isActionLine = emote === true || outcome !== undefined
@@ -510,6 +521,7 @@ export function TextMessage({
       ) : undefined}
       {linkedChannelId !== undefined ? <ChannelLinkCard channelId={linkedChannelId} /> : undefined}
       {linkedLeague !== undefined ? <LeagueLinkCard target={linkedLeague} /> : undefined}
+      {linkedMap !== undefined ? <MapLinkCard target={linkedMap} /> : undefined}
     </>
   ) : undefined
 

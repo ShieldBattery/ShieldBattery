@@ -2576,6 +2576,9 @@
       "unlistedCantBeRecommended": "Las versiones no listadas no se pueden recomendar",
       "viewRecommendedOne": "Ver la versión recomendada"
     },
+    "linkCard": {
+      "title": "Mapa"
+    },
     "local": {
       "cantBeUsed": "No se puede usar el mapa: {{reason}}",
       "checking": "Comprobando…",

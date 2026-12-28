@@ -2466,6 +2466,9 @@
       "unlistedCantBeRecommended": "일부 공개 버전은 권장 버전으로 지정할 수 없습니다",
       "viewRecommendedOne": "권장 버전 보기"
     },
+    "linkCard": {
+      "title": "맵"
+    },
     "local": {
       "cantBeUsed": "맵을 사용할 수 없음: {{reason}}",
       "checking": "확인 중…",

@@ -1010,9 +1010,14 @@ const channelsBatchRequester = new MicrotaskBatchRequester<SbChannelId>(
 
 /**
  * Queues a request to the server for channel information, if necessary. This will batch multiple
- * requests that happen close together into one request to the server.
+ * requests that happen close together into one request to the server. Calls `onUnavailable` if the
+ * request finished without the server saying anything about the channel, i.e. it failed. A channel
+ * that's deleted, or whose info is withheld from the user, doesn't count as unavailable.
  */
-export function getBatchChannelInfo(channelId: SbChannelId): ThunkAction {
+export function getBatchChannelInfo(
+  channelId: SbChannelId,
+  onUnavailable?: () => void,
+): ThunkAction {
   return (dispatch, getState) => {
     const {
       chat: { idToBasicInfo, idToDetailedInfo, deletedChannels, privateChannels },
@@ -1025,7 +1030,24 @@ export function getBatchChannelInfo(channelId: SbChannelId): ThunkAction {
     }
 
     if (!idToBasicInfo.has(channelId) || !idToDetailedInfo.has(channelId)) {
-      channelsBatchRequester.request(dispatch, channelId)
+      channelsBatchRequester.request(
+        dispatch,
+        channelId,
+        onUnavailable
+          ? () => {
+              const { chat } = getState()
+              const hasInfo =
+                chat.idToBasicInfo.has(channelId) && chat.idToDetailedInfo.has(channelId)
+              if (
+                !hasInfo &&
+                !chat.deletedChannels.has(channelId) &&
+                !chat.privateChannels.has(channelId)
+              ) {
+                onUnavailable()
+              }
+            }
+          : undefined,
+      )
     }
   }
 }

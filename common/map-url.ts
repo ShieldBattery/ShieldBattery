@@ -233,3 +233,47 @@ export function mapFileIdFromSegment(segment: string): SbMapId | undefined {
   const id = uuidFromIdSegment(segment)
   return id !== undefined ? makeSbMapId(id) : undefined
 }
+
+/** What the URL of a map's page names: the map or file, the sub-page, and the selected file. */
+export interface MapPageTarget {
+  id: MapPageId
+  subPage: MapPageSubPage | undefined
+  /** The file the `file` param names, which may not exist or may be another map's. */
+  fileId: SbMapId | undefined
+}
+
+/**
+ * Returns what a map page's URL names, or undefined if `url` isn't one.
+ *
+ * Its path must be `/maps/<id>`, optionally followed by a slug (which is ignored: the id alone names
+ * the map) and then a sub-page. A trailing slash is allowed, but an empty segment anywhere else, or
+ * any segment past the sub-page, makes it something else. A sub-page or `file` param that can't be
+ * one is ignored, as the page itself does. The other pages under `/maps` never match, since their
+ * segment can't be read as an id. Doesn't check the URL's origin.
+ */
+export function mapPageFromUrl(url: URL): MapPageTarget | undefined {
+  const segments = url.pathname.split('/').slice(1)
+  if (segments.at(-1) === '') {
+    segments.pop()
+  }
+  if (
+    segments.length < 2 ||
+    segments.length > 4 ||
+    segments[0] !== 'maps' ||
+    segments.some(segment => segment.length === 0)
+  ) {
+    return undefined
+  }
+
+  const id = mapIdFromRouteSegment(segments[1])
+  if (id === undefined) {
+    return undefined
+  }
+
+  const fileParam = url.searchParams.get(MAP_PAGE_FILE_PARAM)
+  return {
+    id,
+    subPage: ALL_MAP_PAGE_SUB_PAGES.find(subPage => subPage === segments[3]),
+    fileId: fileParam ? mapFileIdFromSegment(fileParam) : undefined,
+  }
+}

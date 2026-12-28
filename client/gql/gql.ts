@@ -50,6 +50,7 @@ type Documents = {
   '\n  fragment Leagues_HomeFeedFragment on Query {\n    activeLeagues {\n      id\n      ...Leagues_HomeFeedEntryFragment\n    }\n\n    futureLeagues {\n      id\n      ...Leagues_HomeFeedEntryFragment\n    }\n  }\n': typeof types.Leagues_HomeFeedFragmentFragmentDoc
   '\n  fragment Leagues_HomeFeedEntryFragment on League {\n    id\n    name\n    translations {\n      language\n      name\n    }\n    matchmakingType\n    startAt\n    endAt\n    ...Leagues_LeagueBadgeFragment\n  }\n': typeof types.Leagues_HomeFeedEntryFragmentFragmentDoc
   '\n  query HostGameCollectionMaps($id: UUID!, $first: Int!) {\n    mapCollection(id: $id) {\n      id\n      maps(first: $first) {\n        edges {\n          node {\n            id\n          }\n        }\n      }\n    }\n  }\n': typeof types.HostGameCollectionMapsDocument
+  '\n  query MapPageLookups($ids: [UUID!]!) {\n    mapFamilyLookups(ids: $ids) {\n      id\n      file {\n        id\n      }\n      family {\n        id\n        current {\n          id\n        }\n        owner {\n          id\n        }\n        ownerKind\n        credit\n      }\n    }\n  }\n': typeof types.MapPageLookupsDocument
   '\n  query AdminMapFeatures($after: String, $first: Int!) {\n    mapFeatures(after: $after, first: $first) {\n      pageInfo {\n        hasNextPage\n        endCursor\n      }\n      edges {\n        node {\n          id\n          shown\n          createdBy {\n            id\n          }\n          ...MapFeaturePick_FeatureFragment\n        }\n      }\n    }\n  }\n': typeof types.AdminMapFeaturesDocument
   '\n  query AdminMapFamilyReports($status: MapFamilyReportStatus!, $limit: Int!, $offset: Int!) {\n    mapFamilyReports(status: $status, limit: $limit, offset: $offset) {\n      id\n      kind\n      note\n      fromPublish\n      publishAnswer\n      reportedAt\n      status\n      resolvedAt\n      family {\n        id\n        name\n        current {\n          id\n        }\n        files {\n          id\n        }\n      }\n      map {\n        id\n        name\n      }\n      otherFamily {\n        id\n        name\n        current {\n          id\n        }\n      }\n      reportedBy {\n        id\n      }\n      resolvedBy {\n        id\n      }\n    }\n  }\n': typeof types.AdminMapFamilyReportsDocument
   '\n  query AdminMapFamilyReportCounts {\n    open: mapFamilyReportCount(status: OPEN)\n    resolved: mapFamilyReportCount(status: RESOLVED)\n    dismissed: mapFamilyReportCount(status: DISMISSED)\n    openClaims: mapOwnerClaimCount(status: OPEN)\n    openCollectionReports: mapCollectionReportCount\n  }\n': typeof types.AdminMapFamilyReportCountsDocument
@@ -298,6 +299,8 @@ const documents: Documents = {
     types.Leagues_HomeFeedEntryFragmentFragmentDoc,
   '\n  query HostGameCollectionMaps($id: UUID!, $first: Int!) {\n    mapCollection(id: $id) {\n      id\n      maps(first: $first) {\n        edges {\n          node {\n            id\n          }\n        }\n      }\n    }\n  }\n':
     types.HostGameCollectionMapsDocument,
+  '\n  query MapPageLookups($ids: [UUID!]!) {\n    mapFamilyLookups(ids: $ids) {\n      id\n      file {\n        id\n      }\n      family {\n        id\n        current {\n          id\n        }\n        owner {\n          id\n        }\n        ownerKind\n        credit\n      }\n    }\n  }\n':
+    types.MapPageLookupsDocument,
   '\n  query AdminMapFeatures($after: String, $first: Int!) {\n    mapFeatures(after: $after, first: $first) {\n      pageInfo {\n        hasNextPage\n        endCursor\n      }\n      edges {\n        node {\n          id\n          shown\n          createdBy {\n            id\n          }\n          ...MapFeaturePick_FeatureFragment\n        }\n      }\n    }\n  }\n':
     types.AdminMapFeaturesDocument,
   '\n  query AdminMapFamilyReports($status: MapFamilyReportStatus!, $limit: Int!, $offset: Int!) {\n    mapFamilyReports(status: $status, limit: $limit, offset: $offset) {\n      id\n      kind\n      note\n      fromPublish\n      publishAnswer\n      reportedAt\n      status\n      resolvedAt\n      family {\n        id\n        name\n        current {\n          id\n        }\n        files {\n          id\n        }\n      }\n      map {\n        id\n        name\n      }\n      otherFamily {\n        id\n        name\n        current {\n          id\n        }\n      }\n      reportedBy {\n        id\n      }\n      resolvedBy {\n        id\n      }\n    }\n  }\n':
@@ -877,6 +880,12 @@ export function graphql(
 export function graphql(
   source: '\n  query HostGameCollectionMaps($id: UUID!, $first: Int!) {\n    mapCollection(id: $id) {\n      id\n      maps(first: $first) {\n        edges {\n          node {\n            id\n          }\n        }\n      }\n    }\n  }\n',
 ): (typeof documents)['\n  query HostGameCollectionMaps($id: UUID!, $first: Int!) {\n    mapCollection(id: $id) {\n      id\n      maps(first: $first) {\n        edges {\n          node {\n            id\n          }\n        }\n      }\n    }\n  }\n']
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(
+  source: '\n  query MapPageLookups($ids: [UUID!]!) {\n    mapFamilyLookups(ids: $ids) {\n      id\n      file {\n        id\n      }\n      family {\n        id\n        current {\n          id\n        }\n        owner {\n          id\n        }\n        ownerKind\n        credit\n      }\n    }\n  }\n',
+): (typeof documents)['\n  query MapPageLookups($ids: [UUID!]!) {\n    mapFamilyLookups(ids: $ids) {\n      id\n      file {\n        id\n      }\n      family {\n        id\n        current {\n          id\n        }\n        owner {\n          id\n        }\n        ownerKind\n        credit\n      }\n    }\n  }\n']
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
