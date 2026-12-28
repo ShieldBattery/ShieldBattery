@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
 import {
+  MAP_TILE_HD_DENSITY,
+  MAP_TILE_SD_DENSITY,
   mapTileDensities,
   mapTileSpan,
   mapTileUrl,
@@ -176,15 +178,26 @@ function computeLayout(
 }
 
 /**
- * The tile density to draw `image` at in `frame`: the least detailed one that has as much detail as
- * the screen shows, or the most detailed one there is. `undefined` when the whole image has enough.
+ * The densities of the tile layers to draw over `image` in `frame`, bottom one first. The top one is
+ * the least detailed that has as much detail as the screen shows, or the most detailed there is.
+ * There are none when the whole image has enough detail.
  */
-function pickTileDensity(image: MapViewImage, frame: Frame): number | undefined {
-  if (!image.tiles || frame.density <= serverImageDensity(image.width, image.height)) {
-    return undefined
+function pickTileDensities(image: MapViewImage, frame: Frame, sdOnly: boolean): number[] {
+  if (frame.density <= serverImageDensity(image.width, image.height)) {
+    return []
   }
-  const densities = mapTileDensities(image.width, image.height)
-  return densities.filter(d => d >= frame.density).at(-1) ?? densities[0]
+  const densities = mapTileDensities(image.width, image.height).filter(
+    d => !sdOnly || d <= MAP_TILE_SD_DENSITY,
+  )
+  if (!densities.length) {
+    return []
+  }
+  const density = densities.filter(d => d >= frame.density).at(-1) ?? densities[0]
+  // SD tiles stay under the HD ones, showing until those load, or for good if the install lacks the
+  // HD art.
+  return density === MAP_TILE_HD_DENSITY && densities.includes(MAP_TILE_SD_DENSITY)
+    ? [MAP_TILE_SD_DENSITY, density]
+    : [density]
 }
 
 function MapTiles({
@@ -199,6 +212,7 @@ function MapTiles({
   density: number
 }) {
   const span = mapTileSpan(density)
+  const imageRendering = imageRenderingFor(density, frame)
   const { visible, tileScale } = frame
   const firstX = Math.max(0, Math.floor(visible.left / span))
   const firstY = Math.max(0, Math.floor(visible.top / span))
@@ -220,6 +234,7 @@ function MapTiles({
             top: y * span * tileScale,
             width: Math.min(span, image.width - x * span) * tileScale,
             height: Math.min(span, image.height - y * span) * tileScale,
+            imageRendering,
           }}
         />,
       )
@@ -234,34 +249,51 @@ function MapTiles({
  */
 const PIXELATE_MAGNIFICATION = 2
 
+/** How to scale an image with `density` pixels per map tile in `frame`. */
+function imageRenderingFor(density: number, frame: Frame): 'pixelated' | undefined {
+  return frame.density >= density * PIXELATE_MAGNIFICATION ? 'pixelated' : undefined
+}
+
 export function MapImageBox({
   image,
   frame,
   showSpawns,
+  sdOnly = false,
   as: Box = ImageBox,
   children,
 }: {
   image: MapViewImage
   frame: Frame
   showSpawns?: boolean
+  /**
+   * Never draws the HD art. For views that compare two images' pixels: the SD and HD art differ, so
+   * while only one image's HD tiles have loaded, everything would look changed.
+   */
+  sdOnly?: boolean
   as?: typeof ImageBox
   children?: React.ReactNode
 }) {
-  const tileDensity = pickTileDensity(image, frame)
-  const shownDensity = tileDensity ?? serverImageDensity(image.width, image.height)
-  const pixelated = frame.density >= shownDensity * PIXELATE_MAGNIFICATION
+  const { tiles } = image
 
   return (
     <Box
       style={{
         width: image.width * frame.tileScale,
         height: image.height * frame.tileScale,
-        imageRendering: pixelated ? 'pixelated' : undefined,
       }}>
-      <ImageElement src={image.imageUrl} alt={image.name} draggable={false} />
-      {image.tiles && tileDensity ? (
-        <MapTiles image={image} source={image.tiles} frame={frame} density={tileDensity} />
-      ) : null}
+      <ImageElement
+        src={image.imageUrl}
+        alt={image.name}
+        draggable={false}
+        style={{
+          imageRendering: imageRenderingFor(serverImageDensity(image.width, image.height), frame),
+        }}
+      />
+      {tiles
+        ? pickTileDensities(image, frame, sdOnly).map(density => (
+            <MapTiles key={density} image={image} source={tiles} frame={frame} density={density} />
+          ))
+        : null}
       {showSpawns ? <MapSpawnMarkers map={image.imageInfo} /> : null}
       {children}
     </Box>

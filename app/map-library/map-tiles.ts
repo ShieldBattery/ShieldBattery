@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { getErrorStack } from '../../common/errors'
-import { MAP_TILE_NATIVE_DENSITY, MapTileId } from '../../common/map-tiles'
+import { MAP_TILE_HD_DENSITY, MAP_TILE_SD_DENSITY, MapTileId } from '../../common/map-tiles'
 import { MapExtension } from '../../common/maps'
 import { readInstallBuildKey } from './build-info'
 import { LocalMapImagesLogger } from './map-images'
@@ -35,11 +35,12 @@ export interface LocalMapTilesOptions {
 
 /**
  * Tiles of full-detail map images, rendered one at a time from the StarCraft install's assets as
- * they're requested, and cached on disk keyed by file hash and the install's build.
+ * they're requested. SD tiles are cached on disk, keyed by file hash and the install's build. HD ones
+ * aren't: a map has at least 4 times as many, and they take about as long to render as to read.
  */
 export class LocalMapTiles {
   private readonly inFlight = new Map<string, Promise<Buffer | undefined>>()
-  /** Cache paths of tiles that failed to render, so they aren't retried for every request. */
+  /** Paths (see `getTile`) of tiles that failed to render, so they aren't retried every request. */
   private readonly failed = new Set<string>()
   /** The cache folders of the maps whose tiles were rendered since the cache was last trimmed. */
   private readonly renderedMaps = new Set<string>()
@@ -53,11 +54,7 @@ export class LocalMapTiles {
    * no StarCraft install to render with, or the render failed.
    */
   async getTile(tile: MapTileId): Promise<Buffer | undefined> {
-    if (
-      !Number.isInteger(tile.density) ||
-      tile.density < 1 ||
-      tile.density > MAP_TILE_NATIVE_DENSITY
-    ) {
+    if (!Number.isInteger(tile.density) || tile.density < 1 || tile.density > MAP_TILE_HD_DENSITY) {
       return undefined
     }
     const installPath = await this.options.getInstallPath()
@@ -90,10 +87,13 @@ export class LocalMapTiles {
     mapDir: string,
     tilePath: string,
   ): Promise<Buffer | undefined> {
-    try {
-      return await readFile(tilePath)
-    } catch {
-      // Not rendered yet
+    const isCached = density <= MAP_TILE_SD_DENSITY
+    if (isCached) {
+      try {
+        return await readFile(tilePath)
+      } catch {
+        // Not rendered yet
+      }
     }
 
     const filePath = await this.options.findPath(hash, format)
@@ -117,6 +117,9 @@ export class LocalMapTiles {
       return undefined
     }
 
+    if (!isCached) {
+      return jpeg
+    }
     try {
       await mkdir(path.dirname(tilePath), { recursive: true })
       // Written under a temporary name first, so a crash mid-write never leaves a broken tile under

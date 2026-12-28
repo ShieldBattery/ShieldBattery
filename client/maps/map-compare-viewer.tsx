@@ -456,10 +456,10 @@ export function MapCompareViewer({
       const highlight = view === MapCompareView.Highlight
       viewports = renderViewport(l => (
         <>
-          {highlight ? <MapImageBox image={before} frame={l} as={DimmedBox} /> : null}
+          {highlight ? <MapImageBox image={before} frame={l} sdOnly={true} as={DimmedBox} /> : null}
           <DifferenceGroup $highlight={highlight}>
-            <MapImageBox image={before} frame={l} />
-            <MapImageBox image={after} frame={l} />
+            <MapImageBox image={before} frame={l} sdOnly={true} />
+            <MapImageBox image={after} frame={l} sdOnly={true} />
           </DifferenceGroup>
           {terrainOverlay ? (
             <ImageBox

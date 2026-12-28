@@ -31,7 +31,9 @@ export interface MapImageRenderer {
 
 /**
  * Rendering a map grows broodmap's WebAssembly memory to a few times the file's size, and it never
- * shrinks. After rendering a file larger than this, the renderer's worker is replaced.
+ * shrinks. After rendering a file larger than this, the renderer's worker is replaced. While it's
+ * rendering tiles of the file it's kept until it's done with them, since a new one would have to read
+ * the file and load its art again for every tile.
  */
 const RESTART_AFTER_FILE_BYTES = 16 * 1024 * 1024
 /** How long a render may take before the renderer is ended and the render taken as failed. */
@@ -58,7 +60,14 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
  * and when idle.
  */
 export class WorkerMapImageRenderer implements MapImageRenderer {
-  private worker: { worker: Worker; installPath: string } | undefined
+  private worker:
+    | {
+        worker: Worker
+        installPath: string
+        /** The hash of the file past `RESTART_AFTER_FILE_BYTES` it's rendering tiles of, if any. */
+        largeFileHash?: string
+      }
+    | undefined
   private readonly queue: RenderJob[] = []
   private current: { id: number; job: RenderJob; worker: Worker; timer: NodeJS.Timeout } | undefined
   private nextId = 0
@@ -103,6 +112,9 @@ export class WorkerMapImageRenderer implements MapImageRenderer {
     }
 
     clearTimeout(this.idleTimer)
+    if (this.worker?.largeFileHash && this.worker.largeFileHash !== job.request.hash) {
+      this.stopWorker()
+    }
     const worker = this.ensureWorker(job.installPath)
     const id = this.nextId++
     const timer = setTimeout(() => {
@@ -134,7 +146,12 @@ export class WorkerMapImageRenderer implements MapImageRenderer {
       bgra: response.bgra,
     })
     if (response.fileSize > RESTART_AFTER_FILE_BYTES) {
-      this.stopWorker()
+      const { request } = current.job
+      if ('tile' in request && this.worker) {
+        this.worker.largeFileHash = request.hash
+      } else {
+        this.stopWorker()
+      }
     }
     this.pump()
   }
