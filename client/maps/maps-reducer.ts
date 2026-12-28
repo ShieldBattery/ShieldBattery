@@ -13,11 +13,10 @@ export interface MapsState {
   libraryMapIds: Set<SbMapId>
   /** A map of map ID -> the time it was last retrieved. */
   lastRetrieved: Map<SbMapId, number>
-  /**
-   * A map of an id from a map page's URL -> the map it names, or null if it names none. Kept for the
-   * session, so an id is only ever looked up once.
-   */
+  /** A map of an id from a map page's URL -> the map it names, or null if it names none. */
   pageLookups: Map<MapPageId, MapPageLookup | null>
+  /** A map of an id from a map page's URL -> the time it was last looked up. */
+  pageLookupsRetrieved: Map<MapPageId, number>
 }
 
 const DEFAULT_STATE: Immutable<MapsState> = {
@@ -26,6 +25,7 @@ const DEFAULT_STATE: Immutable<MapsState> = {
   libraryMapIds: new Set(),
   lastRetrieved: new Map(),
   pageLookups: new Map(),
+  pageLookupsRetrieved: new Map(),
 }
 
 /**
@@ -77,9 +77,10 @@ export default immerKeyedReducer(DEFAULT_STATE, {
     updateLibraryMapIds(state, maps, libraryMapIds)
   },
 
-  ['@maps/lookUpMapPageIds'](state, { payload: { lookups } }) {
+  ['@maps/lookUpMapPageIds'](state, { payload: { lookups }, system: { monotonicTime } }) {
     for (const [id, lookup] of lookups) {
       state.pageLookups.set(id, lookup)
+      state.pageLookupsRetrieved.set(id, monotonicTime)
     }
   },
 

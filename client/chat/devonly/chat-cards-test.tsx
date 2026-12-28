@@ -826,7 +826,7 @@ const MAP_CARD_MAP = makeMapInfo(ECLIPSE_HASH, 'Eclipse')
 
 type MapScenario = { label: string } & Omit<
   React.ComponentProps<typeof MapLinkCardContent>,
-  'onClick' | 'onPlay'
+  'onClick' | 'onPreview' | 'onPlay'
 >
 
 const MAP_SCENARIOS: MapScenario[] = [
@@ -846,11 +846,11 @@ const MAP_SCENARIOS: MapScenario[] = [
   },
   { label: 'Publisher only', map: MAP_CARD_MAP, isLobbyHost: false },
   {
-    label: 'Unlisted UMS map with nobody to name',
+    label: 'Unlisted EUD map with nobody to name',
     map: {
       ...MAP_CARD_MAP,
       kind: 'ums',
-      mapData: { ...MAP_CARD_MAP.mapData, umsSlots: 6 },
+      mapData: { ...MAP_CARD_MAP.mapData, umsSlots: 6, isEud: true },
       publishedBy: undefined,
       publishedAt: undefined,
       visibility: MapVisibility.Unlisted,
@@ -875,7 +875,7 @@ function MapRow({ scenario: { label, ...props } }: { scenario: MapScenario }) {
   return (
     <Cell>
       <RowLabel>{label}</RowLabel>
-      <MapLinkCardContent {...props} onClick={() => {}} onPlay={() => {}} />
+      <MapLinkCardContent {...props} onClick={() => {}} onPreview={() => {}} onPlay={() => {}} />
     </Cell>
   )
 }

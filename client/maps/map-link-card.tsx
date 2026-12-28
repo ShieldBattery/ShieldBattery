@@ -37,7 +37,7 @@ import { push } from '../navigation/routing'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
 import { bodySmall, singleLine, titleLarge } from '../styles/typography'
 import { ConnectedUsername } from '../users/connected-username'
-import { batchLoadMissingMapInfo, batchLookUpMapPageId } from './action-creators'
+import { batchGetMapInfo, batchLookUpMapPageId, openMapPreviewDialog } from './action-creators'
 import { MapPageLookup } from './actions'
 import { VerifiedMakerIcon } from './map-byline'
 import { useMapHostAction } from './map-host-action'
@@ -241,11 +241,33 @@ function MapMakerLine({
   }
 }
 
+const PreviewTooltip = styled(CardTooltip)`
+  align-self: center;
+  flex-shrink: 0;
+`
+
+/** Opens the map's image in the preview dialog, without also opening the map's page. */
+function PreviewAction({ onPreview }: { onPreview: () => void }) {
+  const { t } = useTranslation()
+  const label = t('maps.thumbnail.showMapPreview', 'Show map preview')
+  return (
+    <PreviewTooltip text={label} position='top'>
+      <BackdropCardAction
+        ariaLabel={label}
+        onClick={onPreview}
+        testName='map-link-card-preview-button'>
+        <MaterialIcon icon='zoom_in' size={18} />
+      </BackdropCardAction>
+    </PreviewTooltip>
+  )
+}
+
 /** Returns the card's line of facts: how the map is played, its player count, size and tileset. */
 export function mapLinkFacts(map: ReadonlyDeep<MapInfoJson>, t: TFunction): string {
   const isUms = map.kind === 'ums'
   return [
     isUms ? t('maps.catalog.lensUms', 'UMS') : t('maps.catalog.lensMelee', 'Melee'),
+    ...(isUms && map.mapData.isEud ? [t('maps.page.eud', 'EUD')] : []),
     t('maps.catalog.players', {
       defaultValue: '{{count}} players',
       defaultValue_one: '{{count}} player',
@@ -269,6 +291,7 @@ export function MapLinkCardContent({
   credit,
   isLobbyHost,
   onClick,
+  onPreview,
   onPlay,
 }: {
   map: ReadonlyDeep<MapInfoJson> | undefined
@@ -281,6 +304,8 @@ export function MapLinkCardContent({
   isLobbyHost: boolean
   /** Opens the map's page. */
   onClick: () => void
+  /** Shows the map's image up close. */
+  onPreview: () => void
   /** Hosts a lobby with the map, or switches the viewer's lobby to it. */
   onPlay: () => void
 }) {
@@ -304,6 +329,7 @@ export function MapLinkCardContent({
             <BackdropCardMetaText text={t('maps.page.unlisted', 'Unlisted')} />
           ) : null}
         </BackdropCardMeta>
+        {map.image256Url ? <PreviewAction onPreview={onPreview} /> : null}
         <BackdropCardAction onClick={onPlay} testName='map-link-card-play-button'>
           <MaterialIcon icon={isLobbyHost ? 'swap_horiz' : 'add'} size={18} />
           {isLobbyHost
@@ -330,8 +356,10 @@ export function MapLinkCardContent({
  * shows the same file of the map the page would.
  *
  * Message text is sender-controlled, so what a link costs is bounded by batching: every link on
- * screen shares one lookup of what the links name, then one request for the maps that aren't loaded
- * yet. What an id names (including nothing) is remembered, and a loaded map is shown as it is.
+ * screen shares one lookup of what the links name, then one request for the maps' info. What's
+ * already stored is shown at once, and requested again on mount if it's no longer recent: which file
+ * is a map's current one can change, and the card hosts the file it shows. An id that names no map
+ * is remembered for the session.
  *
  * A link that names no map, or a map that can't be loaded, renders nothing: the inline link in the
  * message text still works, and shrinking away is safe (only growth breaks the message list's
@@ -351,17 +379,17 @@ export function MapLinkCard({ target }: { target: MapPageTarget }) {
   )
   const isIdLoadedFile = useAppSelector(s => s.maps.byId.has(id as SbMapId))
   const linked = resolveLinkedMapFile(target, { idLookup, fileLookup, isIdLoadedFile })
-  const needsLookup = linked === undefined
+  // A loaded file's own id is shown without a lookup
+  const usesLookup = linked === undefined || linked?.lookup !== undefined
 
   const shownFileId = linked?.fileId
   const map = useAppSelector(s => (shownFileId ? s.maps.byId.get(shownFileId) : undefined))
-  const needsMap = shownFileId !== undefined && map === undefined
 
   const linkKey = `${id}|${paramFileId ?? ''}`
   const [unavailableLink, setUnavailableLink] = useState<string>()
 
   useEffect(() => {
-    if (!needsLookup) {
+    if (!usesLookup) {
       return undefined
     }
 
@@ -378,16 +406,16 @@ export function MapLinkCard({ target }: { target: MapPageTarget }) {
     return () => {
       canceled = true
     }
-  }, [dispatch, client, id, paramFileId, linkKey, needsLookup])
+  }, [dispatch, client, id, paramFileId, linkKey, usesLookup])
 
   useEffect(() => {
-    if (!needsMap || !shownFileId) {
+    if (!shownFileId) {
       return undefined
     }
 
     let canceled = false
     dispatch(
-      batchLoadMissingMapInfo(shownFileId, () => {
+      batchGetMapInfo(shownFileId, () => {
         if (!canceled) {
           setUnavailableLink(linkKey)
         }
@@ -396,7 +424,7 @@ export function MapLinkCard({ target }: { target: MapPageTarget }) {
     return () => {
       canceled = true
     }
-  }, [dispatch, shownFileId, linkKey, needsMap])
+  }, [dispatch, shownFileId, linkKey])
 
   if (linked === null || unavailableLink === linkKey) {
     return null
@@ -414,6 +442,11 @@ export function MapLinkCard({ target }: { target: MapPageTarget }) {
           urlForMap(id, map?.name, target.subPage, linked?.isFromParam ? linked.fileId : undefined),
         )
       }
+      onPreview={() => {
+        if (map) {
+          dispatch(openMapPreviewDialog(map.id))
+        }
+      }}
       onPlay={() => {
         if (map) {
           play(map.id)

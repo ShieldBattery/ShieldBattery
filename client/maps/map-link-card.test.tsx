@@ -305,6 +305,82 @@ describe('client/maps/map-link-card/MapLinkCard', () => {
     expect(lookupRequests).toHaveLength(1)
   })
 
+  describe('once what is stored about a link is no longer recent', () => {
+    const NEW_FILE = fileId(3)
+    let now: number
+
+    beforeEach(() => {
+      now = 1000
+      vi.spyOn(window.performance, 'now').mockImplementation(() => now)
+    })
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+
+    async function showThenChangeCurrentFile() {
+      addServerMap(FAMILY, CURRENT_FILE)
+      const store = renderCards([makeTarget()])
+      await waitFor(() => expect(cards()).toHaveLength(1))
+      cleanup()
+      addServerMap(FAMILY, NEW_FILE, { files: [CURRENT_FILE, NEW_FILE] })
+      return store
+    }
+
+    test("mounting the card again moves it to the map's new current file", async () => {
+      const store = await showThenChangeCurrentFile()
+
+      now += 30 * 1000
+      renderCards([makeTarget()], store)
+      await settle()
+      expect(screen.getByText(`Map ${CURRENT_FILE}`)).toBeTruthy()
+      expect(lookupRequests).toHaveLength(1)
+      cleanup()
+
+      now += 31 * 1000
+      renderCards([makeTarget()], store)
+      // What was known is shown until the answer arrives
+      expect(screen.getByText(`Map ${CURRENT_FILE}`)).toBeTruthy()
+      await waitFor(() => expect(screen.getByText(`Map ${NEW_FILE}`)).toBeTruthy())
+      expect(lookupRequests).toHaveLength(2)
+    })
+
+    test("a changed map's info is updated", async () => {
+      addServerMap(FAMILY, CURRENT_FILE)
+      const store = renderCards([makeTarget()])
+      await waitFor(() => expect(cards()).toHaveLength(1))
+      cleanup()
+
+      serverMaps.set(CURRENT_FILE, makeMap(CURRENT_FILE, { name: 'Renamed' }))
+      now += 61 * 1000
+      renderCards([makeTarget()], store)
+      await waitFor(() => expect(screen.getByText('Renamed')).toBeTruthy())
+    })
+
+    test('the card stays when neither request succeeds', async () => {
+      const store = await showThenChangeCurrentFile()
+
+      now += 61 * 1000
+      failLookups = true
+      fetchJsonMock.mockRejectedValue(new TypeError('Failed to fetch'))
+      renderCards([makeTarget()], store)
+      await settle()
+      expect(lookupRequests).toHaveLength(2)
+      expect(screen.getByText(`Map ${CURRENT_FILE}`)).toBeTruthy()
+    })
+
+    test('an id that names no map is still not looked up again', async () => {
+      const store = renderCards([makeTarget({ id: UNKNOWN_ID })])
+      await waitFor(() => expect(screen.getByTestId('container').childElementCount).toBe(0))
+      cleanup()
+
+      now += 24 * 60 * 60 * 1000
+      renderCards([makeTarget({ id: UNKNOWN_ID })], store)
+      await settle()
+      expect(lookupRequests).toHaveLength(1)
+    })
+  })
+
   test('links on one page share their requests, none of them over the limit', async () => {
     const count = 45
     const targets = Array.from({ length: count }, (_, i) => {
@@ -334,6 +410,7 @@ describe('client/maps/map-link-card/MapLinkCardContent', () => {
           map={makeMap(CURRENT_FILE)}
           isLobbyHost={false}
           onClick={() => {}}
+          onPreview={() => {}}
           onPlay={() => {}}
           {...props}
         />
@@ -350,14 +427,16 @@ describe('client/maps/map-link-card/MapLinkCardContent', () => {
     expect(container.textContent).not.toContain('Unlisted')
   })
 
-  test('a UMS map counts its UMS slots', () => {
-    const { container } = renderContent({
-      map: makeMap(CURRENT_FILE, {
-        kind: 'ums',
-        mapData: { ...FightingSpirit.mapData, umsSlots: 6 },
-      }),
-    })
+  test('a UMS map counts its UMS slots, and says when it uses EUDs', () => {
+    const mapData = { ...FightingSpirit.mapData, umsSlots: 6 }
+    let { container } = renderContent({ map: makeMap(CURRENT_FILE, { kind: 'ums', mapData }) })
     expect(container.textContent).toContain('UMS · 6 players')
+    cleanup()
+
+    container = renderContent({
+      map: makeMap(CURRENT_FILE, { kind: 'ums', mapData: { ...mapData, isEud: true } }),
+    }).container
+    expect(container.textContent).toContain('UMS · EUD · 6 players')
   })
 
   test('says when the map is unlisted', () => {
@@ -395,6 +474,21 @@ describe('client/maps/map-link-card/MapLinkCardContent', () => {
     button.click()
     expect(onPlay).toHaveBeenCalledTimes(1)
     expect(onClick).not.toHaveBeenCalled()
+  })
+
+  test("previewing the map's image does not also open its page", () => {
+    const onClick = vi.fn()
+    const onPreview = vi.fn()
+    renderContent({ onClick, onPreview })
+
+    screen.getByTestId('map-link-card-preview-button').click()
+    expect(onPreview).toHaveBeenCalledTimes(1)
+    expect(onClick).not.toHaveBeenCalled()
+  })
+
+  test('a map with no image has nothing to preview', () => {
+    renderContent({ map: makeMap(CURRENT_FILE, { image256Url: undefined }) })
+    expect(screen.queryByTestId('map-link-card-preview-button')).toBeNull()
   })
 
   test('offers to switch the lobby the viewer is hosting', () => {

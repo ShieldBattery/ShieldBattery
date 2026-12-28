@@ -172,6 +172,9 @@ export function updateMap(
   })
 }
 
+/** How long a map's info, or what a map page's id names, is used before it's requested again. */
+const MAP_CACHE_MILLIS = 60 * 1000
+
 /** The most maps the server takes in one `maps/batch-info` request. */
 const MAX_BATCH_MAP_REQUESTS = 40
 
@@ -193,9 +196,11 @@ const mapsBatchRequester = new MicrotaskBatchRequester<SbMapId>(
 
 /**
  * Queues a request to the server for map information, if necessary. This will batch multiple
- * requests that happen close together into one request to the server.
+ * requests that happen close together into one request to the server. Calls `onUnavailable` if that
+ * leaves nothing to show: the map couldn't be loaded or the server doesn't have it, and no older
+ * info about it is stored.
  */
-export function batchGetMapInfo(mapId: SbMapId, maxCacheAgeMillis = 60000): ThunkAction {
+export function batchGetMapInfo(mapId: SbMapId, onUnavailable?: () => void): ThunkAction {
   return (dispatch, getState) => {
     const {
       maps: { byId, lastRetrieved },
@@ -204,28 +209,20 @@ export function batchGetMapInfo(mapId: SbMapId, maxCacheAgeMillis = 60000): Thun
     if (
       !byId.has(mapId) ||
       !lastRetrieved.has(mapId) ||
-      window.performance.now() - lastRetrieved.get(mapId)! > maxCacheAgeMillis
+      window.performance.now() - lastRetrieved.get(mapId)! > MAP_CACHE_MILLIS
     ) {
-      mapsBatchRequester.request(dispatch, mapId)
+      mapsBatchRequester.request(
+        dispatch,
+        mapId,
+        onUnavailable
+          ? () => {
+              if (!getState().maps.byId.has(mapId)) {
+                onUnavailable()
+              }
+            }
+          : undefined,
+      )
     }
-  }
-}
-
-/**
- * Requests a map's info for something that has nothing to show without it, batched like
- * {@link batchGetMapInfo}. Does nothing if it's already loaded, however long ago that was. Calls
- * `onUnavailable` if the map couldn't be loaded, or the server doesn't have it.
- */
-export function batchLoadMissingMapInfo(mapId: SbMapId, onUnavailable: () => void): ThunkAction {
-  return (dispatch, getState) => {
-    if (getState().maps.byId.has(mapId)) {
-      return
-    }
-    mapsBatchRequester.request(dispatch, mapId, () => {
-      if (!getState().maps.byId.has(mapId)) {
-        onUnavailable()
-      }
-    })
   }
 }
 
@@ -298,9 +295,10 @@ function createMapPageLookupRequester(client: Client): MicrotaskBatchRequester<M
 const mapPageLookupRequesters = new WeakMap<Client, MicrotaskBatchRequester<MapPageId>>()
 
 /**
- * Looks up which map an id from a map page's URL names, unless that's already known. Lookups that
- * happen close together are batched into one request. Calls `onError` if the lookup failed, which
- * an id that names no map doesn't count as.
+ * Looks up which map an id from a map page's URL names, unless that was done recently. An id that
+ * named no map is never looked up again. Lookups that happen close together are batched into one
+ * request. Calls `onError` if the lookup failed and no older one is stored. Naming no map doesn't
+ * count as a failure.
  */
 export function batchLookUpMapPageId(
   client: Client,
@@ -308,7 +306,12 @@ export function batchLookUpMapPageId(
   onError: () => void,
 ): ThunkAction {
   return (dispatch, getState) => {
-    if (getState().maps.pageLookups.has(id)) {
+    const { pageLookups, pageLookupsRetrieved } = getState().maps
+    const known = pageLookups.get(id)
+    if (
+      known === null ||
+      (known && window.performance.now() - pageLookupsRetrieved.get(id)! <= MAP_CACHE_MILLIS)
+    ) {
       return
     }
 
