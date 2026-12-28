@@ -3,8 +3,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { WorkerMapImageRenderer } from './map-renderer-client'
 import { RenderRequest } from './messages'
 
-const { workers, fileSizes } = vi.hoisted(() => ({
+const { workers, requests, fileSizes } = vi.hoisted(() => ({
   workers: [] as Array<{ terminated: boolean }>,
+  requests: [] as RenderRequest[],
   fileSizes: new Map<string, number>(),
 }))
 
@@ -17,7 +18,9 @@ vi.mock('node:worker_threads', () => ({
       workers.push(this)
     }
 
-    postMessage({ id, hash }: RenderRequest) {
+    postMessage(request: RenderRequest) {
+      requests.push(request)
+      const { id, hash } = request
       queueMicrotask(() => {
         this.emit('message', {
           id,
@@ -36,6 +39,7 @@ vi.mock('node:worker_threads', () => ({
 }))
 
 const SMALL = 'a'.repeat(64)
+const OTHER_SMALL = 'd'.repeat(64)
 const LARGE = 'b'.repeat(64)
 const OTHER_LARGE = 'c'.repeat(64)
 
@@ -45,7 +49,9 @@ describe('app/map-library/worker/map-renderer-client/WorkerMapImageRenderer', ()
   beforeEach(() => {
     vi.useFakeTimers()
     workers.length = 0
+    requests.length = 0
     fileSizes.set(SMALL, 100 * 1024)
+    fileSizes.set(OTHER_SMALL, 100 * 1024)
     fileSizes.set(LARGE, 60 * 1024 * 1024)
     fileSizes.set(OTHER_LARGE, 60 * 1024 * 1024)
     renderer = new WorkerMapImageRenderer()
@@ -76,6 +82,20 @@ describe('app/map-library/worker/map-renderer-client/WorkerMapImageRenderer', ()
     expect(workers.map(w => w.terminated)).toEqual([true, false])
     await renderWhole(SMALL)
     expect(workers.map(w => w.terminated)).toEqual([true, true, false])
+  })
+
+  test('renders the queued tiles of the loaded map before switching to another map', async () => {
+    await Promise.all([
+      renderTile(SMALL, 0),
+      renderTile(OTHER_SMALL, 0),
+      renderWhole(SMALL),
+      renderTile(SMALL, 1),
+      renderTile(OTHER_SMALL, 1),
+      renderTile(SMALL, 2),
+    ])
+    expect(
+      requests.map(r => ('tile' in r ? `${r.hash[0]}${r.tile.x}` : `${r.hash[0]} whole`)),
+    ).toEqual(['a0', 'a1', 'a2', 'd0', 'd1', 'a whole'])
   })
 
   test('ends the worker once idle after the tiles of a very large map', async () => {
