@@ -10,6 +10,7 @@ import { DispatchFunction } from '../dispatch-registry'
 export class MicrotaskBatchRequester<IdType, ErrorType = unknown> {
   private inQueue = new Set<IdType>()
   private inProgress = new Set<IdType>()
+  private onFinished = new Map<IdType, Array<() => void>>()
   private processing = false
 
   /**
@@ -37,8 +38,21 @@ export class MicrotaskBatchRequester<IdType, ErrorType = unknown> {
    * on the next microtask.
    *
    * If the item already has a request in flight, this request will be discarded.
+   *
+   * @param onFinished called once the request the item is part of has finished, whether or not it
+   *   succeeded. Anything a successful request stores is stored by then, so a caller can tell an
+   *   item that couldn't be loaded by it still being missing
    */
-  request(dispatch: DispatchFunction<ReduxAction>, id: IdType) {
+  request(dispatch: DispatchFunction<ReduxAction>, id: IdType, onFinished?: () => void) {
+    if (onFinished) {
+      const callbacks = this.onFinished.get(id)
+      if (callbacks) {
+        callbacks.push(onFinished)
+      } else {
+        this.onFinished.set(id, [onFinished])
+      }
+    }
+
     if (this.inProgress.has(id)) {
       return
     }
@@ -64,14 +78,25 @@ export class MicrotaskBatchRequester<IdType, ErrorType = unknown> {
           const toRequest = items.slice(0, this.maxBatchSize)
           items = items.slice(this.maxBatchSize)
 
-          promises.push(this.makeRequest(dispatch, toRequest))
+          const finish = () => this.finish(toRequest)
+          promises.push(this.makeRequest(dispatch, toRequest).then(finish, finish))
         } while (items.length)
 
         await Promise.allSettled(promises)
       }
     } finally {
-      this.inProgress.clear()
+      this.finish(Array.from(this.inProgress))
       this.processing = false
+    }
+  }
+
+  /** Lets `items` be requested again, and tells whoever was waiting for their request. */
+  private finish(items: ReadonlyArray<IdType>) {
+    for (const id of items) {
+      this.inProgress.delete(id)
+      const callbacks = this.onFinished.get(id)
+      this.onFinished.delete(id)
+      callbacks?.forEach(callback => callback())
     }
   }
 }

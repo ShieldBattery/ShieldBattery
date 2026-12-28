@@ -35,7 +35,7 @@ use crate::maps::families::owners_graphql::{notify_file_move, notify_ownership_r
 use crate::maps::families::tags_graphql::{
     MapTag, can_edit_tags, family_tags, viewer_locked_tag_ids,
 };
-use crate::maps::families::{resolve_family_id, resolve_map_page_id};
+use crate::maps::families::{resolve_family_id, resolve_map_page_id, resolve_map_page_ids};
 use crate::maps::features_graphql::family_featured_weeks;
 use crate::maps::search::MapSearchRepo;
 use crate::maps::similarity::{self, SimilarFile};
@@ -46,6 +46,9 @@ use crate::users::{CurrentUser, SbUser, SbUserId};
 
 /// The most reports or history entries one page may hold.
 const MAX_PAGE: i32 = 100;
+
+/// The most ids `mapFamilyLookups` takes at once.
+const MAX_PAGE_ID_LOOKUPS: usize = 40;
 
 /// A family as stored.
 #[derive(Debug, Clone)]
@@ -735,6 +738,38 @@ impl MapFamiliesQuery {
             family,
             file_id: resolved.file_id,
         }))
+    }
+
+    /// Looks up the maps that several ids from map page URLs name, each one the way `mapFamily`
+    /// does. Ids that name no map are left out, and the lookups come back in no particular order.
+    /// Takes at most 40 ids.
+    async fn map_family_lookups(
+        &self,
+        ctx: &Context<'_>,
+        ids: Vec<Uuid>,
+    ) -> Result<Vec<MapFamilyLookup>> {
+        if ids.len() > MAX_PAGE_ID_LOOKUPS {
+            return Err(graphql_error(
+                "BAD_REQUEST",
+                format!("at most {MAX_PAGE_ID_LOOKUPS} ids can be looked up at once"),
+            ));
+        }
+        let db = ctx.data::<MapSearchRepo>()?.db();
+        let resolved = resolve_map_page_ids(db, &ids).await?;
+        let families = ctx
+            .data::<DataLoader<MapFamilyLoader>>()?
+            .load_many(resolved.values().map(|r| r.family_id))
+            .await?;
+        Ok(resolved
+            .into_iter()
+            .filter_map(|(requested_id, r)| {
+                Some(MapFamilyLookup {
+                    requested_id,
+                    family: families.get(&r.family_id)?.clone(),
+                    file_id: r.file_id,
+                })
+            })
+            .collect())
     }
 
     /// The listed files of other maps whose terrain is at least 90% similar to a file's, the most

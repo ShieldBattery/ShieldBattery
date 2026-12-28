@@ -2466,6 +2466,9 @@
       "unlistedCantBeRecommended": "不公开列出的版本无法设为推荐",
       "viewRecommendedOne": "查看推荐版本"
     },
+    "linkCard": {
+      "title": "地图"
+    },
     "local": {
       "cantBeUsed": "无法使用地图：{{reason}}",
       "checking": "检查中…",

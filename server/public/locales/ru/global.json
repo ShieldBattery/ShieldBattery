@@ -2631,6 +2631,9 @@
       "unlistedCantBeRecommended": "Версии с доступом по ссылке нельзя сделать рекомендуемыми",
       "viewRecommendedOne": "К рекомендуемой версии"
     },
+    "linkCard": {
+      "title": "Карта"
+    },
     "local": {
       "cantBeUsed": "Карту нельзя использовать: {{reason}}",
       "checking": "Проверка…",

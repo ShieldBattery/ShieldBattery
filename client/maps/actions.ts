@@ -1,4 +1,5 @@
 import { GetGamesResponse } from '../../common/games/games'
+import { MapPageId } from '../../common/map-url'
 import {
   GetBatchMapInfoResponse,
   MapInfoJson,
@@ -7,12 +8,15 @@ import {
   UpdateMapServerRequest,
 } from '../../common/maps'
 import { SbUser } from '../../common/users/sb-user'
+import { SbUserId } from '../../common/users/sb-user-id'
+import { MapOwnerKind } from '../gql/graphql'
 import { BaseFetchFailure } from '../network/fetch-errors'
 
 export type MapsActions =
   | UploadMap
   | GetBatchMapInfoSuccess
   | GetBatchMapInfoFailure
+  | LookUpMapPageIds
   | AddToFavorites
   | RemoveFromFavorites
   | RemoveFromMyMaps
@@ -46,6 +50,28 @@ export interface GetBatchMapInfoSuccess {
 }
 
 export type GetBatchMapInfoFailure = BaseFetchFailure<'@maps/getBatchMapInfo'>
+
+/** The map that an id from a map page's URL names. */
+export interface MapPageLookup {
+  /** The file the id named, when it was a file's id (or an old id of one) rather than a map's. */
+  fileId?: SbMapId
+  /** The file players get when they pick the map. */
+  currentFileId: SbMapId
+  /** The map's maker, if they have an account. */
+  ownerId?: SbUserId
+  ownerKind?: MapOwnerKind
+  /** The maker's name staff credited the map to, for a maker with no account. */
+  credit?: string
+}
+
+/** The server has said which maps some ids from map pages' URLs name. */
+export interface LookUpMapPageIds {
+  type: '@maps/lookUpMapPageIds'
+  payload: {
+    /** What each id that was asked about names, or null for one that names no map. */
+    lookups: ReadonlyArray<[id: MapPageId, lookup: MapPageLookup | null]>
+  }
+}
 
 export interface AddToFavorites {
   type: '@maps/addToFavorites'

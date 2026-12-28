@@ -1196,6 +1196,24 @@ export type HostGameCollectionMapsQuery = {
   mapCollection: { id: string; maps: { edges: Array<{ node: { id: Types.SbMapId } }> } } | null
 }
 
+export type MapPageLookupsQueryVariables = Exact<{
+  ids: Array<string> | string
+}>
+
+export type MapPageLookupsQuery = {
+  mapFamilyLookups: Array<{
+    id: string
+    file: { id: Types.SbMapId } | null
+    family: {
+      id: string
+      ownerKind: MapOwnerKind | null
+      credit: string | null
+      current: { id: Types.SbMapId }
+      owner: { id: Types.SbUserId } | null
+    }
+  }>
+}
+
 export type AdminMapFeaturesQueryVariables = Exact<{
   after?: string | null | undefined
   first: number
@@ -10409,6 +10427,90 @@ export const HostGameCollectionMapsDocument = {
     },
   ],
 } as unknown as DocumentNode<HostGameCollectionMapsQuery, HostGameCollectionMapsQueryVariables>
+export const MapPageLookupsDocument = {
+  kind: 'Document',
+  definitions: [
+    {
+      kind: 'OperationDefinition',
+      operation: 'query',
+      name: { kind: 'Name', value: 'MapPageLookups' },
+      variableDefinitions: [
+        {
+          kind: 'VariableDefinition',
+          variable: { kind: 'Variable', name: { kind: 'Name', value: 'ids' } },
+          type: {
+            kind: 'NonNullType',
+            type: {
+              kind: 'ListType',
+              type: {
+                kind: 'NonNullType',
+                type: { kind: 'NamedType', name: { kind: 'Name', value: 'UUID' } },
+              },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: 'SelectionSet',
+        selections: [
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'mapFamilyLookups' },
+            arguments: [
+              {
+                kind: 'Argument',
+                name: { kind: 'Name', value: 'ids' },
+                value: { kind: 'Variable', name: { kind: 'Name', value: 'ids' } },
+              },
+            ],
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'file' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'family' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'current' },
+                        selectionSet: {
+                          kind: 'SelectionSet',
+                          selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
+                        },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'owner' },
+                        selectionSet: {
+                          kind: 'SelectionSet',
+                          selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
+                        },
+                      },
+                      { kind: 'Field', name: { kind: 'Name', value: 'ownerKind' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'credit' } },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<MapPageLookupsQuery, MapPageLookupsQueryVariables>
 export const AdminMapFeaturesDocument = {
   kind: 'Document',
   definitions: [

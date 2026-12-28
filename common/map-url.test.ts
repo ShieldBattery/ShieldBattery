@@ -9,6 +9,7 @@ import {
   MapCompareView,
   mapFileIdFromSegment,
   mapIdFromRouteSegment,
+  mapPageFromUrl,
   MapPageSubPage,
   mapSlug,
   urlForMap,
@@ -162,5 +163,66 @@ describe('common/map-url', () => {
     expect(urlForMapCatalog(MapCatalogTab.Discover)).toBe('/maps')
     expect(urlForMapCatalog(MapCatalogTab.Discover, 'lens=ums')).toBe('/maps?lens=ums')
     expect(ALL_MAP_CATALOG_TABS[0]).toBe(MapCatalogTab.Discover)
+  })
+})
+
+describe('common/map-url/mapPageFromUrl', () => {
+  const read = (path: string) => mapPageFromUrl(new URL(path, 'https://shieldbattery.net'))
+  const named = { id: FAMILY_ID, subPage: undefined, fileId: undefined }
+  const id = encodePrettyId(FAMILY_ID)
+  const file = encodePrettyId(MAP_ID)
+
+  test('reads every URL the app builds for a map page', () => {
+    expect(read(urlForMap(FAMILY_ID))).toEqual(named)
+    expect(read(urlForMap(FAMILY_ID, 'Polypoid 1.75'))).toEqual(named)
+    expect(read(urlForMap(FAMILY_ID, '라데온'))).toEqual(named)
+    expect(read(urlForMap(FAMILY_ID, 'Polypoid', MapPageSubPage.Games, MAP_ID))).toEqual({
+      id: FAMILY_ID,
+      subPage: MapPageSubPage.Games,
+      fileId: MAP_ID,
+    })
+  })
+
+  test('reads raw UUIDs, and an id with no slug', () => {
+    expect(read(`/maps/${FAMILY_ID}`)).toEqual(named)
+    expect(read(`/maps/${FAMILY_ID.toUpperCase()}/polypoid`)).toEqual(named)
+    expect(read(`/maps/${id}`)).toEqual(named)
+    expect(read(`/maps/${id}/?file=${MAP_ID}`)).toEqual({ ...named, fileId: MAP_ID })
+  })
+
+  test('ignores the slug, a trailing slash, and what the page would ignore', () => {
+    for (const path of ['_', 'a-stale-name', 'games', 'polypoid/', 'polypoid/stats']) {
+      expect(read(`/maps/${id}/${path}`)).toEqual(named)
+    }
+    expect(read(`/maps/${id}/polypoid?file=polypoid&report=${REPORT_ID}#top`)).toEqual(named)
+  })
+
+  test('reads the sub-page and the file together', () => {
+    expect(read(`/maps/${id}/_/games/?file=${file}`)).toEqual({
+      id: FAMILY_ID,
+      subPage: MapPageSubPage.Games,
+      fileId: MAP_ID,
+    })
+  })
+
+  test('rejects the other pages under /maps', () => {
+    expect(read('/maps')).toBeUndefined()
+    expect(read('/maps/')).toBeUndefined()
+    for (const tab of ALL_MAP_CATALOG_TABS) {
+      expect(read(`/maps/${tab}`)).toBeUndefined()
+    }
+    expect(read(`/maps/${MAP_FAVORITES_SEGMENT}`)).toBeUndefined()
+    expect(read(urlForMapCompare(MAP_ID))).toBeUndefined()
+    expect(read(urlForMapCompare(MAP_ID, OTHER_MAP_ID))).toBeUndefined()
+    expect(read(urlForMapCollection(COLLECTION_ID, 'UMS night'))).toBeUndefined()
+  })
+
+  test('rejects ids that are not one, extra segments, and other paths', () => {
+    expect(read('/maps/polypoid')).toBeUndefined()
+    expect(read(`/maps/${id}x/polypoid`)).toBeUndefined()
+    expect(read(`/maps/${id}/polypoid/games/extra`)).toBeUndefined()
+    expect(read(`/maps/${id}//games`)).toBeUndefined()
+    expect(read(`//maps/${id}`)).toBeUndefined()
+    expect(read(`/games/${id}`)).toBeUndefined()
   })
 })

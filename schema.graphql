@@ -3176,6 +3176,12 @@ type Query {
 	"""
 	mapFamily(id: UUID!): MapFamilyLookup
 	"""
+	Looks up the maps that several ids from map page URLs name, each one the way `mapFamily`
+	does. Ids that name no map are left out, and the lookups come back in no particular order.
+	Takes at most 40 ids.
+	"""
+	mapFamilyLookups(ids: [UUID!]!): [MapFamilyLookup!]!
+	"""
 	The listed files of other maps whose terrain is at least 90% similar to a file's, the most
 	similar first. Only files of the same dimensions can be compared. Only available to users
 	who can manage maps.
