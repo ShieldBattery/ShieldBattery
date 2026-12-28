@@ -36,6 +36,11 @@ export function channelFromMessageLink(href: string): SbChannelId | undefined {
  * (nobody can join one), or for a private channel the viewer isn't in: its info is for members
  * only, and an invite link is how one gets shared. Info lookups go through the batched channel info
  * request, so a page full of channel links costs one request.
+ *
+ * A channel whose info couldn't be loaded renders nothing either: the inline link in the message
+ * text still works. That holds for as long as the card stays mounted, even if the info later lands
+ * in the store through another surface, since growing back into a full card would break the message
+ * list's autoscroll. A remount retries.
  */
 export function ChannelLinkCard({ channelId }: { channelId: SbChannelId }) {
   const { t } = useTranslation()
@@ -46,10 +51,25 @@ export function ChannelLinkCard({ channelId }: { channelId: SbChannelId }) {
   const isDeleted = useAppSelector(s => s.chat.deletedChannels.has(channelId))
   const isWithheld = useAppSelector(s => s.chat.privateChannels.has(channelId))
   const [joining, setJoining] = useState(false)
+  const [unavailableId, setUnavailableId] = useState<SbChannelId>()
 
   useEffect(() => {
-    dispatch(getBatchChannelInfo(channelId))
+    let canceled = false
+    dispatch(
+      getBatchChannelInfo(channelId, () => {
+        if (!canceled) {
+          setUnavailableId(channelId)
+        }
+      }),
+    )
+    return () => {
+      canceled = true
+    }
   }, [dispatch, channelId])
+
+  if (unavailableId === channelId) {
+    return null
+  }
 
   // Server moderators are given a private channel's info without being in it, but the card is for
   // channels the viewer could join from it, so they're treated like anyone else outside it.

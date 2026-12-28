@@ -1,17 +1,27 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import i18next from 'i18next'
 import { initReactI18next } from 'react-i18next'
 import { Provider as ReduxProvider } from 'react-redux'
-import { afterEach, beforeAll, describe, expect, test } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import {
   BasicChannelInfo,
   DEFAULT_CHANNEL_PREFERENCES,
+  GetBatchedChannelInfosResponse,
   makeSbChannelId,
   SbChannelId,
 } from '../../common/chat'
+import { asMockedFunction } from '../../common/testing/mocks'
 import { makeSbUserId } from '../../common/users/sb-user-id'
 import createStore from '../create-store'
+import { fetchJson } from '../network/fetch'
 import { channelFromMessageLink, ChannelLinkCard } from './channel-link-card'
+
+vi.mock('../network/fetch', async importOriginal => ({
+  ...(await importOriginal<typeof import('../network/fetch')>()),
+  fetchJson: vi.fn(),
+}))
+
+const fetchJsonMock = asMockedFunction(fetchJson)
 
 beforeAll(async () => {
   await i18next
@@ -157,6 +167,64 @@ describe('client/chat/channel-link-card', () => {
     test('a private channel the viewer can see but is not in renders nothing', () => {
       renderCard({ info: channelInfo({ private: true }) })
       expect(screen.getByTestId('container').childElementCount).toBe(0)
+    })
+
+    describe('when the channel has to be requested', () => {
+      beforeEach(() => {
+        fetchJsonMock.mockReset()
+      })
+
+      function respondWith(response: Partial<GetBatchedChannelInfosResponse>) {
+        fetchJsonMock.mockResolvedValueOnce({
+          channelInfos: [],
+          detailedChannelInfos: [],
+          joinedChannelInfos: [],
+          deletedChannels: [],
+          privateChannels: [],
+          ...response,
+        })
+      }
+
+      function renderInStore(store = createStore()) {
+        render(
+          <ReduxProvider store={store}>
+            <div data-testid='container'>
+              <ChannelLinkCard channelId={CHANNEL_ID} />
+            </div>
+          </ReduxProvider>,
+        )
+        return store
+      }
+
+      const cardCount = () => screen.getByTestId('container').childElementCount
+
+      test('a placeholder holds its place until the info arrives', async () => {
+        respondWith({
+          channelInfos: [channelInfo()],
+          detailedChannelInfos: [{ id: CHANNEL_ID, userCount: 3 }],
+        })
+        renderInStore()
+        expect(cardCount()).toBe(1)
+        expect(screen.queryByText('#ShieldBattery')).toBeNull()
+
+        await waitFor(() => expect(screen.getByText('#ShieldBattery')).toBeTruthy())
+      })
+
+      test('a failed request renders nothing until the card is mounted again', async () => {
+        fetchJsonMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+        const store = renderInStore()
+        expect(cardCount()).toBe(1)
+        await waitFor(() => expect(cardCount()).toBe(0))
+
+        cleanup()
+        respondWith({
+          channelInfos: [channelInfo()],
+          detailedChannelInfos: [{ id: CHANNEL_ID, userCount: 3 }],
+        })
+        renderInStore(store)
+        await waitFor(() => expect(screen.getByText('#ShieldBattery')).toBeTruthy())
+        expect(fetchJsonMock).toHaveBeenCalledTimes(2)
+      })
     })
   })
 })
