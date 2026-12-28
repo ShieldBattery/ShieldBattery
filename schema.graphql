@@ -3359,6 +3359,11 @@ type RatingHistory {
 }
 
 type RatingHistoryPoint {
+	"""
+	Which of the user's games in this mode this was, counting from 1 across every season.
+	Assigned before downsampling, so gaps in it are games that were left out.
+	"""
+	gameNumber: Int!
 	changeDate: DateTime!
 	"""
 	`None` for games played during placement matches, whose ratings are provisional and

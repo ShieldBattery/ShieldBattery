@@ -6,8 +6,8 @@
 //! - The table has no `season_id`. Seasons are derived by bucketing `change_date` against
 //!   `matchmaking_seasons.start_date`, which the client needs because points restart every
 //!   season and MMR restarts whenever a season sets `reset_mmr`.
-//! - A long-lived account has thousands of games. Sending all of them to draw a chart a few
-//!   hundred pixels wide is waste, so anything past [`MAX_POINTS`] is downsampled.
+//! - A long-lived account has thousands of games. Sending all of them to draw a chart about a
+//!   thousand pixels wide is waste, so anything past [`MAX_POINTS`] is downsampled.
 
 use async_graphql::{Context, Object, Result, SimpleObject};
 use chrono::{DateTime, Utc};
@@ -17,9 +17,9 @@ use sqlx::PgPool;
 use crate::matchmaking::MatchmakingType;
 use crate::users::SbUserId;
 
-/// Point count above which a history is downsampled. Chosen so the common case (most players)
-/// is returned untouched, and the payload stays small enough that pagination is unnecessary.
-const MAX_POINTS: usize = 400;
+/// Point count above which a history is downsampled. Chosen so all but the very longest histories
+/// are returned untouched, and the payload stays small enough that pagination is unnecessary.
+const MAX_POINTS: usize = 2500;
 
 /// Games a player must have completed since their last MMR reset before their rating is
 /// public. Mirrors `NUM_PLACEMENT_MATCHES` in `common/matchmaking.ts`. Ratings earned during
@@ -153,7 +153,9 @@ impl MatchmakingHistoryQuery {
         let total_games = rows.len();
         let points: Vec<RatingHistoryPoint> = rows
             .into_iter()
-            .map(|row| RatingHistoryPoint {
+            .enumerate()
+            .map(|(i, row)| RatingHistoryPoint {
+                game_number: i as i32 + 1,
                 change_date: row.change_date,
                 rating: (row.lifetime_games >= NUM_PLACEMENT_MATCHES).then_some(row.rating),
                 points: row.points.unwrap_or(0.0),
@@ -204,6 +206,9 @@ pub struct UserRankedMode {
 
 #[derive(SimpleObject, Debug, Clone)]
 pub struct RatingHistoryPoint {
+    /// Which of the user's games in this mode this was, counting from 1 across every season.
+    /// Assigned before downsampling, so gaps in it are games that were left out.
+    pub game_number: i32,
     pub change_date: DateTime<Utc>,
     /// `None` for games played during placement matches, whose ratings are provisional and
     /// never sent. Points are public throughout, so a placement game still carries those.
@@ -320,15 +325,21 @@ fn lttb(points: Vec<RatingHistoryPoint>, threshold: usize) -> Vec<RatingHistoryP
         return vec![points[0].clone(), points[points.len() - 1].clone()];
     }
 
-    let x = |p: &RatingHistoryPoint| p.change_date.timestamp() as f64;
+    // Spaced by game rather than by date. People play in bursts, so spacing by date would make a
+    // whole session nearly vertical and pick its points badly for a chart that gives every game
+    // the same width.
     let rated: Vec<usize> = (0..points.len())
         .filter(|&i| points[i].rating.is_some())
         .collect();
     let rating_samples: Vec<(f64, f64)> = rated
         .iter()
-        .map(|&i| (x(&points[i]), points[i].rating.unwrap() as f64))
+        .map(|&i| (i as f64, points[i].rating.unwrap() as f64))
         .collect();
-    let point_samples: Vec<(f64, f64)> = points.iter().map(|p| (x(p), p.points as f64)).collect();
+    let point_samples: Vec<(f64, f64)> = points
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (i as f64, p.points as f64))
+        .collect();
 
     let half = threshold / 2;
     if half < 3 {
@@ -408,6 +419,7 @@ mod tests {
 
     fn point(secs: i64, rating: f32, season_id: i32) -> RatingHistoryPoint {
         RatingHistoryPoint {
+            game_number: (secs / 60) as i32 + 1,
             change_date: DateTime::from_timestamp(secs, 0).unwrap(),
             rating: Some(rating),
             points: rating * 4.0,
@@ -526,6 +538,7 @@ mod tests {
         // spike in one can sit where the other is flat. Both have to survive.
         let mut points: Vec<_> = (0..1_000)
             .map(|i| RatingHistoryPoint {
+                game_number: i + 1,
                 change_date: DateTime::from_timestamp(i as i64 * 60, 0).unwrap(),
                 rating: Some(1500.0),
                 points: 6000.0,
@@ -555,6 +568,7 @@ mod tests {
         // and hides the overshoot this test exists to catch.
         let mut points: Vec<_> = (0..5_000)
             .map(|i| RatingHistoryPoint {
+                game_number: i + 1,
                 change_date: DateTime::from_timestamp(i as i64 * 60, 0).unwrap(),
                 rating: Some(1500.0 + (i % 83) as f32),
                 points: 6000.0 + ((i * 37) % 61) as f32,
@@ -620,6 +634,27 @@ mod tests {
         assert!(!out.is_empty());
         assert!(out.len() <= 100);
         assert!(out.iter().all(|p| p.rating.is_none()));
+    }
+
+    #[test]
+    fn a_long_break_does_not_change_which_games_are_kept() {
+        // The same results played steadily or with a year off in the middle have to thin to the
+        // same games, since the chart spaces them by game either way.
+        let steady: Vec<_> = (0..1_000)
+            .map(|i| point(i as i64 * 60, 1500.0 + ((i * 37) % 97) as f32, 1))
+            .collect();
+        let mut with_break = steady.clone();
+        for p in with_break.iter_mut().skip(300) {
+            p.change_date += chrono::Duration::days(365);
+        }
+
+        let kept = |points| -> Vec<i32> {
+            lttb(points, 100)
+                .iter()
+                .map(|p: &RatingHistoryPoint| p.game_number)
+                .collect()
+        };
+        assert_eq!(kept(steady), kept(with_break));
     }
 
     #[test]

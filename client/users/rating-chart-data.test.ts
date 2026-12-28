@@ -8,13 +8,19 @@ import {
   MatchmakingSeasonJson,
 } from '../../common/matchmaking'
 import {
-  bandOpacity,
-  buildSeasonBands,
+  buildLineSpans,
+  buildSeasonTiers,
+  dateAxisTicks,
+  divisionAtPoint,
+  gameAxisTicks,
+  plotPoints,
+  PlottedPoint,
   pointsForMetric,
   RatingChartPoint,
   RatingChartSeason,
   seasonAxisTicks,
   splitOnDiscontinuity,
+  TIER_STARTS,
   valueExtent,
 } from './rating-chart-data'
 
@@ -40,6 +46,7 @@ function games(
 ): RatingChartPoint[] {
   const seasonStart = START + (seasonId - 1) * SEASON_LENGTH
   return Array.from({ length: count }, (_, i) => ({
+    gameNumber: (seasonId - 1) * 1000 + i + 1,
     changeDate: seasonStart + DAY + (i * (SEASON_LENGTH - 2 * DAY)) / Math.max(count, 1),
     rating: ratingAt(i),
     points: ratingAt(i) * 4,
@@ -109,135 +116,126 @@ describe('splitOnDiscontinuity', () => {
   })
 })
 
-describe('buildSeasonBands', () => {
+describe('buildSeasonTiers', () => {
   const seasons = [season(1, true), season(2, false), season(3, true)]
-  const history = [
+  const allGames = [
     ...games(1, 4, () => 1500),
     ...games(2, 4, () => 1600),
     ...games(3, 4, () => 1700),
   ]
-  const now = START + 3 * SEASON_LENGTH
+  const byDate = plotPoints(allGames, 'points', 'date', seasons)
+  const byGame = plotPoints(allGames, 'points', 'game', seasons)
+  const CHAMPION = TIER_STARTS.indexOf(MatchmakingDivision.Champion)
 
-  test('produces one group per season present in the data', () => {
-    const groups = buildSeasonBands(history, seasons, true, now)
-    expect(groups.map(g => g.seasonId)).toEqual([1, 2, 3])
+  test('has one entry per season played', () => {
+    const ids = (points: PlottedPoint[]) =>
+      buildSeasonTiers(points, seasons, true, 'date').map(s => s.seasonId)
+    expect(ids(byDate)).toEqual([1, 2, 3])
+    expect(
+      ids(
+        plotPoints(
+          games(3, 4, () => 1700),
+          'points',
+          'date',
+          seasons,
+        ),
+      ),
+    ).toEqual([3])
   })
 
-  test('skips seasons the player did not play', () => {
-    const onlyLast = games(3, 4, () => 1700)
-    const groups = buildSeasonBands(onlyLast, seasons, true, now)
-    expect(groups.map(g => g.seasonId)).toEqual([3])
+  test('by date, seasons meet where the next one starts', () => {
+    const [one, two, three] = buildSeasonTiers(byDate, seasons, true, 'date')
+    expect(one.samples[0].x).toBe(byDate[0].x)
+    expect(one.samples.at(-1)!.x).toBe(seasons[1].startDate)
+    expect(two.samples[0].x).toBe(seasons[1].startDate)
+    expect(three.samples.at(-1)!.x).toBe(byDate.at(-1)!.x)
   })
 
-  test('spans tile without gaps, so bands meet at the boundary', () => {
-    const groups = buildSeasonBands(history, seasons, true, now)
-    for (let i = 0; i < groups.length - 1; i++) {
-      expect(groups[i].to).toBe(groups[i + 1].from)
+  test("by game, seasons meet at the next one's first game", () => {
+    const [one, two] = buildSeasonTiers(byGame, seasons, true, 'game')
+    expect(one.samples.map(s => s.x)).toEqual([1, 2, 3, 4, 1001])
+    expect(two.samples[0].x).toBe(1001)
+  })
+
+  test('borders rise through a season and start over in the next', () => {
+    for (const [points, axis] of [
+      [byDate, 'date'],
+      [byGame, 'game'],
+    ] as const) {
+      const [one, two] = buildSeasonTiers(points, seasons, true, axis)
+      const start = one.samples[0].borders[CHAMPION]
+      const end = one.samples.at(-1)!.borders[CHAMPION]
+      expect(end).toBeGreaterThan(start)
+      expect(two.samples[0].borders[CHAMPION]).toBeLessThan(end)
     }
   })
 
-  test('a season still in progress has lower bounds than a completed one', () => {
-    // The reason bands are per-season at all: bounds are `low + bonusPool * factor`, and a
-    // season ten days old has accrued almost none of its pool. Drawing it against a
-    // completed season's bounds would place the player a division or two too low.
-    const tenDaysIn = START + 2 * SEASON_LENGTH + 10 * DAY
-    const groups = buildSeasonBands(history, seasons, true, tenDaysIn)
-    const goldOf = (g: (typeof groups)[number]) =>
-      g.bands.find(b => b.division === MatchmakingDivision.Gold1)!.low
-
-    expect(goldOf(groups[2])).toBeLessThan(goldOf(groups[0]))
+  test('by date, borders stop where a season that was sat out starts', () => {
+    const points = plotPoints(
+      [...games(1, 4, () => 1500), ...games(3, 4, () => 1700)],
+      'points',
+      'date',
+      seasons,
+    )
+    const [one, three] = buildSeasonTiers(points, seasons, true, 'date')
+    expect(one.samples.at(-1)!.x).toBe(seasons[1].startDate)
+    expect(three.samples[0].x).toBe(seasons[2].startDate)
   })
 
-  test('completed seasons of equal length share bounds', () => {
-    const groups = buildSeasonBands(history, seasons, true, now)
-    const goldOf = (g: (typeof groups)[number]) =>
-      g.bands.find(b => b.division === MatchmakingDivision.Gold1)!.low
-    expect(goldOf(groups[0])).toBe(goldOf(groups[1]))
+  test('by date, borders go flat once the bonus pool freezes', () => {
+    const [one] = buildSeasonTiers(byDate, seasons, true, 'date')
+    const [, freeze, end] = one.samples
+    expect(freeze.x).toBe(seasons[1].startDate - MATCHMAKING_BONUS_FREEZE_PERIOD_MS)
+    expect(end.borders).toEqual(freeze.borders)
   })
 
-  describe('end-of-season bonus pool freeze', () => {
-    // The newest season, still live and with its end already scheduled.
-    const end = START + 3 * SEASON_LENGTH
-    const freezeStart = end - MATCHMAKING_BONUS_FREEZE_PERIOD_MS
-    const scheduled = [season(1, true), season(2, false), { ...season(3, true), endDate: end }]
-    const bandsOf = (seasonList: RatingChartSeason[], at: number) =>
-      buildSeasonBands(history, seasonList, true, at)[2].bands
-
-    test('bands stop growing once the freeze starts', () => {
-      expect(bandsOf(scheduled, end - 1)).toEqual(bandsOf(scheduled, freezeStart))
-    })
-
-    test('bands match where players are actually placed', () => {
-      const s3 = scheduled[2]
-      const placementSeason: MatchmakingSeasonJson = {
-        id: makeSeasonId(s3.id),
-        name: s3.name,
-        startDate: s3.startDate,
-        endDate: s3.endDate,
-        resetMmr: s3.resetMmr,
-        divisionTableVersion: s3.divisionTableVersion,
-      }
-      for (const at of [freezeStart, end - 1]) {
-        const expected = getAllDivisionsWithBounds(
-          true,
-          getDivisionContext(new Date(at), placementSeason),
-        ).map(([division, low, high]) => ({ division, low, high }))
-        expect(bandsOf(scheduled, at)).toEqual(expected)
-      }
-    })
-
-    test('a live season with no scheduled end keeps accruing', () => {
-      const champLow = (at: number) =>
-        bandsOf(seasons, at).find(b => b.division === MatchmakingDivision.Champion)!.low
-      expect(champLow(end - 1)).toBeGreaterThan(champLow(freezeStart))
-    })
-  })
-
-  test('solo and team ladders have different bounds', () => {
-    const solo = buildSeasonBands(history, seasons, true, now)
-    const team = buildSeasonBands(history, seasons, false, now)
-    const lowOf = (groups: typeof solo) =>
-      groups[0].bands.find(b => b.division === MatchmakingDivision.Gold1)!.low
-    expect(lowOf(solo)).not.toBe(lowOf(team))
-  })
-
-  test('covers the whole ladder, Bronze through Champion', () => {
-    const groups = buildSeasonBands(history, seasons, true, now)
-    const divisions = groups[0].bands.map(b => b.division)
-    expect(divisions[0]).toBe(MatchmakingDivision.Bronze1)
-    expect(divisions[divisions.length - 1]).toBe(MatchmakingDivision.Champion)
-    // Unrated isn't a band on a chart of played games
-    expect(divisions).not.toContain(MatchmakingDivision.Unrated)
-  })
-
-  test('scales to a long-lived account without collapsing seasons together', () => {
-    // 17 seasons is roughly five years of ladder, which is what a veteran profile hits.
-    const many = Array.from({ length: 17 }, (_, i) => season(i + 1, i % 3 === 0))
-    const longHistory = many.flatMap(s => games(s.id, 40, () => 1500 + s.id * 10))
-    const groups = buildSeasonBands(longHistory, many, true, START + 17 * SEASON_LENGTH)
-
-    expect(groups).toHaveLength(17)
-    expect(new Set(groups.map(g => g.seasonId)).size).toBe(17)
-    for (let i = 0; i < groups.length - 1; i++) {
-      expect(groups[i].to).toBe(groups[i + 1].from)
-      expect(groups[i].from).toBeLessThan(groups[i].to)
+  test('by game, borders are where players were placed at the time', () => {
+    const [one] = buildSeasonTiers(byGame, seasons, true, 'game')
+    const placementSeason: MatchmakingSeasonJson = {
+      ...seasons[0],
+      id: makeSeasonId(1),
+      endDate: seasons[1].startDate,
     }
+    for (const [i, game] of byGame.slice(0, 4).entries()) {
+      const bounds = getAllDivisionsWithBounds(
+        true,
+        getDivisionContext(new Date(game.changeDate), placementSeason),
+      )
+      expect(one.samples[i].borders).toEqual(
+        TIER_STARTS.map(d => bounds.find(([division]) => division === d)![1]),
+      )
+    }
+  })
+
+  test('solo and team ladders have different borders', () => {
+    const at = (solo: boolean) => buildSeasonTiers(byDate, seasons, solo, 'date')[0].samples[0]
+    expect(at(true).borders).not.toEqual(at(false).borders)
+  })
+
+  test('an empty history has no tiers', () => {
+    expect(buildSeasonTiers([], seasons, true, 'date')).toEqual([])
   })
 })
 
-describe('bandOpacity', () => {
-  test('climbs across a tier so same-coloured sub-divisions stay distinguishable', () => {
-    expect(bandOpacity(MatchmakingDivision.Bronze1)).toBeLessThan(
-      bandOpacity(MatchmakingDivision.Bronze2),
-    )
-    expect(bandOpacity(MatchmakingDivision.Bronze2)).toBeLessThan(
-      bandOpacity(MatchmakingDivision.Bronze3),
-    )
+describe('divisionAtPoint', () => {
+  const seasons = [season(1, true), season(2, false)]
+  const pointAt = (day: number, rating: number | null = 1700): RatingChartPoint => ({
+    gameNumber: 1,
+    changeDate: START + day * DAY,
+    rating,
+    points: 6000,
+    seasonId: 1,
   })
 
-  test('is consistent across tiers, so the step reads the same everywhere', () => {
-    expect(bandOpacity(MatchmakingDivision.Silver1)).toBe(bandOpacity(MatchmakingDivision.Gold1))
-    expect(bandOpacity(MatchmakingDivision.Diamond3)).toBe(bandOpacity(MatchmakingDivision.Gold3))
+  test('the same points are worth less later in the season', () => {
+    const early = divisionAtPoint(pointAt(1), seasons, true)!
+    const late = divisionAtPoint(pointAt(100), seasons, true)!
+    const order = Object.values(MatchmakingDivision)
+    expect(order.indexOf(late)).toBeLessThan(order.indexOf(early))
+  })
+
+  test('there is no division during placement matches', () => {
+    expect(divisionAtPoint(pointAt(1, null), seasons, true)).toBeUndefined()
   })
 })
 
@@ -271,8 +269,8 @@ describe('valueExtent', () => {
     // Placement games carry no rating; even if one reaches this unfiltered, it must not
     // register as a bound.
     const withHidden: RatingChartPoint[] = [
-      { changeDate: 0, rating: null, points: 6000, seasonId: 1 },
-      { changeDate: 1, rating: 1600, points: 6400, seasonId: 1 },
+      { gameNumber: 1, changeDate: 0, rating: null, points: 6000, seasonId: 1 },
+      { gameNumber: 2, changeDate: 1, rating: 1600, points: 6400, seasonId: 1 },
     ]
     expect(valueExtent(withHidden, 'rating')).toEqual({ min: 1600, max: 1600 })
   })
@@ -281,6 +279,7 @@ describe('valueExtent', () => {
     // Math.min(...values) throws RangeError somewhere north of ~100k arguments; a veteran's
     // history is well within reach of that, so the implementation must not spread.
     const huge: RatingChartPoint[] = Array.from({ length: 200_000 }, (_, i) => ({
+      gameNumber: i + 1,
       changeDate: i,
       rating: 1500 + (i % 500),
       points: 6000,
@@ -293,30 +292,213 @@ describe('valueExtent', () => {
 
 describe('seasonAxisTicks', () => {
   const seasons = [season(1, true), season(2, false), season(3, true)]
-  const history = [
+  const allGames = [
     ...games(1, 4, () => 1500),
     ...games(2, 4, () => 1600),
     ...games(3, 4, () => 1700),
   ]
 
+  const history = plotPoints(allGames, 'rating', 'date', seasons)
+
   test('one tick per season played, labelled by season', () => {
-    const ticks = seasonAxisTicks(history, seasons)
+    const ticks = seasonAxisTicks(history, seasons, 'date')
     expect(ticks.map(t => t.label)).toEqual(['Season 1', 'Season 2', 'Season 3'])
   })
 
   test('the first tick is clamped to the first game, not the season start', () => {
     // Season 1 began before this player's first game; a tick at the season start would sit
     // off the left edge of the axis.
-    const ticks = seasonAxisTicks(history, seasons)
-    expect(ticks[0].value).toBe(history[0].changeDate)
+    const ticks = seasonAxisTicks(history, seasons, 'date')
+    expect(ticks[0].value).toBe(history[0].x)
+  })
+
+  test('by game, a season sits at its first plotted game', () => {
+    const byGame = plotPoints(allGames, 'rating', 'game', seasons)
+    expect(seasonAxisTicks(byGame, seasons, 'game').map(t => t.value)).toEqual([1, 1001, 2001])
   })
 
   test('ignores seasons with no games', () => {
-    const onlyMiddle = games(2, 4, () => 1600)
-    expect(seasonAxisTicks(onlyMiddle, seasons).map(t => t.label)).toEqual(['Season 2'])
+    const onlyMiddle = plotPoints(
+      games(2, 4, () => 1600),
+      'rating',
+      'date',
+      seasons,
+    )
+    expect(seasonAxisTicks(onlyMiddle, seasons, 'date').map(t => t.label)).toEqual(['Season 2'])
   })
 
   test('an empty history has no ticks', () => {
-    expect(seasonAxisTicks([], seasons)).toEqual([])
+    expect(seasonAxisTicks([], seasons, 'date')).toEqual([])
+  })
+})
+
+describe('plotPoints', () => {
+  const seasons = [season(1, true), season(2, false)]
+
+  /** Games at the given local times, rated 1500, 1510, 1520... */
+  const at = (...times: Date[]): RatingChartPoint[] =>
+    times.map((time, i) => ({
+      gameNumber: 41 + i,
+      changeDate: Number(time),
+      rating: 1500 + i * 10,
+      points: 6000 + i,
+      seasonId: 1,
+    }))
+
+  test('by game, numbering starts at the first game given', () => {
+    const plotted = plotPoints(
+      at(new Date(2025, 0, 5, 20), new Date(2025, 0, 5, 21), new Date(2025, 5, 1)),
+      'rating',
+      'game',
+      seasons,
+    )
+    expect(plotted.map(p => p.x)).toEqual([1, 2, 3])
+  })
+
+  test('by game, hidden placement games still count', () => {
+    const history = games(1, 6, i => 1500 + i).map((p, i) => ({
+      ...p,
+      rating: i < 4 ? null : p.rating,
+    }))
+    expect(plotPoints(history, 'rating', 'game', seasons).map(p => p.x)).toEqual([5, 6])
+  })
+
+  test('by date, a day becomes one point at its last game', () => {
+    const history = at(
+      new Date(2025, 0, 5, 20),
+      new Date(2025, 0, 5, 21),
+      new Date(2025, 0, 5, 22),
+      new Date(2025, 0, 6, 0, 5),
+    )
+    history[1].rating = 1400
+
+    const plotted = plotPoints(history, 'rating', 'date', seasons)
+    expect(plotted.map(p => p.rating)).toEqual([1520, 1530])
+    expect(plotted[0].changeDate).toBe(history[2].changeDate)
+    // A session running past midnight still leaves its days a day apart.
+    expect(plotted.map(p => p.x)).toEqual([
+      Number(new Date(2025, 0, 5, 12)),
+      Number(new Date(2025, 0, 6, 12)),
+    ])
+    expect(plotted.map(p => p.day)).toEqual([
+      { games: 3, low: 1400, high: 1520 },
+      { games: 1, low: 1530, high: 1530 },
+    ])
+  })
+
+  test("by date, a day's count includes hidden placement games but its range does not", () => {
+    const history = at(...[18, 19, 20, 21].map(hour => new Date(2025, 0, 5, hour)))
+    history[0].rating = null
+    history[1].rating = null
+
+    const [day] = plotPoints(history, 'rating', 'date', seasons)
+    expect(day.day).toEqual({ games: 4, low: 1520, high: 1530 })
+  })
+
+  test.each([9, 18])('by date, a season roll at %i:00 splits the day it falls on', hour => {
+    const roll = Number(new Date(2025, 0, 5, hour))
+    const rollingSeasons = [season(1, true), { ...season(2, false), startDate: roll }]
+    const history = at(new Date(2025, 0, 5, hour - 1), new Date(2025, 0, 5, hour + 1))
+    history[1].seasonId = 2
+
+    const plotted = plotPoints(history, 'points', 'date', rollingSeasons)
+    expect(plotted).toHaveLength(2)
+    // Each half stays on its own side of the roll, wherever midday is.
+    expect(plotted[0].x).toBeLessThanOrEqual(roll)
+    expect(plotted[1].x).toBeGreaterThanOrEqual(roll)
+    expect(seasonAxisTicks(plotted, rollingSeasons, 'date')).toHaveLength(2)
+  })
+
+  test('an empty history plots nothing', () => {
+    expect(plotPoints([], 'rating', 'game', seasons)).toEqual([])
+    expect(plotPoints([], 'rating', 'date', seasons)).toEqual([])
+  })
+})
+
+describe('buildLineSpans', () => {
+  const onDays = (...days: Array<[day: number, seasonId?: number]>) =>
+    days.map(([day, seasonId = 1], i) => ({
+      gameNumber: i + 1,
+      changeDate: START + day * DAY,
+      rating: 1500,
+      points: 6000,
+      seasonId,
+      x: START + day * DAY,
+    }))
+  const seasons = [season(1, true), season(2, false)]
+
+  test('a clock change does not shorten a two-week break', () => {
+    const points = onDays([0], [14])
+    points[1].x -= 60 * 60 * 1000
+    expect(buildLineSpans(points, seasons, 'rating', 'date').some(s => s.isBreak)).toBe(true)
+  })
+
+  test('breaks of two weeks or more get a span of their own', () => {
+    const points = onDays([0], [13], [27], [28])
+    expect(buildLineSpans(points, seasons, 'rating', 'date')).toEqual([
+      { from: 0, to: 1, isBreak: false },
+      { from: 1, to: 2, isBreak: true },
+      { from: 2, to: 3, isBreak: false },
+    ])
+  })
+
+  test('a lone day between breaks still gets a span', () => {
+    const points = onDays([0], [20], [40])
+    expect(buildLineSpans(points, seasons, 'rating', 'date').filter(s => !s.isBreak)).toEqual([
+      { from: 0, to: 0, isBreak: false },
+      { from: 1, to: 1, isBreak: false },
+      { from: 2, to: 2, isBreak: false },
+    ])
+  })
+
+  test('by game there are no breaks', () => {
+    const points = plotPoints(onDays([0], [40], [41]), 'rating', 'game', seasons)
+    expect(buildLineSpans(points, seasons, 'rating', 'game')).toEqual([
+      { from: 0, to: 2, isBreak: false },
+    ])
+  })
+
+  test('nothing bridges a season where points restart', () => {
+    const points = onDays([0], [1], [130, 2], [131, 2])
+    expect(buildLineSpans(points, seasons, 'points', 'date')).toEqual([
+      { from: 0, to: 1, isBreak: false },
+      { from: 2, to: 3, isBreak: false },
+    ])
+  })
+
+  test('an empty history has no spans', () => {
+    expect(buildLineSpans([], seasons, 'rating', 'date')).toEqual([])
+  })
+})
+
+describe('dateAxisTicks', () => {
+  test('spaces labels evenly from the first day to the last', () => {
+    expect(dateAxisTicks(START, START + 100 * DAY)).toEqual(
+      [0, 20, 40, 60, 80, 100].map(day => START + day * DAY),
+    )
+  })
+
+  test('never labels the same day twice', () => {
+    expect(dateAxisTicks(START, START + 2 * DAY)).toHaveLength(3)
+    expect(dateAxisTicks(START, START)).toEqual([START])
+  })
+})
+
+describe('gameAxisTicks', () => {
+  test('labels the first game and then round numbers', () => {
+    expect(gameAxisTicks(1, 196)).toEqual([1, 50, 100, 150])
+    expect(gameAxisTicks(1, 6)).toEqual([1, 2, 3, 4, 5, 6])
+  })
+
+  test('skips a round number too close to the first game', () => {
+    expect(gameAxisTicks(48, 240)).toEqual([48, 100, 150, 200])
+  })
+
+  test('handles a single game', () => {
+    expect(gameAxisTicks(1, 1)).toEqual([1])
+  })
+
+  test('stays readable for the longest histories', () => {
+    expect(gameAxisTicks(1, 8000).length).toBeLessThanOrEqual(9)
   })
 })

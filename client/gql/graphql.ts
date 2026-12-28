@@ -3990,7 +3990,13 @@ export type UserRatingHistoryQuery = {
     matchmakingType: Types.MatchmakingType
     totalGames: number
     downsampled: boolean
-    points: Array<{ changeDate: string; rating: number | null; points: number; seasonId: number }>
+    points: Array<{
+      gameNumber: number
+      changeDate: string
+      rating: number | null
+      points: number
+      seasonId: number
+    }>
   }
 }
 
@@ -26476,6 +26482,7 @@ export const UserRatingHistoryDocument = {
                   selectionSet: {
                     kind: 'SelectionSet',
                     selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'gameNumber' } },
                       { kind: 'Field', name: { kind: 'Name', value: 'changeDate' } },
                       { kind: 'Field', name: { kind: 'Name', value: 'rating' } },
                       { kind: 'Field', name: { kind: 'Name', value: 'points' } },
