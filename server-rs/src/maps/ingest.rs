@@ -358,9 +358,9 @@ impl MapIngester {
                 INSERT INTO maps (hash, extension, title, description, width, height, tileset,
                     players_melee, players_ums, lobby_init_data, is_eud, parser_version,
                     image_version, start_locations, ums_content, render_version, render_fallback,
-                    render_failed_version, render_error, family_id)
+                    render_failed_version, render_error, uploaded_by, family_id)
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1, $13, $14, $15, $16,
-                    $17, $18, sb_uuid())
+                    $17, $18, $19, sb_uuid())
                 ON CONFLICT (hash) DO NOTHING
                 RETURNING id as "id: SbMapId", family_id
             "#,
@@ -382,6 +382,7 @@ impl MapIngester {
             render_fallback,
             render_error.as_ref().map(|_| MAP_RENDER_VERSION),
             render_error,
+            uploaded_by as _,
         )
         .fetch_optional(&mut *tx)
         .await
