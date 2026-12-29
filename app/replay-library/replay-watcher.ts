@@ -219,7 +219,7 @@ export class ReplayWatcher {
       this.emitProgress({ phase: 'scanning' })
     }
     // Picks back up a watch that failed; this reconcile's scan covers whatever it missed
-    this.folderWatchers.refresh({ notify: false })
+    await this.folderWatchers.refresh({ notify: false })
 
     const { files, scannedRoots, unreadableDirs } = await this.scanReplayFiles()
 
