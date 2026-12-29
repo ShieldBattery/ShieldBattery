@@ -2584,12 +2584,13 @@ export type MapFamilySetDefaultMutationVariables = Exact<{
 
 export type MapFamilySetDefaultMutation = {
   mapFamilySetDefault: {
+  canManageMaps: boolean
     id: string
     name: string
     defaultSetAt: string | null
     current: { id: Types.SbMapId; name: string }
     defaultMap: { id: Types.SbMapId } | null
-    defaultSetBy: { id: Types.SbUserId; name: string } | null
+    defaultSetBy?: { id: Types.SbUserId; name: string } | null
   }
 }
 
@@ -18974,6 +18975,14 @@ export const MapFamilySetDefaultDocument = {
             name: { kind: 'Name', value: 'mapFamilySetDefault' },
             arguments: [
               {
+        {
+          kind: 'VariableDefinition',
+          variable: { kind: 'Variable', name: { kind: 'Name', value: 'canManageMaps' } },
+          type: {
+            kind: 'NonNullType',
+            type: { kind: 'NamedType', name: { kind: 'Name', value: 'Boolean' } },
+          },
+        },
                 kind: 'Argument',
                 name: { kind: 'Name', value: 'fileId' },
                 value: { kind: 'Variable', name: { kind: 'Name', value: 'fileId' } },
@@ -19016,6 +19025,22 @@ export const MapFamilySetDefaultDocument = {
                   },
                 },
               ],
+                  directives: [
+                    {
+                      kind: 'Directive',
+                      name: { kind: 'Name', value: 'include' },
+                      arguments: [
+                        {
+                          kind: 'Argument',
+                          name: { kind: 'Name', value: 'if' },
+                          value: {
+                            kind: 'Variable',
+                            name: { kind: 'Name', value: 'canManageMaps' },
+                          },
+                        },
+                      ],
+                    },
+                  ],
             },
           },
         ],

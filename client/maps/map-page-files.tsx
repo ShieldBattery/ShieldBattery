@@ -40,7 +40,7 @@ import {
   useFamilyFileLabel,
   visibleFamilyFiles,
 } from './map-family-files'
-import { MapFamilySetDefaultMutation } from './map-make-recommended'
+import { useSetMapDefault } from './map-make-recommended'
 import { errorCode, useIsActiveMapOwner } from './map-owner-actions'
 import { fileChangeErrorText } from './map-publish'
 
@@ -665,7 +665,7 @@ function FileMenu({
   const dispatch = useAppDispatch()
   const snackbarController = useSnackbarController()
   const fileLabel = useFamilyFileLabel(files)
-  const [, setDefault] = useMutation(MapFamilySetDefaultMutation)
+  const setMapDefault = useSetMapDefault()
   const [, unlinkFile] = useMutation(FilesUnlinkMutation)
   const [anchorRef, anchorX, anchorY, refreshAnchorPos] = useRefAnchorPosition('right', 'top')
   const [open, openMenu, closeMenu] = usePopoverController({ refreshAnchorPos })
@@ -681,7 +681,7 @@ function FileMenu({
   }
 
   const makeRecommended = () => {
-    setDefault({ fileId: file.id })
+    setMapDefault(file.id)
       .then(result => {
         if (result.error || !result.data) {
           throw new Error(result.error?.graphQLErrors[0]?.message ?? result.error?.message)
