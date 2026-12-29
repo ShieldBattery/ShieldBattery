@@ -289,10 +289,13 @@ export enum MapPublishBlockedReason {
   EmailUnverified = 'EMAIL_UNVERIFIED',
   /** The file's name is empty once color codes are stripped. */
   EmptyName = 'EMPTY_NAME',
-  /** The file belongs to a map whose owner lets nobody else add files to it. */
-  MapLocked = 'MAP_LOCKED',
   /** The file isn't in the user's library. */
   NotInLibrary = 'NOT_IN_LIBRARY',
+  /**
+   * The file is in a map someone else owns, or, if nobody owns it, one that someone else uploaded
+   * several versions of. Only they can publish its versions.
+   */
+  OthersVersion = 'OTHERS_VERSION',
   /** The user published too many files recently. */
   RateLimited = 'RATE_LIMITED',
   /** The user is restricted from publishing maps. */
@@ -2083,6 +2086,7 @@ export type MapComparePicker_FileFragmentFragment = {
 export type MapComparePicker_FamilyFragmentFragment = {
   id: string
   name: string
+  listed: boolean
   current: { id: Types.SbMapId }
   files: Array<
     { id: Types.SbMapId } & {
@@ -2580,11 +2584,11 @@ export type MapFileImage_FileFragmentFragment = {
 
 export type MapFamilySetDefaultMutationVariables = Exact<{
   fileId: Types.SbMapId
+  canManageMaps: boolean
 }>
 
 export type MapFamilySetDefaultMutation = {
   mapFamilySetDefault: {
-  canManageMaps: boolean
     id: string
     name: string
     defaultSetAt: string | null
@@ -2600,6 +2604,7 @@ export type MapOwner_FamilyOwnerFragmentFragment = {
   ownerSetAt: string | null
   credit: string | null
   filesLocked: boolean
+  canAddFiles: boolean
   owner: { id: Types.SbUserId; name: string } | null
 } & { ' $fragmentName'?: 'MapOwner_FamilyOwnerFragmentFragment' }
 
@@ -2712,7 +2717,6 @@ export type MapFamilySetCreditMutation = {
 export type MapOwnerAddFileLibraryQueryVariables = Exact<{
   after?: string | null | undefined
   first?: number | null | undefined
-  canManageMaps: boolean
 }>
 
 export type MapOwnerAddFileLibraryQuery = {
@@ -2729,12 +2733,13 @@ export type MapOwnerAddFileLibraryQuery = {
           playerCount: number
           publishedAt: string | null
           publisher: { id: Types.SbUserId } | null
-          moderation?: { id: string; delistedKind: MapDelistedKind | null } | null
           family: {
             id: string
             name: string
             listed: boolean
             credit: string | null
+            viewerVersionIds: Array<Types.SbMapId>
+            current: { id: Types.SbMapId }
             owner: { id: Types.SbUserId } | null
             files: Array<{ id: Types.SbMapId }>
           }
@@ -2751,7 +2756,6 @@ export type MapOwnerAddFileLibraryQuery = {
 
 export type MapOwnerAddFileUploadedQueryVariables = Exact<{
   id: Types.SbMapId
-  canManageMaps: boolean
 }>
 
 export type MapOwnerAddFileUploadedQuery = {
@@ -2762,12 +2766,13 @@ export type MapOwnerAddFileUploadedQuery = {
     playerCount: number
     publishedAt: string | null
     publisher: { id: Types.SbUserId } | null
-    moderation?: { id: string; delistedKind: MapDelistedKind | null } | null
     family: {
       id: string
       name: string
       listed: boolean
       credit: string | null
+      viewerVersionIds: Array<Types.SbMapId>
+      current: { id: Types.SbMapId }
       owner: { id: Types.SbUserId } | null
       files: Array<{ id: Types.SbMapId }>
     }
@@ -2788,26 +2793,6 @@ export type MapOwnerAddFileLinkMutation = {
     file: { id: Types.SbMapId; family: { id: string; name: string } }
     family: { id: string; name: string; current: { id: Types.SbMapId } }
     previousFamily: { id: string } | null
-  }
-}
-
-export type MapOwnerAddFilePublishMutationVariables = Exact<{
-  fileId: Types.SbMapId
-  answer: MapPublishAnswerInput
-}>
-
-export type MapOwnerAddFilePublishMutation = {
-  mapPublish: {
-    id: string
-    heldForReview: boolean
-    file: {
-      id: Types.SbMapId
-      listed: boolean
-      publishedAt: string | null
-      publisher: { id: Types.SbUserId; name: string } | null
-      family: { id: string; name: string }
-    }
-    family: { id: string; name: string; current: { id: Types.SbMapId } }
   }
 }
 
@@ -2878,6 +2863,7 @@ export type MapPageFiles_FamilyFragmentFragment = {
   id: string
   name: string
   listed: boolean
+  canAddFiles: boolean
   current: { id: Types.SbMapId; name: string }
   defaultMap: { id: Types.SbMapId } | null
   defaultSetBy?: { id: Types.SbUserId; name: string } | null
@@ -2968,6 +2954,8 @@ export type MapPageFamilyQuery = {
     family: {
       id: string
       name: string
+      listed: boolean
+      viewerVersionIds: Array<Types.SbMapId>
       ownerKind: MapOwnerKind | null
       credit: string | null
       current: { id: Types.SbMapId; kind: MapKind }
@@ -3225,7 +3213,12 @@ export type MapPublish_PreviewFragmentFragment = {
   blockedReason: MapPublishBlockedReason | null
   needsReview: boolean
   canClaim: boolean
-  existingMap: { id: string; name: string } | null
+  existingMap: {
+    id: string
+    name: string
+    listed: boolean
+    owner: { id: Types.SbUserId } | null
+  } | null
   suggestions: Array<
     { id: string } & {
       ' $fragmentRefs'?: {
@@ -5305,6 +5298,7 @@ export const MapComparePicker_FamilyFragmentFragmentDoc = {
         selections: [
           { kind: 'Field', name: { kind: 'Name', value: 'id' } },
           { kind: 'Field', name: { kind: 'Name', value: 'name' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'listed' } },
           {
             kind: 'Field',
             name: { kind: 'Name', value: 'current' },
@@ -5559,6 +5553,7 @@ export const MapCompare_SideFragmentDoc = {
         selections: [
           { kind: 'Field', name: { kind: 'Name', value: 'id' } },
           { kind: 'Field', name: { kind: 'Name', value: 'name' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'listed' } },
           {
             kind: 'Field',
             name: { kind: 'Name', value: 'current' },
@@ -6493,6 +6488,7 @@ export const MapOwner_FamilyOwnerFragmentFragmentDoc = {
           { kind: 'Field', name: { kind: 'Name', value: 'ownerSetAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'credit' } },
           { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'canAddFiles' } },
         ],
       },
     },
@@ -6638,6 +6634,7 @@ export const MapPageFiles_FamilyFragmentFragmentDoc = {
               selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
             },
           },
+          { kind: 'Field', name: { kind: 'Name', value: 'canAddFiles' } },
           {
             kind: 'Field',
             name: { kind: 'Name', value: 'files' },
@@ -7283,6 +7280,15 @@ export const MapPublish_PreviewFragmentFragmentDoc = {
               selections: [
                 { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                 { kind: 'Field', name: { kind: 'Name', value: 'name' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'listed' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'owner' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
+                  },
+                },
               ],
             },
           },
@@ -11074,6 +11080,7 @@ export const AdminMapOwnerClaimGrantDocument = {
           { kind: 'Field', name: { kind: 'Name', value: 'ownerSetAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'credit' } },
           { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'canAddFiles' } },
         ],
       },
     },
@@ -15846,6 +15853,7 @@ export const MapCompareDocument = {
         selections: [
           { kind: 'Field', name: { kind: 'Name', value: 'id' } },
           { kind: 'Field', name: { kind: 'Name', value: 'name' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'listed' } },
           {
             kind: 'Field',
             name: { kind: 'Name', value: 'current' },
@@ -16067,6 +16075,7 @@ export const MapCompareSingleDocument = {
         selections: [
           { kind: 'Field', name: { kind: 'Name', value: 'id' } },
           { kind: 'Field', name: { kind: 'Name', value: 'name' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'listed' } },
           {
             kind: 'Field',
             name: { kind: 'Name', value: 'current' },
@@ -18966,6 +18975,14 @@ export const MapFamilySetDefaultDocument = {
             type: { kind: 'NamedType', name: { kind: 'Name', value: 'SbMapId' } },
           },
         },
+        {
+          kind: 'VariableDefinition',
+          variable: { kind: 'Variable', name: { kind: 'Name', value: 'canManageMaps' } },
+          type: {
+            kind: 'NonNullType',
+            type: { kind: 'NamedType', name: { kind: 'Name', value: 'Boolean' } },
+          },
+        },
       ],
       selectionSet: {
         kind: 'SelectionSet',
@@ -18975,14 +18992,6 @@ export const MapFamilySetDefaultDocument = {
             name: { kind: 'Name', value: 'mapFamilySetDefault' },
             arguments: [
               {
-        {
-          kind: 'VariableDefinition',
-          variable: { kind: 'Variable', name: { kind: 'Name', value: 'canManageMaps' } },
-          type: {
-            kind: 'NonNullType',
-            type: { kind: 'NamedType', name: { kind: 'Name', value: 'Boolean' } },
-          },
-        },
                 kind: 'Argument',
                 name: { kind: 'Name', value: 'fileId' },
                 value: { kind: 'Variable', name: { kind: 'Name', value: 'fileId' } },
@@ -19016,15 +19025,6 @@ export const MapFamilySetDefaultDocument = {
                 {
                   kind: 'Field',
                   name: { kind: 'Name', value: 'defaultSetBy' },
-                  selectionSet: {
-                    kind: 'SelectionSet',
-                    selections: [
-                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
-                      { kind: 'Field', name: { kind: 'Name', value: 'name' } },
-                    ],
-                  },
-                },
-              ],
                   directives: [
                     {
                       kind: 'Directive',
@@ -19041,6 +19041,15 @@ export const MapFamilySetDefaultDocument = {
                       ],
                     },
                   ],
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'name' } },
+                    ],
+                  },
+                },
+              ],
             },
           },
         ],
@@ -19149,6 +19158,7 @@ export const MapOwnerClaimDocument = {
           { kind: 'Field', name: { kind: 'Name', value: 'ownerSetAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'credit' } },
           { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'canAddFiles' } },
         ],
       },
     },
@@ -19221,6 +19231,7 @@ export const MapOwnerRelinquishDocument = {
           { kind: 'Field', name: { kind: 'Name', value: 'ownerSetAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'credit' } },
           { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'canAddFiles' } },
         ],
       },
     },
@@ -19439,6 +19450,7 @@ export const MapFamilyRemoveOwnerDocument = {
           { kind: 'Field', name: { kind: 'Name', value: 'ownerSetAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'credit' } },
           { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'canAddFiles' } },
         ],
       },
     },
@@ -19522,6 +19534,7 @@ export const MapOwnerEditFamilyDocument = {
           { kind: 'Field', name: { kind: 'Name', value: 'ownerSetAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'credit' } },
           { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'canAddFiles' } },
         ],
       },
     },
@@ -19607,6 +19620,7 @@ export const MapFamilySetOwnerDocument = {
           { kind: 'Field', name: { kind: 'Name', value: 'ownerSetAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'credit' } },
           { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'canAddFiles' } },
         ],
       },
     },
@@ -19689,6 +19703,7 @@ export const MapFamilySetCreditDocument = {
           { kind: 'Field', name: { kind: 'Name', value: 'ownerSetAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'credit' } },
           { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'canAddFiles' } },
         ],
       },
     },
@@ -19711,14 +19726,6 @@ export const MapOwnerAddFileLibraryDocument = {
           kind: 'VariableDefinition',
           variable: { kind: 'Variable', name: { kind: 'Name', value: 'first' } },
           type: { kind: 'NamedType', name: { kind: 'Name', value: 'Int' } },
-        },
-        {
-          kind: 'VariableDefinition',
-          variable: { kind: 'Variable', name: { kind: 'Name', value: 'canManageMaps' } },
-          type: {
-            kind: 'NonNullType',
-            type: { kind: 'NamedType', name: { kind: 'Name', value: 'Boolean' } },
-          },
         },
       ],
       selectionSet: {
@@ -19800,36 +19807,6 @@ export const MapOwnerAddFileLibraryDocument = {
                                   },
                                   {
                                     kind: 'Field',
-                                    name: { kind: 'Name', value: 'moderation' },
-                                    directives: [
-                                      {
-                                        kind: 'Directive',
-                                        name: { kind: 'Name', value: 'include' },
-                                        arguments: [
-                                          {
-                                            kind: 'Argument',
-                                            name: { kind: 'Name', value: 'if' },
-                                            value: {
-                                              kind: 'Variable',
-                                              name: { kind: 'Name', value: 'canManageMaps' },
-                                            },
-                                          },
-                                        ],
-                                      },
-                                    ],
-                                    selectionSet: {
-                                      kind: 'SelectionSet',
-                                      selections: [
-                                        { kind: 'Field', name: { kind: 'Name', value: 'id' } },
-                                        {
-                                          kind: 'Field',
-                                          name: { kind: 'Name', value: 'delistedKind' },
-                                        },
-                                      ],
-                                    },
-                                  },
-                                  {
-                                    kind: 'Field',
                                     name: { kind: 'Name', value: 'family' },
                                     selectionSet: {
                                       kind: 'SelectionSet',
@@ -19838,6 +19815,19 @@ export const MapOwnerAddFileLibraryDocument = {
                                         { kind: 'Field', name: { kind: 'Name', value: 'name' } },
                                         { kind: 'Field', name: { kind: 'Name', value: 'listed' } },
                                         { kind: 'Field', name: { kind: 'Name', value: 'credit' } },
+                                        {
+                                          kind: 'Field',
+                                          name: { kind: 'Name', value: 'current' },
+                                          selectionSet: {
+                                            kind: 'SelectionSet',
+                                            selections: [
+                                              {
+                                                kind: 'Field',
+                                                name: { kind: 'Name', value: 'id' },
+                                              },
+                                            ],
+                                          },
+                                        },
                                         {
                                           kind: 'Field',
                                           name: { kind: 'Name', value: 'owner' },
@@ -19863,6 +19853,10 @@ export const MapOwnerAddFileLibraryDocument = {
                                               },
                                             ],
                                           },
+                                        },
+                                        {
+                                          kind: 'Field',
+                                          name: { kind: 'Name', value: 'viewerVersionIds' },
                                         },
                                       ],
                                     },
@@ -19951,14 +19945,6 @@ export const MapOwnerAddFileUploadedDocument = {
             type: { kind: 'NamedType', name: { kind: 'Name', value: 'SbMapId' } },
           },
         },
-        {
-          kind: 'VariableDefinition',
-          variable: { kind: 'Variable', name: { kind: 'Name', value: 'canManageMaps' } },
-          type: {
-            kind: 'NonNullType',
-            type: { kind: 'NamedType', name: { kind: 'Name', value: 'Boolean' } },
-          },
-        },
       ],
       selectionSet: {
         kind: 'SelectionSet',
@@ -19991,33 +19977,6 @@ export const MapOwnerAddFileUploadedDocument = {
                 },
                 {
                   kind: 'Field',
-                  name: { kind: 'Name', value: 'moderation' },
-                  directives: [
-                    {
-                      kind: 'Directive',
-                      name: { kind: 'Name', value: 'include' },
-                      arguments: [
-                        {
-                          kind: 'Argument',
-                          name: { kind: 'Name', value: 'if' },
-                          value: {
-                            kind: 'Variable',
-                            name: { kind: 'Name', value: 'canManageMaps' },
-                          },
-                        },
-                      ],
-                    },
-                  ],
-                  selectionSet: {
-                    kind: 'SelectionSet',
-                    selections: [
-                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
-                      { kind: 'Field', name: { kind: 'Name', value: 'delistedKind' } },
-                    ],
-                  },
-                },
-                {
-                  kind: 'Field',
                   name: { kind: 'Name', value: 'family' },
                   selectionSet: {
                     kind: 'SelectionSet',
@@ -20026,6 +19985,14 @@ export const MapOwnerAddFileUploadedDocument = {
                       { kind: 'Field', name: { kind: 'Name', value: 'name' } },
                       { kind: 'Field', name: { kind: 'Name', value: 'listed' } },
                       { kind: 'Field', name: { kind: 'Name', value: 'credit' } },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'current' },
+                        selectionSet: {
+                          kind: 'SelectionSet',
+                          selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
+                        },
+                      },
                       {
                         kind: 'Field',
                         name: { kind: 'Name', value: 'owner' },
@@ -20042,6 +20009,7 @@ export const MapOwnerAddFileUploadedDocument = {
                           selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
                         },
                       },
+                      { kind: 'Field', name: { kind: 'Name', value: 'viewerVersionIds' } },
                     ],
                   },
                 },
@@ -20204,118 +20172,6 @@ export const MapOwnerAddFileLinkDocument = {
     },
   ],
 } as unknown as DocumentNode<MapOwnerAddFileLinkMutation, MapOwnerAddFileLinkMutationVariables>
-export const MapOwnerAddFilePublishDocument = {
-  kind: 'Document',
-  definitions: [
-    {
-      kind: 'OperationDefinition',
-      operation: 'mutation',
-      name: { kind: 'Name', value: 'MapOwnerAddFilePublish' },
-      variableDefinitions: [
-        {
-          kind: 'VariableDefinition',
-          variable: { kind: 'Variable', name: { kind: 'Name', value: 'fileId' } },
-          type: {
-            kind: 'NonNullType',
-            type: { kind: 'NamedType', name: { kind: 'Name', value: 'SbMapId' } },
-          },
-        },
-        {
-          kind: 'VariableDefinition',
-          variable: { kind: 'Variable', name: { kind: 'Name', value: 'answer' } },
-          type: {
-            kind: 'NonNullType',
-            type: { kind: 'NamedType', name: { kind: 'Name', value: 'MapPublishAnswerInput' } },
-          },
-        },
-      ],
-      selectionSet: {
-        kind: 'SelectionSet',
-        selections: [
-          {
-            kind: 'Field',
-            name: { kind: 'Name', value: 'mapPublish' },
-            arguments: [
-              {
-                kind: 'Argument',
-                name: { kind: 'Name', value: 'fileId' },
-                value: { kind: 'Variable', name: { kind: 'Name', value: 'fileId' } },
-              },
-              {
-                kind: 'Argument',
-                name: { kind: 'Name', value: 'answer' },
-                value: { kind: 'Variable', name: { kind: 'Name', value: 'answer' } },
-              },
-            ],
-            selectionSet: {
-              kind: 'SelectionSet',
-              selections: [
-                { kind: 'Field', name: { kind: 'Name', value: 'id' } },
-                { kind: 'Field', name: { kind: 'Name', value: 'heldForReview' } },
-                {
-                  kind: 'Field',
-                  name: { kind: 'Name', value: 'file' },
-                  selectionSet: {
-                    kind: 'SelectionSet',
-                    selections: [
-                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
-                      { kind: 'Field', name: { kind: 'Name', value: 'listed' } },
-                      { kind: 'Field', name: { kind: 'Name', value: 'publishedAt' } },
-                      {
-                        kind: 'Field',
-                        name: { kind: 'Name', value: 'publisher' },
-                        selectionSet: {
-                          kind: 'SelectionSet',
-                          selections: [
-                            { kind: 'Field', name: { kind: 'Name', value: 'id' } },
-                            { kind: 'Field', name: { kind: 'Name', value: 'name' } },
-                          ],
-                        },
-                      },
-                      {
-                        kind: 'Field',
-                        name: { kind: 'Name', value: 'family' },
-                        selectionSet: {
-                          kind: 'SelectionSet',
-                          selections: [
-                            { kind: 'Field', name: { kind: 'Name', value: 'id' } },
-                            { kind: 'Field', name: { kind: 'Name', value: 'name' } },
-                          ],
-                        },
-                      },
-                    ],
-                  },
-                },
-                {
-                  kind: 'Field',
-                  name: { kind: 'Name', value: 'family' },
-                  selectionSet: {
-                    kind: 'SelectionSet',
-                    selections: [
-                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
-                      { kind: 'Field', name: { kind: 'Name', value: 'name' } },
-                      {
-                        kind: 'Field',
-                        name: { kind: 'Name', value: 'current' },
-                        selectionSet: {
-                          kind: 'SelectionSet',
-                          selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
-                        },
-                      },
-                    ],
-                  },
-                },
-              ],
-            },
-          },
-        ],
-      },
-    },
-  ],
-} as unknown as DocumentNode<
-  MapOwnerAddFilePublishMutation,
-  MapOwnerAddFilePublishMutationVariables
->
 export const MapLiveGamesDocument = {
   kind: 'Document',
   definitions: [
@@ -20921,6 +20777,7 @@ export const MapPageFamilyDocument = {
                     selections: [
                       { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                       { kind: 'Field', name: { kind: 'Name', value: 'name' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'listed' } },
                       {
                         kind: 'Field',
                         name: { kind: 'Name', value: 'current' },
@@ -20940,6 +20797,7 @@ export const MapPageFamilyDocument = {
                           selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
                         },
                       },
+                      { kind: 'Field', name: { kind: 'Name', value: 'viewerVersionIds' } },
                       {
                         kind: 'Field',
                         name: { kind: 'Name', value: 'owner' },
@@ -21160,6 +21018,7 @@ export const MapPageFamilyDocument = {
               selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
             },
           },
+          { kind: 'Field', name: { kind: 'Name', value: 'canAddFiles' } },
           {
             kind: 'Field',
             name: { kind: 'Name', value: 'files' },
@@ -22580,6 +22439,15 @@ export const MapPublishPreviewDocument = {
               selections: [
                 { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                 { kind: 'Field', name: { kind: 'Name', value: 'name' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'listed' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'owner' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
+                  },
+                },
               ],
             },
           },

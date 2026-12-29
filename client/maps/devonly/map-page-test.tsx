@@ -479,7 +479,7 @@ function sameNameFiles(idSuffix: string, name: string): Scenario {
         id: makeSbMapId(`00000000-0000-4000-8000-00000000f2${idSuffix}`),
         listed: false,
         gamesTotal: 0,
-        seenDaysAgo: 40,
+        seenDaysAgo: 400,
       },
     ],
     matchups: {},
@@ -603,6 +603,11 @@ function fixtureExchange(scenario: Scenario, viewer: ViewerId): Exchange {
     switch (getOperationName(operation.query)) {
       case 'MapPageFamily': {
         const { id, name, listed, firstSeenAt, stats, weeklyActivity, file } = scenario.map as any
+        // The unlisted files are the viewer's own uploads
+        const viewerVersionIds =
+          viewer === 'loggedOut'
+            ? []
+            : [scenario.map, ...(scenario.extraFiles ?? [])].filter(f => !f.listed).map(f => f.id)
         return {
           mapFamily: {
             id: operation.variables?.id,
@@ -622,6 +627,12 @@ function fixtureExchange(scenario: Scenario, viewer: ViewerId): Exchange {
                   viewer === 'maker' ||
                   viewer === 'makerPublisher' ||
                   (listed && !maker.owner)),
+              canAddFiles:
+                isStaff ||
+                viewer === 'maker' ||
+                viewer === 'makerPublisher' ||
+                (!maker.owner && viewerVersionIds.length > 0),
+              viewerVersionIds,
               defaultMap: null,
               featuredWeeks: [],
               ...(isStaff ? { defaultSetBy: null } : {}),

@@ -2513,11 +2513,15 @@
     },
     "files": {
       "compare": "Compare",
+      "compareWithNewest": "Compare with newest version",
       "compareWithRecommended": "Compare with recommended version",
       "fileActions": "Version actions",
       "games_one": "{{formattedCount}} game",
       "games_other": "{{formattedCount}} games",
       "makeRecommended": "Set as recommended",
+      "newest": "Newest",
+      "newestTooltip": "The version this map's link opens",
+      "notNewest": "Not the newest version",
       "notRecommended": "Not the recommended version",
       "recommended": "Recommended",
       "recommendedChanged": "Recommended version is now {{fileName}}",
@@ -2528,6 +2532,7 @@
       "showFewer": "Show fewer",
       "title": "Versions",
       "unlistedCantBeRecommended": "Unlisted versions can't be recommended",
+      "viewNewestOne": "View newest version",
       "viewRecommendedOne": "View recommended version"
     },
     "linkCard": {
@@ -2570,12 +2575,9 @@
       "useFile": "Use {{name}}"
     },
     "owner": {
-      "addedNotRecommended": "Added to {{mapName}}, but couldn't set it as recommended",
-      "addedRecommended": "Added to {{mapName}} as the recommended version",
       "addFile": "Add",
       "addFileMenuItem": "Add version",
       "addFileTitle": "Add a version to {{mapName}}",
-      "addHeldForReview": "Sent to staff for review. It will be added to {{mapName}} once approved.",
       "adding": "Adding…",
       "alreadyOwner": "You're already this map's maker.",
       "cannotBeMelee": "This map only works as a UMS map.",
@@ -2603,7 +2605,6 @@
       "othersCanAdd": "Other users can add versions",
       "ownerSetNotification": "Staff set you as the maker of <1>{{name}}</1>.",
       "ownershipRemovedNotification": "You are no longer credited as the maker of <2>{{name}}</2>.",
-      "publishAndAdd": "Publish and add",
       "publishedElsewhere": "This version is already published in {{mapName}}.",
       "publishedGroup": "Published",
       "rateLimited": "You've claimed too many maps recently. Try again later.",
@@ -2616,6 +2617,7 @@
       "sendClaim": "Send claim",
       "settingsTitle": "Settings",
       "unpublishedGroup": "Unlisted",
+      "uploadedByOther": "Someone else uploaded this version first, so you can't add it to this map.",
       "uploadFile": "Upload file"
     },
     "page": {
@@ -2680,6 +2682,7 @@
       "typicalLength": "{{length}} typical",
       "unlisted": "Unlisted",
       "unlistedNotice": "Only people with the link can see this map.",
+      "unlistedVersionNotice": "Only people with the link can see this version.",
       "updateError": "Couldn't update the map",
       "useInLobbyError": "Couldn't switch the lobby map. It may not support your current lobby settings.",
       "useInMyLobby": "Use in lobby",
@@ -2741,6 +2744,7 @@
       "notSuggested": "That map is no longer a suggested match for this version.",
       "notSure": "Not sure",
       "oneSuggestion": "This looks like a version of <1>{{mapName}}</1>. Is it?",
+      "othersVersion": "Only the person who made this map's versions can publish them.",
       "ownedMap": "Your map",
       "ownedOption": "Add to one of your maps",
       "ownPage": "<0>{{fileName}}</0> will be published with its own map page.",

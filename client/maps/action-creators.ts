@@ -501,7 +501,11 @@ export function openMapOwnerEditDialog(initData: { familyId: string }) {
 }
 
 /** Opens the dialog that adds a file to a map the current user owns. */
-export function openMapOwnerAddFileDialog(initData: { familyId: string; mapName: string }) {
+export function openMapOwnerAddFileDialog(initData: {
+  familyId: string
+  mapName: string
+  isMaker: boolean
+}) {
   return openDialog({ type: DialogType.MapOwnerAddFile, initData })
 }
 

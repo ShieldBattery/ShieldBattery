@@ -2460,10 +2460,14 @@
     },
     "files": {
       "compare": "比较",
+      "compareWithNewest": "与最新版本比较",
       "compareWithRecommended": "与推荐版本比较",
       "fileActions": "版本操作",
       "games_other": "{{formattedCount}} 场游戏",
       "makeRecommended": "设为推荐",
+      "newest": "最新",
+      "newestTooltip": "通过此地图的链接打开的版本",
+      "notNewest": "不是最新版本",
       "notRecommended": "不是推荐版本",
       "recommended": "推荐",
       "recommendedChanged": "现在的推荐版本是 {{fileName}}",
@@ -2473,6 +2477,7 @@
       "showFewer": "收起",
       "title": "版本",
       "unlistedCantBeRecommended": "不公开列出的版本无法设为推荐",
+      "viewNewestOne": "查看最新版本",
       "viewRecommendedOne": "查看推荐版本"
     },
     "linkCard": {
@@ -2514,12 +2519,9 @@
       "useFile": "使用 {{name}}"
     },
     "owner": {
-      "addedNotRecommended": "已添加到 {{mapName}}，但无法设为推荐版本",
-      "addedRecommended": "已作为推荐版本添加到 {{mapName}}",
       "addFile": "添加",
       "addFileMenuItem": "添加版本",
       "addFileTitle": "向 {{mapName}} 添加版本",
-      "addHeldForReview": "已提交给工作人员审核，通过后会添加到 {{mapName}}。",
       "adding": "正在添加…",
       "alreadyOwner": "您已经是此地图的作者。",
       "cannotBeMelee": "此地图只能作为 UMS 地图使用。",
@@ -2547,7 +2549,6 @@
       "othersCanAdd": "其他用户可以添加版本",
       "ownerSetNotification": "工作人员已将您设为 <1>{{name}}</1> 的作者。",
       "ownershipRemovedNotification": "您已不再被列为 <2>{{name}}</2> 的作者。",
-      "publishAndAdd": "发布并添加",
       "publishedElsewhere": "此版本已在 {{mapName}} 中发布。",
       "publishedGroup": "已发布",
       "rateLimited": "您最近认领的地图过多，请稍后再试。",
@@ -2560,6 +2561,7 @@
       "sendClaim": "提交申请",
       "settingsTitle": "设置",
       "unpublishedGroup": "不公开列出",
+      "uploadedByOther": "其他用户已先上传了此版本，因此您无法将其添加到此地图。",
       "uploadFile": "上传文件"
     },
     "page": {
@@ -2620,6 +2622,7 @@
       "typicalLength": "通常 {{length}}",
       "unlisted": "不公开列出",
       "unlistedNotice": "只有拥有链接的人才能看到此地图。",
+      "unlistedVersionNotice": "只有拥有链接的人才能看到此版本。",
       "updateError": "无法更新地图",
       "useInLobbyError": "无法更换房间地图。它可能不适合房间当前的设置。",
       "useInMyLobby": "用于房间",
@@ -2677,6 +2680,7 @@
       "notSuggested": "该地图已不再推荐给此版本。",
       "notSure": "不确定",
       "oneSuggestion": "这看起来是 <1>{{mapName}}</1> 的版本，对吗？",
+      "othersVersion": "只有制作此地图各版本的人才能发布它们。",
       "ownedMap": "您的地图",
       "ownedOption": "添加到您的某张地图",
       "ownPage": "<0>{{fileName}}</0> 将以独立的地图页面发布。",

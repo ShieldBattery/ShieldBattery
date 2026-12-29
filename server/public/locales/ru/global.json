@@ -2619,6 +2619,7 @@
     },
     "files": {
       "compare": "Сравнить",
+      "compareWithNewest": "Сравнить с новейшей версией",
       "compareWithRecommended": "Сравнить с рекомендуемой версией",
       "fileActions": "Действия с версией",
       "games_one": "{{formattedCount}} игра",
@@ -2626,6 +2627,9 @@
       "games_many": "{{formattedCount}} игр",
       "games_other": "{{formattedCount}} игры",
       "makeRecommended": "Сделать рекомендуемой",
+      "newest": "Новейшая",
+      "newestTooltip": "Версия, которая открывается по ссылке на эту карту",
+      "notNewest": "Не новейшая версия",
       "notRecommended": "Не рекомендуемая версия",
       "recommended": "Рекомендуемая",
       "recommendedChanged": "Теперь рекомендуется версия {{fileName}}",
@@ -2638,6 +2642,7 @@
       "showFewer": "Свернуть",
       "title": "Версии",
       "unlistedCantBeRecommended": "Версии с доступом по ссылке нельзя сделать рекомендуемыми",
+      "viewNewestOne": "К новейшей версии",
       "viewRecommendedOne": "К рекомендуемой версии"
     },
     "linkCard": {
@@ -2682,12 +2687,9 @@
       "useFile": "Выбрать {{name}}"
     },
     "owner": {
-      "addedNotRecommended": "Добавлено к карте {{mapName}}, но сделать версию рекомендуемой не удалось",
-      "addedRecommended": "Добавлено к карте {{mapName}} как рекомендуемая версия",
       "addFile": "Добавить",
       "addFileMenuItem": "Добавить версию",
       "addFileTitle": "Добавить версию к карте {{mapName}}",
-      "addHeldForReview": "Отправлено администрации на проверку. После одобрения версия добавится к карте {{mapName}}.",
       "adding": "Добавление…",
       "alreadyOwner": "Вы уже автор этой карты.",
       "cannotBeMelee": "Эта карта работает только как UMS.",
@@ -2715,7 +2717,6 @@
       "othersCanAdd": "Другие пользователи могут добавлять версии",
       "ownerSetNotification": "Администрация назначила Вас автором карты <1>{{name}}</1>.",
       "ownershipRemovedNotification": "Вы больше не указаны как автор карты <2>{{name}}</2>.",
-      "publishAndAdd": "Опубликовать и добавить",
       "publishedElsewhere": "Эта версия уже опубликована в карте {{mapName}}.",
       "publishedGroup": "Опубликованные",
       "rateLimited": "Вы слишком часто заявляли об авторстве карт. Попробуйте позже.",
@@ -2728,6 +2729,7 @@
       "sendClaim": "Отправить заявку",
       "settingsTitle": "Настройки",
       "unpublishedGroup": "Доступ по ссылке",
+      "uploadedByOther": "Эту версию раньше загрузил кто-то другой, поэтому Вы не можете добавить её к этой карте.",
       "uploadFile": "Загрузить файл"
     },
     "page": {
@@ -2800,6 +2802,7 @@
       "typicalLength": "обычно {{length}}",
       "unlisted": "Доступ по ссылке",
       "unlistedNotice": "Эту карту видят только те, у кого есть ссылка.",
+      "unlistedVersionNotice": "Эту версию видят только те, у кого есть ссылка.",
       "updateError": "Не удалось обновить карту",
       "useInLobbyError": "Не удалось сменить карту в Вашем лобби. Возможно, она не подходит под текущие настройки лобби.",
       "useInMyLobby": "Выбрать для лобби",
@@ -2869,6 +2872,7 @@
       "notSuggested": "Эта карта больше не предлагается для этой версии.",
       "notSure": "Не уверен",
       "oneSuggestion": "Похоже, это версия карты <1>{{mapName}}</1>. Так ли это?",
+      "othersVersion": "Опубликовать версии этой карты может только тот, кто их сделал.",
       "ownedMap": "Ваша карта",
       "ownedOption": "Добавить к одной из Ваших карт",
       "ownPage": "<0>{{fileName}}</0> будет опубликована с собственной страницей.",

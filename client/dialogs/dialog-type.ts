@@ -540,10 +540,12 @@ type MapUploadConfirmDialogPayload = BaseDialogPayload<
 type MapOwnerAddFileDialogPayload = BaseDialogPayload<
   typeof DialogType.MapOwnerAddFile,
   {
-    /** The map the viewer owns, to add files to. */
+    /** The map to add files to. */
     familyId: string
     /** The map's name. */
     mapName: string
+    /** Whether the viewer is the map's maker. */
+    isMaker: boolean
   }
 >
 

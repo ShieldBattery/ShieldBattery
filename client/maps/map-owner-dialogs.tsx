@@ -12,18 +12,14 @@ import { useHasAnyPermission } from '../admin/admin-permissions'
 import { useSelfUser } from '../auth/auth-utils'
 import { CommonDialogProps } from '../dialogs/common-dialog-props'
 import { graphql, useFragment } from '../gql'
-import {
-  MapDelistedKind,
-  MapOwnerAddFileLibraryQuery,
-  MapOwnerKind,
-  MapPublishAnswerKind,
-} from '../gql/graphql'
+import { MapOwnerAddFileLibraryQuery, MapOwnerKind } from '../gql/graphql'
 import { dateTimeFormat, useFormat } from '../i18n/locale-formats'
 import { LoadErrorRow } from '../lists/load-error-row'
 import { OutlinedButton, TextButton } from '../material/button'
 import { Dialog } from '../material/dialog'
 import { EllipsizedText } from '../material/ellipsized-text'
 import { TextField } from '../material/text-field'
+import { push } from '../navigation/routing'
 import { isFetchError } from '../network/fetch-errors'
 import { LoadingDotsArea } from '../progress/dots'
 import { useAppDispatch } from '../redux-hooks'
@@ -40,9 +36,9 @@ import { findUserByName } from '../users/action-creators'
 import { ConnectedUsername } from '../users/connected-username'
 import { UserSearchField } from '../users/user-search-field'
 import { mapUploadErrorMessage } from './action-creators'
-import { AddFileFacts, addFileUnavailableText, joinedMessage, planAddFile } from './map-add-file'
+import { AddFileFacts, AddFileRole, addFileUnavailableText, planAddFile } from './map-add-file'
+import { urlForMapFile } from './map-family-files'
 import { MapFileImage } from './map-image'
-import { MakeRecommendedCheckBox, useMakeRecommended } from './map-make-recommended'
 import {
   claimErrorText,
   errorCode,
@@ -510,7 +506,7 @@ export function MapOwnerEditDialog({ familyId, onCancel }: MapOwnerEditDialogPro
  * join another map needs (see {@link planAddFile}).
  */
 const AddFileLibraryQuery = graphql(/* GraphQL */ `
-  query MapOwnerAddFileLibrary($after: String, $first: Int, $canManageMaps: Boolean!) {
+  query MapOwnerAddFileLibrary($after: String, $first: Int) {
     currentUser {
       id
       mapLibrary(everyFile: true, sort: NEWEST, after: $after, first: $first) {
@@ -529,21 +525,21 @@ const AddFileLibraryQuery = graphql(/* GraphQL */ `
             publisher {
               id
             }
-            moderation @include(if: $canManageMaps) {
-              id
-              delistedKind
-            }
             family {
               id
               name
               listed
               credit
+              current {
+                id
+              }
               owner {
                 id
               }
               files {
                 id
               }
+              viewerVersionIds
             }
             file {
               id
@@ -560,7 +556,7 @@ const AddFileLibraryQuery = graphql(/* GraphQL */ `
 
 /** A file the viewer just uploaded, selected as {@link AddFileLibraryQuery} selects its files. */
 const AddFileUploadedQuery = graphql(/* GraphQL */ `
-  query MapOwnerAddFileUploaded($id: SbMapId!, $canManageMaps: Boolean!) {
+  query MapOwnerAddFileUploaded($id: SbMapId!) {
     map(id: $id) {
       id
       name
@@ -570,21 +566,21 @@ const AddFileUploadedQuery = graphql(/* GraphQL */ `
       publisher {
         id
       }
-      moderation @include(if: $canManageMaps) {
-        id
-        delistedKind
-      }
       family {
         id
         name
         listed
         credit
+        current {
+          id
+        }
         owner {
           id
         }
         files {
           id
         }
+        viewerVersionIds
       }
       file {
         id
@@ -616,36 +612,6 @@ const AddFileLinkMutation = graphql(/* GraphQL */ `
       }
       previousFamily {
         id
-      }
-    }
-  }
-`)
-
-/** Selects what the views of the file show about its listing, so they update from the result. */
-const AddFilePublishMutation = graphql(/* GraphQL */ `
-  mutation MapOwnerAddFilePublish($fileId: SbMapId!, $answer: MapPublishAnswerInput!) {
-    mapPublish(fileId: $fileId, answer: $answer) {
-      id
-      heldForReview
-      file {
-        id
-        listed
-        publishedAt
-        publisher {
-          id
-          name
-        }
-        family {
-          id
-          name
-        }
-      }
-      family {
-        id
-        name
-        current {
-          id
-        }
       }
     }
   }
@@ -724,10 +690,9 @@ export type AddFileData = NonNullable<
 
 function addFileFacts(file: AddFileData): AddFileFacts {
   return {
-    name: file.name,
     listed: file.listed,
     publisherId: file.publisher?.id,
-    staffDelisted: file.moderation?.delistedKind === MapDelistedKind.Staff,
+    isOwnVersion: file.family.viewerVersionIds.includes(file.id),
     family: {
       id: file.family.id,
       name: file.family.name,
@@ -758,16 +723,19 @@ export interface AddFileListing {
 export interface MapOwnerAddFileDialogProps extends CommonDialogProps {
   familyId: string
   mapName: string
+  /** Whether the viewer is the map's maker. */
+  isMaker: boolean
 }
 
 /**
- * Adds a file to a map the viewer owns, or to any map for staff: one they upload, a listed file of
- * theirs that's alone in a map of its own, or an unlisted one from their library, which is
- * published into the map. The file can become the map's recommended file along the way.
+ * Adds a file to a map the viewer can add files to (see {@link AddFileRole}): one they upload, or
+ * one from their library. An unlisted file stays that way: publishing it is up to its page, which
+ * is shown once it's added.
  */
 export function MapOwnerAddFileDialog({
   familyId,
   mapName,
+  isMaker,
   onCancel,
   close,
 }: MapOwnerAddFileDialogProps) {
@@ -777,97 +745,51 @@ export function MapOwnerAddFileDialog({
   const client = useClient()
   const snackbarController = useSnackbarController()
   const addToLibrary = useAddMapFileToLibrary()
-  const makeFileRecommended = useMakeRecommended()
   const [, link] = useMutation(AddFileLinkMutation)
-  const [, publish] = useMutation(AddFilePublishMutation)
   const [pageCursors, setPageCursors] = useState<Array<string | null>>([null])
   const [busy, setBusy] = useState<AddFileBusy>()
   const [errorMessage, setErrorMessage] = useState<string>()
-  const [makeRecommended, setMakeRecommended] = useState(true)
+
+  let role: AddFileRole = 'uploader'
+  if (canManageMaps) {
+    role = 'staff'
+  } else if (isMaker) {
+    role = 'maker'
+  }
 
   const fail = (message: string) => {
     setBusy(undefined)
     setErrorMessage(message)
   }
 
-  const finishJoined = async (fileId: SbMapId) => {
+  const finishAdded = (family: Parameters<typeof urlForMapFile>[0], fileId: SbMapId) => {
     close()
-    const recommended = await makeFileRecommended(fileId, makeRecommended)
-    snackbarController.showSnackbar(joinedMessage({ mapName, recommended }, t))
+    push(urlForMapFile(family, fileId))
+    snackbarController.showSnackbar(
+      t('maps.publish.linked', 'Added to {{mapName}}', { mapName: filterColorCodes(mapName) }),
+    )
   }
 
-  const loadFile = async (id: SbMapId): Promise<AddFileData | undefined> => {
-    const result = await client
-      .query(AddFileUploadedQuery, { id, canManageMaps }, { requestPolicy: 'network-only' })
-      .toPromise()
-    return result.data?.map ?? undefined
-  }
-
-  /**
-   * Adds `file` to the map as {@link planAddFile} says it can join. A file that turns out to have
-   * been published meanwhile is looked at again, once, when `recheck` is set.
-   */
-  const addFile = async (file: AddFileData, recheck: boolean): Promise<void> => {
+  /** Adds `file` to the map if {@link planAddFile} says it can join. */
+  const addFile = async (file: AddFileData): Promise<void> => {
     if (!selfUser) {
       return
     }
-    const plan = planAddFile(addFileFacts(file), familyId, selfUser.id, canManageMaps)
+    const plan = planAddFile(addFileFacts(file), familyId, selfUser.id, role)
     switch (plan.kind) {
       case 'alreadyHere':
-        await finishJoined(file.id)
+        finishAdded(file.family, file.id)
         return
       case 'unavailable':
         fail(addFileUnavailableText(plan, t))
         return
-      case 'link': {
+      case 'move': {
         const result = await link({ fileId: file.id, familyId })
         if (result.error || !result.data) {
           fail(publishErrorText(result.error ? errorCode(result.error) : undefined, t))
           return
         }
-        await finishJoined(file.id)
-        return
-      }
-      case 'publish': {
-        const result = await publish({
-          fileId: file.id,
-          answer: {
-            kind: plan.answer,
-            familyId: plan.answer === MapPublishAnswerKind.Join ? familyId : undefined,
-          },
-        })
-        if (result.error || !result.data) {
-          fail(publishErrorText(result.error ? errorCode(result.error) : undefined, t))
-          return
-        }
-        const published = result.data.mapPublish
-        if (published.heldForReview) {
-          close()
-          snackbarController.showSnackbar(
-            t(
-              'maps.owner.addHeldForReview',
-              'Sent to staff for review. It will be added to {{mapName}} once approved.',
-              { mapName: filterColorCodes(mapName) },
-            ),
-          )
-          return
-        }
-        if (published.family.id === familyId) {
-          await finishJoined(file.id)
-          return
-        }
-        // Publishing leaves a file that's already listed as it is
-        const fresh = recheck ? await loadFile(file.id) : undefined
-        if (fresh) {
-          await addFile(fresh, false)
-        } else {
-          fail(
-            addFileUnavailableText(
-              { kind: 'unavailable', reason: 'listedElsewhere', mapName: published.family.name },
-              t,
-            ),
-          )
-        }
+        finishAdded(result.data.mapFileLink.family, file.id)
         return
       }
       default:
@@ -878,7 +800,7 @@ export function MapOwnerAddFileDialog({
   const onAdd = (file: AddFileData) => {
     setErrorMessage(undefined)
     setBusy({ kind: 'adding', fileId: file.id })
-    addFile(file, true).catch(() => fail(publishGenericErrorText(t)))
+    addFile(file).catch(() => fail(publishGenericErrorText(t)))
   }
 
   const onUpload = (picked: File) => {
@@ -889,9 +811,11 @@ export function MapOwnerAddFileDialog({
         async ({ map }) => {
           setBusy({ kind: 'adding' })
           try {
-            const file = await loadFile(map.id)
-            if (file) {
-              await addFile(file, true)
+            const { data } = await client
+              .query(AddFileUploadedQuery, { id: map.id }, { requestPolicy: 'network-only' })
+              .toPromise()
+            if (data?.map) {
+              await addFile(data.map)
             } else {
               fail(publishGenericErrorText(t))
             }
@@ -911,7 +835,6 @@ export function MapOwnerAddFileDialog({
           cursors={pageCursors}
           index={0}
           before={[]}
-          canManageMaps={canManageMaps}
           onLoadMore={endCursor =>
             setPageCursors(prev => (prev.includes(endCursor) ? prev : [...prev, endCursor]))
           }>
@@ -919,12 +842,10 @@ export function MapOwnerAddFileDialog({
             <MapOwnerAddFileBody
               familyId={familyId}
               viewerId={selfUser.id}
-              viewerIsStaff={canManageMaps}
+              role={role}
               listing={listing}
               busy={busy}
               errorMessage={errorMessage}
-              makeRecommended={makeRecommended}
-              onMakeRecommendedChange={setMakeRecommended}
               onUpload={onUpload}
               onAdd={onAdd}
             />
@@ -943,20 +864,18 @@ function LibraryPages({
   cursors,
   index,
   before,
-  canManageMaps,
   onLoadMore,
   children,
 }: {
   cursors: ReadonlyArray<string | null>
   index: number
   before: ReadonlyArray<AddFileData>
-  canManageMaps: boolean
   onLoadMore: (endCursor: string) => void
   children: (listing: AddFileListing) => React.ReactNode
 }) {
   const [{ data, error }, refetch] = useQuery({
     query: AddFileLibraryQuery,
-    variables: { after: cursors[index] ?? undefined, first: LIBRARY_PAGE_SIZE, canManageMaps },
+    variables: { after: cursors[index] ?? undefined, first: LIBRARY_PAGE_SIZE },
     requestPolicy: 'cache-and-network',
     context: NO_SUSPENSE_CONTEXT,
   })
@@ -969,12 +888,7 @@ function LibraryPages({
   const files = [...before, ...connection.edges.map(e => e.node)]
   if (index < cursors.length - 1) {
     return (
-      <LibraryPages
-        cursors={cursors}
-        index={index + 1}
-        before={files}
-        canManageMaps={canManageMaps}
-        onLoadMore={onLoadMore}>
+      <LibraryPages cursors={cursors} index={index + 1} before={files} onLoadMore={onLoadMore}>
         {children}
       </LibraryPages>
     )
@@ -1024,32 +938,26 @@ export function MapOwnerAddFileFrame({
 export interface MapOwnerAddFileBodyProps {
   familyId: string
   viewerId: SbUserId
-  /** Whether the viewer can manage maps, which lets them add files their maker couldn't. */
-  viewerIsStaff: boolean
+  role: AddFileRole
   listing: AddFileListing
   busy?: AddFileBusy
   errorMessage?: string
-  makeRecommended: boolean
-  onMakeRecommendedChange: (checked: boolean) => void
   /** Uploads a map file the viewer picked and adds it to the map. */
   onUpload: (file: File) => void
   onAdd: (file: AddFileData) => void
 }
 
 /**
- * What the add file dialog shows: a button uploading a new file, the choice of making the added
- * file the recommended one, and the viewer's files that can join the map, the listed ones apart
- * from the ones that would be published.
+ * What the add file dialog shows: a button uploading a new file, and the viewer's files that can
+ * join the map, the listed ones apart from the unlisted ones.
  */
 export function MapOwnerAddFileBody({
   familyId,
   viewerId,
-  viewerIsStaff,
+  role,
   listing,
   busy,
   errorMessage,
-  makeRecommended,
-  onMakeRecommendedChange,
   onUpload,
   onAdd,
 }: MapOwnerAddFileBodyProps) {
@@ -1059,11 +967,9 @@ export function MapOwnerAddFileBody({
   const published: AddFileData[] = []
   const unpublished: AddFileData[] = []
   for (const file of listing.files) {
-    const plan = planAddFile(addFileFacts(file), familyId, viewerId, viewerIsStaff)
-    if (plan.kind === 'link') {
-      published.push(file)
-    } else if (plan.kind === 'publish') {
-      unpublished.push(file)
+    const plan = planAddFile(addFileFacts(file), familyId, viewerId, role)
+    if (plan.kind === 'move') {
+      ;(file.listed ? published : unpublished).push(file)
     }
   }
   const showGroupLabels = published.length > 0 && unpublished.length > 0
@@ -1075,7 +981,7 @@ export function MapOwnerAddFileBody({
     uploadLabel = t('maps.owner.adding', 'Adding…')
   }
 
-  const rowsOf = (files: AddFileData[], label: string) =>
+  const rowsOf = (files: AddFileData[]) =>
     files.map(file => (
       <AddFileRow
         key={file.id}
@@ -1083,7 +989,7 @@ export function MapOwnerAddFileBody({
         label={
           busy?.kind === 'adding' && busy.fileId === file.id
             ? t('maps.owner.adding', 'Adding…')
-            : label
+            : t('maps.owner.addFile', 'Add')
         }
         disabled={!!busy}
         onAdd={onAdd}
@@ -1113,17 +1019,12 @@ export function MapOwnerAddFileBody({
           }}
         />
       </UploadRow>
-      <MakeRecommendedCheckBox
-        checked={makeRecommended}
-        disabled={!!busy}
-        onChange={onMakeRecommendedChange}
-      />
       {published.length ? (
         <FileGroup>
           {showGroupLabels ? (
             <GroupLabel>{t('maps.owner.publishedGroup', 'Published')}</GroupLabel>
           ) : null}
-          {rowsOf(published, t('maps.owner.addFile', 'Add'))}
+          {rowsOf(published)}
         </FileGroup>
       ) : null}
       {unpublished.length ? (
@@ -1131,7 +1032,7 @@ export function MapOwnerAddFileBody({
           {showGroupLabels ? (
             <GroupLabel>{t('maps.owner.unpublishedGroup', 'Unlisted')}</GroupLabel>
           ) : null}
-          {rowsOf(unpublished, t('maps.owner.publishAndAdd', 'Publish and add'))}
+          {rowsOf(unpublished)}
         </FileGroup>
       ) : null}
       {listing.status === 'failed' ? (

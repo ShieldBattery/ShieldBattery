@@ -84,6 +84,7 @@ import {
   claimErrorText,
   errorCode,
   ownerErrorText,
+  useCanChangeOwnMaps,
   useClaimMapOwner,
   useRelinquishMapOwner,
 } from './map-owner-actions'
@@ -130,6 +131,7 @@ const MapPageFamilyQuery = graphql(/* GraphQL */ `
       family {
         id
         name
+        listed
         current {
           id
           kind
@@ -137,6 +139,7 @@ const MapPageFamilyQuery = graphql(/* GraphQL */ `
         files {
           id
         }
+        viewerVersionIds
         owner {
           id
           name
@@ -368,8 +371,10 @@ export function MapPage({ pageId, subPage, correctUrl = true }: MapPageProps) {
               family={{
                 id: family.id,
                 name: family.name,
+                listed: family.listed,
                 current: family.current,
                 fileCount: familyFileIds.length,
+                viewerVersionIds: family.viewerVersionIds,
                 owner: family.owner ?? undefined,
                 ownerKind: family.ownerKind ?? undefined,
                 credit: family.credit ?? undefined,
@@ -853,10 +858,16 @@ function MapHeader({
       )}
       {family.current.id !== map.id ? (
         <FileNote>
-          <span>{t('maps.files.notRecommended', 'Not the recommended version')}</span>
+          <span>
+            {family.listed
+              ? t('maps.files.notRecommended', 'Not the recommended version')
+              : t('maps.files.notNewest', 'Not the newest version')}
+          </span>
           <span>·</span>
           <Link href={urlForMapFile(family, family.current.id)}>
-            {t('maps.files.viewRecommendedOne', 'View recommended version')}
+            {family.listed
+              ? t('maps.files.viewRecommendedOne', 'View recommended version')
+              : t('maps.files.viewNewestOne', 'View newest version')}
           </Link>
         </FileNote>
       ) : null}
@@ -871,7 +882,12 @@ function MapHeader({
       {!map.listed ? (
         <Notice>
           <MaterialIcon icon='link' size={20} />
-          {t('maps.page.unlistedNotice', 'Only people with the link can see this map.')}
+          {family.listed
+            ? t(
+                'maps.page.unlistedVersionNotice',
+                'Only people with the link can see this version.',
+              )
+            : t('maps.page.unlistedNotice', 'Only people with the link can see this map.')}
         </Notice>
       ) : null}
       {delisted?.delistedAt ? (
@@ -997,10 +1013,14 @@ interface MenuEntry {
 interface ActionsFamily {
   id: string
   name: string
+  /** Whether any of the map's files is listed. */
+  listed: boolean
   /** The map's recommended file, whose kind is the map's. */
   current: { id: SbMapId; kind: MapKind }
   /** How many of the map's files the viewer can see. */
   fileCount: number
+  /** The map's files that the viewer was the first to upload. */
+  viewerVersionIds: ReadonlyArray<SbMapId>
   /** The map's maker, if it has one. */
   owner?: { id: SbUserId; name: string }
   ownerKind?: MapOwnerKind
@@ -1063,6 +1083,7 @@ function MapActions({
   const map = useFragment(MapPage_ActionsFragment, mapRef)
   const selfUser = useSelfUser()
   const canManageMaps = useHasAnyPermission('manageMaps')
+  const canChangeOwnMaps = useCanChangeOwnMaps()
   const { isLobbyHost, play } = useMapHostAction()
 
   const [toggleFavorite, favoritePending] = useToggleMapFavorite()
@@ -1311,28 +1332,32 @@ function MapActions({
         claimState satisfies never
     }
 
-    if (selfUser && map.listed && map.publisher?.id === selfUser.id) {
-      if (family.fileCount === 1) {
-        editItems.push({
-          icon: 'merge',
-          text: t('maps.publish.linkMenuItem', 'Merge into another map'),
-          onClick: () => dispatch(openMapFileLinkDialog({ fileId: map.id, selectedId: map.id })),
-        })
-      } else if (!isOwner) {
-        // The map's maker does this from the versions card
-        removeItems.push({
-          icon: 'call_split',
-          text: t('maps.publish.unlinkMenuItem', 'Remove from this map'),
-          onClick: () =>
-            dispatch(
-              openMapFileUnlinkDialog({
-                fileName: map.name,
-                mapName: family.name,
-                onConfirm: onUnlink,
-              }),
-            ),
-        })
-      }
+    const isPublisher = !!selfUser && map.listed && map.publisher?.id === selfUser.id
+    const isUnlistedUploader =
+      !map.listed && canChangeOwnMaps && family.viewerVersionIds.includes(map.id)
+    if (isPublisher && family.fileCount === 1) {
+      editItems.push({
+        icon: 'merge',
+        text: t('maps.publish.linkMenuItem', 'Merge into another map'),
+        onClick: () => dispatch(openMapFileLinkDialog({ fileId: map.id, selectedId: map.id })),
+      })
+    }
+    // The map's maker does this from the versions card
+    if ((isPublisher || isUnlistedUploader) && family.fileCount > 1 && !isOwner) {
+      removeItems.push({
+        icon: 'call_split',
+        text: t('maps.publish.unlinkMenuItem', 'Remove from this map'),
+        onClick: () =>
+          dispatch(
+            openMapFileUnlinkDialog({
+              fileName: map.name,
+              mapName: family.name,
+              onConfirm: onUnlink,
+            }),
+          ),
+      })
+    }
+    if (isPublisher) {
       removeItems.push({
         icon: 'public_off',
         text: t('maps.publish.unpublish', 'Unpublish'),

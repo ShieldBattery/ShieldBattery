@@ -1075,9 +1075,9 @@ type MapFamily {
 	"""
 	listed: Boolean!
 	"""
-	The file players get when they pick this map: the picked default while it's eligible,
-	otherwise the most played (listed files before unlisted ones), then the newest. A listed
-	map's current file is always listed.
+	The file players get when they pick this map: the picked default while it's listed,
+	otherwise the most played listed file, then the newest. When none of the map's files is
+	listed, it's the newest one.
 	"""
 	current: SbMap!
 	"""
@@ -1110,8 +1110,8 @@ type MapFamily {
 	filesLocked: Boolean!
 	"""
 	The file staff or the map's owner picked as its default, even while it isn't eligible (it's
-	unlisted while another file is listed). Null when the default is derived, or when the viewer
-	can't see the picked file (see `files`).
+	unlisted). Null when the default is derived, or when the viewer can't see the picked file (see
+	`files`).
 	"""
 	defaultMap: SbMap
 	"""
@@ -1128,6 +1128,18 @@ type MapFamily {
 	the current file, and the unlisted files in their own library.
 	"""
 	files: [SbMap!]!
+	"""
+	Whether the viewer can add files to the map (see `mapFileLink`): they can manage maps, or
+	they aren't restricted from publishing and are its owner or, while nobody owns it, uploaded
+	one of its versions.
+	"""
+	canAddFiles: Boolean!
+	"""
+	The ids of the map's files that the viewer was the first to upload. A copy of a version that
+	someone else uploaded earlier isn't included: it's in the map for having the same scenario.
+	Empty when logged out.
+	"""
+	viewerVersionIds: [SbMapId!]!
 	"""
 	The staff collections, then the public players' collections, holding this map (or one of
 	its files), the most saved first within each; `first` of them (at most 20).
@@ -2110,9 +2122,10 @@ enum MapPublishBlockedReason {
 	"""
 	STAFF_DELISTED
 	"""
-	The file belongs to a map whose owner lets nobody else add files to it.
+	The file is in a map someone else owns, or, if nobody owns it, one that someone else uploaded
+	several versions of. Only they can publish its versions.
 	"""
-	MAP_LOCKED
+	OTHERS_VERSION
 }
 
 type MapPublishPreview {
@@ -2122,9 +2135,9 @@ type MapPublishPreview {
 	"""
 	blockedReason: MapPublishBlockedReason
 	"""
-	The map the file is already in along with other files, because it's the same as one of
-	them. Publishing lists the file in this map, and asks nothing. While none of this map's
-	files is listed, a `JOIN` into a map the current user owns takes the file out of it instead.
+	The map the file is already in along with other files. Publishing lists the file in this
+	map, and asks nothing. While none of this map's files is listed, a `JOIN` into a map the
+	current user owns takes the file out of it instead.
 	"""
 	existingMap: MapFamily
 	"""
@@ -2661,9 +2674,9 @@ type Mutation {
 	"""
 	mapFamilyMerge(familyId: UUID!, intoFamilyId: UUID!): MapFamily!
 	"""
-	Makes a file its map's default, the file players get. Only a listed file can be the default
-	of a map with listed files. Returns the file's map. Only available to the map's owner (while
-	they aren't restricted from publishing) and users who can manage maps.
+	Makes a listed file its map's default, the file players get. Returns the file's map. Only
+	available to the map's owner (while they aren't restricted from publishing) and users who can
+	manage maps.
 	"""
 	mapFamilySetDefault(fileId: SbMapId!): MapFamily!
 	"""
@@ -2685,20 +2698,22 @@ type Mutation {
 	mapFamilyReportSetStatus(id: UUID!, status: MapFamilyReportStatus!): MapFamilyReport!
 	"""
 	Publishes a file from the current user's library: lists it in the catalog, in the map
-	`answer` says. `JOIN` takes one of the suggested maps or a map the current user owns, and is
-	refused when the file's own map has a credit or an owner other than the current user.
+	`answer` says. Only its owner can publish the files of a map that has one, and while nobody
+	owns a map, only users who uploaded several of its versions, if there are any
+	(`OTHERS_VERSION`). `JOIN` takes one of the suggested maps or a map the current user owns,
+	and is refused when the file's own map has a credit or an owner other than the current user.
 	`JOIN` and `UNSURE` are refused for a file with an `existingMap`, except a `JOIN` into a map
 	the current user owns while none of the `existingMap`'s files is listed. Users who can
 	manage maps can publish any file, and `JOIN` it to any map other than its own, as
 	`mapFamilyMoveFile` would move it. A file that's already listed is left as it is. A file
-	whose name or description needs a look is held for staff instead (`heldForReview`), who
-	list it or not.
+	whose name or description needs a look is held for staff instead (`heldForReview`), who list
+	it or not.
 	
-	`tags` sets the tags of the file's map when the file is left as the only file of its map
-	(`KEEP` or `UNSURE` for a file without an `existingMap`, including when the file is held for
-	review), as `mapFamilySetTags` would but without needing the map to be listed or counting
-	toward the hourly limit; otherwise it's ignored. An invalid tag set refuses the publish before
-	anything changes. Null leaves the map's tags alone.
+	`tags` sets the tags of the file's map when none of that map's files is listed yet (`KEEP`
+	or `UNSURE`, including when the file is held for review), as `mapFamilySetTags` would but
+	without needing the map to be listed or counting toward the hourly limit; otherwise it's
+	ignored. An invalid tag set refuses the publish before anything changes. Null leaves the
+	map's tags alone.
 	"""
 	mapPublish(fileId: SbMapId!, answer: MapPublishAnswerInput!, tags: [String!]): MapPublishResult!
 	"""
@@ -2734,16 +2749,23 @@ type Mutation {
 	"""
 	mapRelist(fileId: SbMapId!): SbMap!
 	"""
-	Moves a listed file the current user published, while it's the only file of its map, into
-	one of the maps suggested for it (see `mapLinkSuggestions`) or a map the current user owns.
-	Its old map is merged into that map, so this is refused when that map has a credit or an
-	owner other than the current user. Users who can manage maps can move any listed file into
-	any other map, as `mapFamilyMoveFile` would.
+	Moves a file into another map, listed or not as it was. A map that's left without files is
+	merged into that map, so this is refused when it has a credit or an owner other than the
+	current user.
+	
+	A listed file can be moved by the user who published it, while it's the only file of its map,
+	into one of the maps suggested for it (see `mapLinkSuggestions`) or a map they own. An
+	unlisted file can be added by the map's owner if it's in their library, or, while nobody owns
+	the map, by a user who was the first to upload both this file and one of the map's versions
+	(see `MapFamily.canAddFiles`). It's refused if it shares its map with other files and any of
+	them is listed, or only others can publish them. Users who can manage maps can move any file
+	into any other map, as `mapFamilyMoveFile` would.
 	"""
 	mapFileLink(fileId: SbMapId!, familyId: UUID!): MapFamilyFileMove!
 	"""
 	Moves a file out of a map holding other files, into a new map of its own. Only available to
-	the file's publisher and the map's owner (while they aren't restricted from publishing).
+	the file's publisher, the map's owner and, for an unlisted file, the user who was the first
+	to upload it (while they aren't restricted from publishing).
 	Refused while a current or scheduled ladder map pool holds the file (`IN_LADDER_POOL`).
 	"""
 	mapFileUnlink(fileId: SbMapId!): MapFamilyFileMove!

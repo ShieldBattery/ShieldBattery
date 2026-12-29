@@ -26,6 +26,7 @@ use crate::maps::families::graphql::{MapFamilyFilesLoader, MapFamilyLoader, MapF
 use crate::maps::families::tags_graphql::{
     MapFamilyTagsLoader, MapTagCountLoader, MapTagUsageLoader, TagEditorLoader,
 };
+use crate::maps::families::uploads::FamilyUploadsLoader;
 use crate::maps::features_graphql::MapFeaturedWeeksLoader;
 use crate::maps::ingest::map_image_path;
 use crate::maps::parse::MapStartLocation;
@@ -104,6 +105,10 @@ impl SchemaBuilderModule for MapsModule {
             ))
             .data(DataLoader::new(
                 MapFamilyFilesLoader::new(self.db_pool.clone()),
+                tokio::spawn,
+            ))
+            .data(DataLoader::new(
+                FamilyUploadsLoader::new(self.db_pool.clone()),
                 tokio::spawn,
             ))
             .data(DataLoader::new(

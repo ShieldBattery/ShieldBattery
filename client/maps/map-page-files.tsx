@@ -77,6 +77,7 @@ export const MapPageFiles_FamilyFragment = graphql(/* GraphQL */ `
     owner {
       id
     }
+    canAddFiles
     files {
       id
       ...MapPageFiles_FileFragment
@@ -375,8 +376,10 @@ type FamilyData = MapPageFiles_FamilyFragmentFragment
  * files out of it while they aren't restricted from publishing. A file with no actions has no menu
  * button; its row still reserves the button's width when another visible row has one, so the rows'
  * text lines up. A file other than the recommended one offers a comparison with the recommended
- * file, on hover or keyboard focus. The owner and staff also add files here. Everyone else only sees
- * the card when the map has more than one file.
+ * file, on hover or keyboard focus. Staff, the owner and, while the map has none, the uploaders of
+ * its files also add files here. Everyone else only sees the card when the map has more than one file.
+ *
+ * A map with no listed file has no recommended file. The newest file takes its place.
  */
 export function MapFilesCard({
   family: familyRef,
@@ -399,8 +402,7 @@ export function MapFilesCard({
   const files = familyFiles.some(f => f.id === selected.id)
     ? familyFiles
     : [...familyFiles, selected]
-  const canAdd = canManageMaps || ownerControls
-  if (files.length < 2 && !canAdd) {
+  if (files.length < 2 && !family.canAddFiles) {
     return null
   }
 
@@ -418,12 +420,18 @@ export function MapFilesCard({
     <FilesCard>
       <Header>
         <FilesLabel>{t('maps.files.title', 'Versions')}</FilesLabel>
-        {canAdd ? (
+        {family.canAddFiles ? (
           <TextButton
             label={t('maps.owner.addFileMenuItem', 'Add version')}
             iconStart='add'
             onClick={() =>
-              dispatch(openMapOwnerAddFileDialog({ familyId: family.id, mapName: family.name }))
+              dispatch(
+                openMapOwnerAddFileDialog({
+                  familyId: family.id,
+                  mapName: family.name,
+                  isMaker: isOwner,
+                }),
+              )
             }
           />
         ) : null}
@@ -513,7 +521,7 @@ function FileRow({
       ? `Picked by ${family.defaultSetBy?.name ?? 'staff'}`
       : 'Most played'
   }
-  const defaultChip = (
+  const recommendedChip = (
     <ChipTooltip
       text={recommendedCut ? `${recommendedLabel} · ${recommendedDetail}` : recommendedDetail}
       position='top'>
@@ -523,6 +531,16 @@ function FileRow({
       </DefaultChip>
     </ChipTooltip>
   )
+
+  // The one version of an unlisted map needn't be told apart from others
+  const newestChip =
+    files.length > 1 ? (
+      <ChipTooltip
+        text={t('maps.files.newestTooltip', "The version this map's link opens")}
+        position='top'>
+        <RowChip>{t('maps.files.newest', 'Newest')}</RowChip>
+      </ChipTooltip>
+    ) : null
 
   // A listed map's recommended file is always listed, so a row never carries both this chip and the
   // Recommended one. On a map with no listed file, every row would carry it, and the page header
@@ -554,7 +572,8 @@ function FileRow({
         text={name}
         tooltipText={fileLabel(file)}
       />
-      {isDefault ? defaultChip : null}
+      {isDefault && family.listed ? recommendedChip : null}
+      {isDefault && !family.listed ? newestChip : null}
       {showUnlisted ? unlistedChip : null}
       {dateText ? (
         <MetaDate>
@@ -581,7 +600,9 @@ function FileRow({
   } else if (reserveMenuSpace) {
     menu = <MenuSpacer />
   }
-  const compareLabel = t('maps.files.compareWithRecommended', 'Compare with recommended version')
+  const compareLabel = family.listed
+    ? t('maps.files.compareWithRecommended', 'Compare with recommended version')
+    : t('maps.files.compareWithNewest', 'Compare with newest version')
   return (
     <Row
       $selected={isSelected}
@@ -614,7 +635,7 @@ type FileActionKind = 'makeRecommended' | 'split' | 'move' | 'unlink'
 
 /**
  * The actions a file's menu offers, in order. The map's current file is already the recommended
- * one, so it has no recommendation action.
+ * one, so it has no recommendation action, and neither do the files of a map with no listed file.
  */
 function fileActionKinds(
   file: FileData,
@@ -627,7 +648,7 @@ function fileActionKinds(
   if (!staff && !ownerControls) {
     return kinds
   }
-  if (file.id !== family.current.id) {
+  if (family.listed && file.id !== family.current.id) {
     kinds.push('makeRecommended')
   }
   if (staff) {
@@ -669,9 +690,6 @@ function FileMenu({
   const [, unlinkFile] = useMutation(FilesUnlinkMutation)
   const [anchorRef, anchorX, anchorY, refreshAnchorPos] = useRefAnchorPosition('right', 'top')
   const [open, openMenu, closeMenu] = usePopoverController({ refreshAnchorPos })
-
-  // Only a listed file can be the recommended file of a map with listed files
-  const canBeDefault = file.listed || !family.listed
 
   const labelOf = (current: { id: SbMapId; name: string }) => {
     const found = files.find(f => f.id === current.id)
@@ -736,10 +754,10 @@ function FileMenu({
       case 'makeRecommended':
         return {
           text: t('maps.files.makeRecommended', 'Set as recommended'),
-          secondaryText: canBeDefault
+          secondaryText: file.listed
             ? undefined
             : t('maps.files.unlistedCantBeRecommended', "Unlisted versions can't be recommended"),
-          disabled: !canBeDefault,
+          disabled: !file.listed,
           onClick: makeRecommended,
         }
       // Admin-only, so not translated

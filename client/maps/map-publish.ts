@@ -28,8 +28,11 @@ export function publishBlockedReasonText(reason: MapPublishBlockedReason, t: TFu
         'maps.publish.staffDelisted',
         "Staff removed this version from public maps, so it can't be published.",
       )
-    case MapPublishBlockedReason.MapLocked:
-      return t('maps.publish.mapLocked', "Only this map's maker can add versions to it.")
+    case MapPublishBlockedReason.OthersVersion:
+      return t(
+        'maps.publish.othersVersion',
+        "Only the person who made this map's versions can publish them.",
+      )
     default:
       reason satisfies never
       return publishGenericErrorText(t)
@@ -102,6 +105,8 @@ export function publishErrorText(code: unknown, t: TFunction, sentTags = false):
     )
   } else if (code === 'PROTECTED_MAP') {
     return protectedMapText(t)
+  } else if (code === 'MAP_HAS_OWNER') {
+    return t('maps.publish.mapLocked', "Only this map's maker can add versions to it.")
   } else if (code === 'TOO_MANY_MOVES') {
     return tooManyMovesText(t)
   } else if (code === 'HAS_EXISTING_MAP') {

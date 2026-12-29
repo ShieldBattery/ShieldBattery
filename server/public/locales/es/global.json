@@ -2566,12 +2566,16 @@
     },
     "files": {
       "compare": "Comparar",
+      "compareWithNewest": "Comparar con la versión más reciente",
       "compareWithRecommended": "Comparar con la versión recomendada",
       "fileActions": "Acciones de la versión",
       "games_one": "{{formattedCount}} partida",
       "games_many": "{{formattedCount}} de partidas",
       "games_other": "{{formattedCount}} partidas",
       "makeRecommended": "Marcar como recomendada",
+      "newest": "Más reciente",
+      "newestTooltip": "La versión que abre el enlace de este mapa",
+      "notNewest": "No es la versión más reciente",
       "notRecommended": "No es la versión recomendada",
       "recommended": "Recomendada",
       "recommendedChanged": "Ahora la versión recomendada es {{fileName}}",
@@ -2583,6 +2587,7 @@
       "showFewer": "Mostrar menos",
       "title": "Versiones",
       "unlistedCantBeRecommended": "Las versiones no listadas no se pueden recomendar",
+      "viewNewestOne": "Ver la versión más reciente",
       "viewRecommendedOne": "Ver la versión recomendada"
     },
     "linkCard": {
@@ -2626,12 +2631,9 @@
       "useFile": "Usar {{name}}"
     },
     "owner": {
-      "addedNotRecommended": "Añadido a {{mapName}}, pero no se pudo marcar como recomendado",
-      "addedRecommended": "Añadido a {{mapName}} como versión recomendada",
       "addFile": "Añadir",
       "addFileMenuItem": "Añadir versión",
       "addFileTitle": "Añadir una versión a {{mapName}}",
-      "addHeldForReview": "Enviado al staff para revisión. Se añadirá a {{mapName}} cuando lo aprueben.",
       "adding": "Añadiendo…",
       "alreadyOwner": "Ya eres el creador de este mapa.",
       "cannotBeMelee": "Este mapa solo funciona como mapa UMS.",
@@ -2659,7 +2661,6 @@
       "othersCanAdd": "Otros usuarios pueden añadir versiones",
       "ownerSetNotification": "El staff te nombró creador de <1>{{name}}</1>.",
       "ownershipRemovedNotification": "Ya no figuras como creador de <2>{{name}}</2>.",
-      "publishAndAdd": "Publicar y añadir",
       "publishedElsewhere": "Esta versión ya está publicada en {{mapName}}.",
       "publishedGroup": "Publicados",
       "rateLimited": "Reclamaste demasiados mapas hace poco. Inténtalo de nuevo más tarde.",
@@ -2672,6 +2673,7 @@
       "sendClaim": "Enviar solicitud",
       "settingsTitle": "Ajustes",
       "unpublishedGroup": "No listados",
+      "uploadedByOther": "Otra persona subió esta versión antes, así que no puedes añadirla a este mapa.",
       "uploadFile": "Subir archivo"
     },
     "page": {
@@ -2740,6 +2742,7 @@
       "typicalLength": "típica: {{length}}",
       "unlisted": "No listado",
       "unlistedNotice": "Solo quienes tengan el enlace pueden ver este mapa.",
+      "unlistedVersionNotice": "Solo quienes tengan el enlace pueden ver esta versión.",
       "updateError": "No se pudo actualizar el mapa",
       "useInLobbyError": "No se pudo cambiar el mapa de tu lobby. Puede que no encaje con la configuración actual del lobby.",
       "useInMyLobby": "Usar en el lobby",
@@ -2805,6 +2808,7 @@
       "notSuggested": "Ese mapa ya no se sugiere para esta versión.",
       "notSure": "No estoy seguro",
       "oneSuggestion": "Parece una versión de <1>{{mapName}}</1>. ¿Lo es?",
+      "othersVersion": "Solo quien hizo las versiones de este mapa puede publicarlas.",
       "ownedMap": "Tu mapa",
       "ownedOption": "Añadir a uno de tus mapas",
       "ownPage": "<0>{{fileName}}</0> se publicará con su propia página de mapa.",
