@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { makeSbChannelId } from '../../../common/chat'
+import { makeSeasonId, MatchmakingType } from '../../../common/matchmaking'
 import { DEFAULT_PERMISSIONS } from '../../../common/users/permissions'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import { StaffAction, StaffActionKind } from '../../../common/users/staff-actions'
@@ -12,6 +13,14 @@ import {
 
 const BASE = { id: 'a', createdAt: 0 }
 const CHANNEL = { channelId: makeSbChannelId(1), details: { channelName: 'chan' } }
+
+const LADDER = {
+  details: {
+    matchmakingType: MatchmakingType.Match1v1,
+    seasonId: makeSeasonId(1),
+    seasonName: 'Season 1',
+  },
+}
 
 const ACTIONS: Record<StaffActionKind, StaffAction> = {
   [StaffActionKind.AvatarRemoval]: { ...BASE, kind: StaffActionKind.AvatarRemoval, details: {} },
@@ -56,6 +65,8 @@ const ACTIONS: Record<StaffActionKind, StaffAction> = {
     kind: StaffActionKind.ChannelOwnershipTransfer,
     targetUserId: makeSbUserId(1),
   },
+  [StaffActionKind.LadderHide]: { ...BASE, ...LADDER, kind: StaffActionKind.LadderHide },
+  [StaffActionKind.LadderUnhide]: { ...BASE, ...LADDER, kind: StaffActionKind.LadderUnhide },
 }
 
 describe('client/users/admin/staff-actions-format', () => {

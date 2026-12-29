@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import styled from 'styled-components'
 import { makeSbChannelId } from '../../../common/chat'
+import { makeSeasonId, MatchmakingType } from '../../../common/matchmaking'
 import { DEFAULT_PERMISSIONS } from '../../../common/users/permissions'
 import { SbUser } from '../../../common/users/sb-user'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
@@ -228,6 +229,29 @@ const FULL_LIST: StaffAction[] = [
     channelId: GENERAL,
     createdAt: NOW - 18 * HOUR,
     details: { channelName: 'general' },
+  },
+  {
+    id: 'a20',
+    kind: StaffActionKind.LadderHide,
+    actorId: OTHER_MOD,
+    createdAt: NOW - 19 * HOUR,
+    reason: 'Traded wins with their own second account.',
+    details: {
+      matchmakingType: MatchmakingType.Match1v1,
+      seasonId: makeSeasonId(990001),
+      seasonName: 'Season 4',
+    },
+  },
+  {
+    id: 'a21',
+    kind: StaffActionKind.LadderUnhide,
+    actorId: MOD,
+    createdAt: NOW - 20 * HOUR,
+    details: {
+      matchmakingType: MatchmakingType.Match2v2,
+      seasonId: makeSeasonId(990001),
+      seasonName: 'Season 4',
+    },
   },
 ]
 

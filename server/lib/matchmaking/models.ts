@@ -79,6 +79,7 @@ export interface MatchmakingRating extends RaceStats {
 }
 
 export interface FinalizedMatchmakingRank extends MatchmakingRating {
+  /** The user's place on the season's ladder, or -1 if staff have hidden them from it. */
   rank: number
 }
 
@@ -867,7 +868,8 @@ export async function getManyMatchmakingRatings(
 
 /**
  * Returns a list of players's finalized matchmaking ranks, and optionally filtered by a search
- * query, for a particular matchmaking type and season.
+ * query, for a particular matchmaking type and season. Players that staff have hidden from this
+ * ladder are left out, and everyone below them moves up.
  */
 export async function getFinalizedRanksForSeason(
   matchmakingType: MatchmakingType,
@@ -879,7 +881,18 @@ export async function getFinalizedRanksForSeason(
     const optionalJoin = searchStr ? sql`JOIN users u ON mfr.user_id = u.id` : sql``
 
     let query = sql`
-      SELECT mfr.user_id, mfr.season_id, mfr.matchmaking_type, mfr.rank, mr.rating, mr.points,
+      WITH hidden_ranks AS (
+        SELECT hr.user_id, hr.rank
+        FROM matchmaking_finalized_ranks hr
+        INNER JOIN ladder_hides h ON h.season_id = hr.season_id
+          AND h.matchmaking_type = hr.matchmaking_type
+          AND h.user_id = hr.user_id
+        WHERE hr.season_id = ${seasonId}
+          AND hr.matchmaking_type = ${matchmakingType}
+      )
+      SELECT mfr.user_id, mfr.season_id, mfr.matchmaking_type,
+        mfr.rank - (SELECT count(*) FROM hidden_ranks hr WHERE hr.rank < mfr.rank)::int4 AS rank,
+        mr.rating, mr.points,
         mr.bonus_used, mr.lifetime_games, mr.wins, mr.losses,
         mr.p_wins, mr.p_losses,
         mr.t_wins, mr.t_losses,
@@ -894,6 +907,7 @@ export async function getFinalizedRanksForSeason(
       ${optionalJoin}
       WHERE mfr.matchmaking_type = ${matchmakingType}
       AND mfr.season_id = ${seasonId}
+      AND NOT EXISTS (SELECT 1 FROM hidden_ranks hr WHERE hr.user_id = mfr.user_id)
     `
 
     if (searchStr) {
@@ -948,6 +962,8 @@ export async function getMatchmakingRatingsForUser(
  * Returns a user's finalized rank for all seasons and matchmaking type combos. Rank for the current
  * season, as well as any season and matchmaking type combo that the user has not completed a game
  * in will not be included in the result. The results are ordered by the start date of the season.
+ * Ranks match those from `getFinalizedRanksForSeason`, with -1 for any ladder that staff have hidden
+ * the user from.
  */
 export async function getMatchmakingFinalizedRanksForUser(
   userId: SbUserId,
@@ -957,7 +973,27 @@ export async function getMatchmakingFinalizedRanksForUser(
 
   try {
     const result = await client.query<DbMatchmakingFinalizedRank>(sql`
-      SELECT mfr.user_id, mfr.season_id, mfr.matchmaking_type, mfr.rank, mr.rating, mr.points,
+      SELECT mfr.user_id, mfr.season_id, mfr.matchmaking_type,
+        CASE
+          WHEN EXISTS (
+            SELECT 1
+            FROM ladder_hides h
+            WHERE h.season_id = mfr.season_id
+              AND h.matchmaking_type = mfr.matchmaking_type
+              AND h.user_id = mfr.user_id
+          ) THEN -1
+          ELSE mfr.rank - (
+            SELECT count(*)
+            FROM ladder_hides h
+            INNER JOIN matchmaking_finalized_ranks hr ON hr.season_id = h.season_id
+              AND hr.matchmaking_type = h.matchmaking_type
+              AND hr.user_id = h.user_id
+            WHERE h.season_id = mfr.season_id
+              AND h.matchmaking_type = mfr.matchmaking_type
+              AND hr.rank < mfr.rank
+          )::int4
+        END AS rank,
+        mr.rating, mr.points,
         mr.bonus_used, mr.lifetime_games, mr.wins, mr.losses,
         mr.p_wins, mr.p_losses,
         mr.t_wins, mr.t_losses,

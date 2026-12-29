@@ -119,8 +119,14 @@ export function UserRankDisplay({
         <RankDisplayInfoRow>
           <RankDisplayInfoEntry>
             <RankDisplayInfoValue>
-              <RankDisplayPrefix>#</RankDisplayPrefix>
-              {ladderPlayer.rank}
+              {ladderPlayer.rank >= 1 ? (
+                <>
+                  <RankDisplayPrefix>#</RankDisplayPrefix>
+                  {ladderPlayer.rank}
+                </>
+              ) : (
+                '—'
+              )}
             </RankDisplayInfoValue>
             <RankDisplayInfoLabel>{t('users.profile.rank', 'Rank')}</RankDisplayInfoLabel>
           </RankDisplayInfoEntry>

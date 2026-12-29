@@ -31,6 +31,10 @@ export function staffActionLabel(action: StaffAction): string {
       return 'Channel reopened'
     case StaffActionKind.ChannelDelete:
       return 'Channel deleted'
+    case StaffActionKind.LadderHide:
+      return 'Hidden from ladder'
+    case StaffActionKind.LadderUnhide:
+      return 'Shown on ladder again'
     default:
       return action satisfies never
   }

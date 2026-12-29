@@ -1,4 +1,5 @@
 import { SbChannelId } from '../chat'
+import { MatchmakingType, SeasonId } from '../matchmaking'
 import { SbPermissions } from './permissions'
 import { SbUser } from './sb-user'
 import { SbUserId } from './sb-user-id'
@@ -22,6 +23,8 @@ export enum StaffActionKind {
   ChannelReopen = 'channelReopen',
   ChannelDelete = 'channelDelete',
   ChannelOwnershipTransfer = 'channelOwnershipTransfer',
+  LadderHide = 'ladderHide',
+  LadderUnhide = 'ladderUnhide',
 }
 
 const STAFF_ACTION_KINDS: ReadonlySet<string> = new Set(Object.values(StaffActionKind))
@@ -181,6 +184,23 @@ export interface ChannelOwnershipTransferStaffAction extends StaffActionBase {
   details: { channelName: string; previousOwnerId?: SbUserId }
 }
 
+/** The ladder a ladder action was about. `seasonName` is the season's name when it was taken. */
+export interface LadderStaffActionDetails {
+  matchmakingType: MatchmakingType
+  seasonId: SeasonId
+  seasonName: string
+}
+
+export interface LadderHideStaffAction extends StaffActionBase {
+  kind: StaffActionKind.LadderHide
+  details: LadderStaffActionDetails
+}
+
+export interface LadderUnhideStaffAction extends StaffActionBase {
+  kind: StaffActionKind.LadderUnhide
+  details: LadderStaffActionDetails
+}
+
 /**
  * A staff action taken on a user, channel, game or message. These are plain JSON as they are, so
  * the same type is used on the server and the client.
@@ -199,6 +219,8 @@ export type StaffAction =
   | ChannelReopenStaffAction
   | ChannelDeleteStaffAction
   | ChannelOwnershipTransferStaffAction
+  | LadderHideStaffAction
+  | LadderUnhideStaffAction
 
 export interface GetUserStaffActionsResponse {
   /**

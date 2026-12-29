@@ -1,7 +1,6 @@
 import { RouterContext } from '@koa/router'
 import Joi from 'joi'
 import { container } from 'tsyringe'
-import { assertUnreachable } from '../../../common/assert-unreachable'
 import {
   GetRankForUserResponse,
   GetRankingsResponse,
@@ -16,8 +15,6 @@ import {
   toMatchmakingSeasonJson,
 } from '../../../common/matchmaking'
 import { SbUserId } from '../../../common/users/sb-user-id'
-import { CodedError, makeErrorConverterMiddleware } from '../errors/coded-error'
-import { asHttpError } from '../errors/error-with-payload'
 import { httpApi, httpBeforeAll } from '../http/http-api'
 import { httpBefore, httpGet } from '../http/route-decorators'
 import logger from '../logging/logger'
@@ -36,6 +33,7 @@ import { findUserById, findUsersById } from '../users/user-model'
 import { joiUserId } from '../users/user-validators'
 import { validateRequest } from '../validation/joi-validator'
 import { FinalizeRankingsJob } from './finalize-rankings-job'
+import { convertLadderApiErrors, LadderApiError } from './ladder-error'
 import {
   doFullRankingsUpdate,
   getRankings,
@@ -47,24 +45,6 @@ const getRankingsThrottle = createThrottle('laddergetrankings', {
   rate: 50,
   burst: 100,
   window: 60000,
-})
-
-class LadderApiError extends CodedError<LadderErrorCode> {}
-
-const convertLadderApiErrors = makeErrorConverterMiddleware(err => {
-  if (!(err instanceof LadderApiError)) {
-    throw err
-  }
-
-  switch (err.code) {
-    case LadderErrorCode.NotFound:
-      throw asHttpError(404, err)
-    case LadderErrorCode.OnlyAllowedOnSelf:
-      throw asHttpError(403, err)
-
-    default:
-      assertUnreachable(err.code)
-  }
 })
 
 @httpApi('/ladder')
