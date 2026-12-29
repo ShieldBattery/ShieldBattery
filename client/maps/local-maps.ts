@@ -29,8 +29,8 @@ import { mapLibraryVersionAtom, useAddMapFileToLibrary } from './map-uploads'
 import { ClientSideUploadError, LocalMapFileMissingError } from './upload'
 
 /**
- * Access to the app's index of the map files in the user's StarCraft map folders (the "On this PC"
- * maps). Only meaningful in the desktop app.
+ * Access to the app's index of the map files in the user's map folders (the "On this PC" maps). Only
+ * meaningful in the desktop app.
  */
 
 const ipcRenderer = new TypedIpcRenderer()

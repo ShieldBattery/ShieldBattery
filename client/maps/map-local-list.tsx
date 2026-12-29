@@ -21,6 +21,14 @@ import { push } from '../navigation/routing'
 import { LoadingDotsArea } from '../progress/dots'
 import { bodyMedium } from '../styles/typography'
 import {
+  isInMapRoots,
+  labelMapFolder,
+  labelMapFolderPath,
+  labelMapRoots,
+  MapRootLabels,
+  sortMapRoots,
+} from './local-map-folders'
+import {
   addPickedMapToLibrary,
   readLocalMapFolders,
   readLocalMaps,
@@ -75,28 +83,6 @@ const StatusLine = styled.div`
   gap: 8px;
   color: var(--theme-on-surface-variant);
 `
-
-function rootLabel(root: string, t: TFunction): string | undefined {
-  switch (root) {
-    case LocalMapRoot.Install:
-      return t('maps.local.installFolder', 'StarCraft folder')
-    case LocalMapRoot.Documents:
-      return t('maps.local.documentsFolder', 'Documents')
-    default:
-      return undefined
-  }
-}
-
-/** A folder's name for display: friendly names for the roots, the folder's own name otherwise. */
-function folderLabel(path: string, name: string, t: TFunction): string {
-  return (!path.includes('/') && rootLabel(path, t)) || name
-}
-
-/** Where a file is, for listings that span folders: `Documents › Download › UMS`. */
-function fileFolderLabel(folder: string, t: TFunction): string {
-  const segments = folder.split('/')
-  return segments.map((name, i) => (i === 0 ? (rootLabel(name, t) ?? name) : name)).join(' › ')
-}
 
 function mapCountLabel(count: number, t: TFunction): string {
   return t('maps.catalog.mapCount', {
@@ -154,8 +140,8 @@ export interface LocalMapListProps {
 }
 
 /**
- * The map files in the user's StarCraft map folders, as the app's index has them: filtered,
- * searched and sorted locally, either as one list or folder by folder.
+ * The map files in the user's map folders, as the app's index has them: filtered, searched and
+ * sorted locally, either as one list or folder by folder.
  */
 export function LocalMapList(listProps: LocalMapListProps) {
   // Files on disk have no tags, so a tags filter left in the params doesn't apply here
@@ -220,10 +206,22 @@ function LocalFilterRow({
 
 function LocalMapListContent(props: LocalMapListProps) {
   const { t } = useTranslation()
-  const { params, sort, view, folder, onFolderChange, onClearFilters } = props
+  const { params, sort, view, onFolderChange, onClearFilters } = props
   const progress = useLocalMapsProgress()
   const narrowed = isNarrowed(params)
   const inFolders = view === LocalMapView.Folders
+
+  // Reads follow this and the other deferred values, so changing the filters (or the index changing)
+  // keeps the current results on screen until the new ones are ready instead of blanking the list
+  const version = useDeferredValue(useLocalMapsVersion())
+  const status = use(readLocalMapsStatus(version))
+  const rootLabels = labelMapRoots(status.ok ? status.value.roots : [], t)
+  // A folder that's no longer among the map folders leads back to the top level
+  const folder =
+    props.folder !== undefined && status.ok && !isInMapRoots(props.folder, rootLabels)
+      ? undefined
+      : props.folder
+
   // Searching or filtering looks through everything beneath the current folder (or every folder,
   // at the top level) and lists the matches instead of the folders
   const showFiles = !inFolders || folder !== undefined || narrowed
@@ -231,9 +229,6 @@ function LocalMapListContent(props: LocalMapListProps) {
     inFolders && folder !== undefined ? { path: folder, recursive: narrowed } : undefined
   const query = toLocalMapQuery(params, sort, folderFilter)
 
-  // Reads follow these deferred values, so changing the filters (or the index changing) keeps the
-  // current results on screen until the new ones are ready instead of blanking the list
-  const version = useDeferredValue(useLocalMapsVersion())
   const queryKey = useDeferredValue(JSON.stringify(query))
   const deferredQuery = JSON.parse(queryKey) as Omit<LocalMapQuery, 'offset' | 'limit'>
   const deferredFolder = useDeferredValue(folder)
@@ -241,11 +236,10 @@ function LocalMapListContent(props: LocalMapListProps) {
   const firstPage = use(readLocalMaps({ ...deferredQuery, offset: 0, limit: PAGE_SIZE }, version))
   const showFolderRows = inFolders && !narrowed
   const folders = showFolderRows ? use(readLocalMapFolders(deferredFolder, version)) : undefined
-  const status = use(readLocalMapsStatus(version))
 
   const total = firstPage.ok ? firstPage.value.total : undefined
   const crumbs = crumbsForPath(folder, t('maps.local.mapFolders', 'Map folders'), (path, name) =>
-    folderLabel(path, name, t),
+    labelMapFolder(path, name, rootLabels),
   )
 
   let files: React.ReactNode = null
@@ -261,7 +255,7 @@ function LocalMapListContent(props: LocalMapListProps) {
       if (narrowed) {
         text = t('maps.catalog.noMatches', 'No maps match these filters.')
       } else if (status.ok && status.value.totalIndexed === 0 && !progress) {
-        text = t('maps.local.noMapFiles', 'No map files found in your StarCraft map folders.')
+        text = t('maps.local.noMapFiles', 'No map files found in your map folders.')
       } else if (inFolders) {
         text = t('maps.local.emptyFolder', 'No maps in this folder.')
       } else {
@@ -290,6 +284,7 @@ function LocalMapListContent(props: LocalMapListProps) {
           version={version}
           firstPageTotal={firstPage.value.total}
           spansFolders={!inFolders || narrowed}
+          rootLabels={rootLabels}
           {...props}
         />
       )
@@ -300,7 +295,7 @@ function LocalMapListContent(props: LocalMapListProps) {
     <>
       <LocalFilterRow {...props} totalCount={showFiles ? total : undefined} />
       <IndexingLine progress={progress} />
-      {status.ok && !status.value.roots.some(r => r.root === LocalMapRoot.Install) ? (
+      {status.ok && !status.value.roots.some(r => r.key === LocalMapRoot.Install) ? (
         <StatusLine>
           <MaterialIcon icon='info' size={20} />
           {t(
@@ -321,9 +316,12 @@ function LocalMapListContent(props: LocalMapListProps) {
       {inFolders ? <FolderBreadcrumb crumbs={crumbs} onNavigate={onFolderChange} /> : null}
       {folders?.ok && folders.value.length > 0 ? (
         <FolderRows
-          folders={folders.value.map(f => ({
+          folders={(deferredFolder === undefined
+            ? sortMapRoots(folders.value, rootLabels)
+            : folders.value
+          ).map(f => ({
             path: f.path,
-            name: folderLabel(f.path, f.name, t),
+            name: labelMapFolder(f.path, f.name, rootLabels),
             count: f.fileCount,
           }))}
           countLabel={count => mapCountLabel(count, t)}
@@ -341,6 +339,7 @@ function LocalMapGrid({
   version,
   firstPageTotal,
   spansFolders,
+  rootLabels,
   density,
   pick,
   windowStore,
@@ -352,6 +351,7 @@ function LocalMapGrid({
   firstPageTotal: number
   /** Whether the listing spans folders, so each tile shows where its file is. */
   spansFolders: boolean
+  rootLabels: MapRootLabels
 }) {
   const [pageCount, setPageCount] = useState(() => windowStore?.get(listKey) ?? 1)
   const storeWindow = useEffectEvent((key: string, count: number) => {
@@ -384,6 +384,7 @@ function LocalMapGrid({
               query={{ ...query, offset: i * PAGE_SIZE, limit: PAGE_SIZE }}
               version={version}
               spansFolders={spansFolders}
+              rootLabels={rootLabels}
               pick={pick}
             />
           </Suspense>
@@ -397,14 +398,15 @@ function LocalMapPage({
   query,
   version,
   spansFolders,
+  rootLabels,
   pick,
 }: {
   query: LocalMapQuery
   version: number
   spansFolders: boolean
+  rootLabels: MapRootLabels
   pick?: MapPickOptions
 }) {
-  const { t } = useTranslation()
   const selfUser = useSelfUser()
   const page = use(readLocalMaps(query, version))
   const client = useClient()
@@ -448,7 +450,7 @@ function LocalMapPage({
           selected={!!file.hash && file.hash === pick?.selectedHash}
           queuePositions={file.hash ? pick?.queuePositionsByHash?.get(file.hash) : undefined}
           disabled={!!pick?.disabled}
-          folderLabel={spansFolders ? fileFolderLabel(file.folder, t) : undefined}
+          folderLabel={spansFolders ? labelMapFolderPath(file.folder, rootLabels) : undefined}
           onActivate={() => choose(file)}
         />
       ))}

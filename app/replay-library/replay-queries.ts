@@ -1,3 +1,4 @@
+import { normalizeFolderPath } from '../../common/folder-paths'
 import {
   decodeMatchup,
   GameDurationFilter,
@@ -6,7 +7,6 @@ import {
   MIN_GAME_LENGTH_MS,
 } from '../../common/games/game-filters'
 import { expandMatchupFilter } from '../../common/games/matchups'
-import { normalizeFolderPath } from '../../common/replay-folders'
 import { FEATURED_REPLAY_GAME_TYPES } from '../../common/replays'
 import { ReplayLibraryFilters } from '../../common/replays-library'
 

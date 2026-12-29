@@ -2495,7 +2495,7 @@
       "mapFolders": "地图文件夹",
       "matchesOnThisPc_other": "此电脑上有 {{count}} 张",
       "noInstallFolder": "在设置中指定星际争霸路径后，即可包含安装文件夹中的地图。",
-      "noMapFiles": "在您的星际争霸地图文件夹中未找到地图文件。",
+      "noMapFiles": "在您的地图文件夹中未找到地图文件。",
       "onlyOnThisPc": "此地图仅存在于此电脑上。",
       "onThisPc": "此电脑",
       "pickUploadsNote": "首次选择地图时，会将其上传到 ShieldBattery，以便其他玩家下载。",
@@ -3327,8 +3327,16 @@
       "title": "设置（Alt + S）"
     },
     "app": {
+      "folders": {
+        "add": "添加文件夹",
+        "remove": "移除文件夹"
+      },
+      "maps": {
+        "addFolderTitle": "选择地图文件夹",
+        "foldersTitle": "地图文件夹",
+        "title": "地图"
+      },
       "replays": {
-        "addFolder": "添加文件夹",
         "addFolderTitle": "选择录像文件夹",
         "foldersDescription": "录像库索引的文件夹。星际争霸默认录像文件夹会自动添加。移除文件夹会将其中的录像从录像库中删除，包括对应的书签和播放列表条目。",
         "foldersTitle": "录像文件夹",
@@ -3363,7 +3371,6 @@
         },
         "openingTitle": "打开录像",
         "quickOpen": "使用ShieldBattery打开录像时直接开始播放录像，跳过录像预览",
-        "removeFolder": "移除文件夹",
         "title": "录像"
       },
       "sound": {

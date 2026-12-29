@@ -2495,7 +2495,7 @@
       "mapFolders": "맵 폴더",
       "matchesOnThisPc_other": "이 PC에 {{count}}개",
       "noInstallFolder": "설정에서 스타크래프트 경로를 지정하면 설치 폴더의 맵도 포함됩니다.",
-      "noMapFiles": "스타크래프트 맵 폴더에서 맵 파일을 찾지 못했습니다.",
+      "noMapFiles": "맵 폴더에서 맵 파일을 찾지 못했습니다.",
       "onlyOnThisPc": "이 맵은 이 PC에만 있습니다.",
       "onThisPc": "이 PC",
       "pickUploadsNote": "맵을 처음 선택하면 다른 플레이어가 받을 수 있도록 ShieldBattery에 업로드됩니다.",
@@ -3327,8 +3327,16 @@
       "title": "설정 (Alt + S)"
     },
     "app": {
+      "folders": {
+        "add": "폴더 추가",
+        "remove": "폴더 제거"
+      },
+      "maps": {
+        "addFolderTitle": "맵 폴더 선택",
+        "foldersTitle": "맵 폴더",
+        "title": "맵"
+      },
       "replays": {
-        "addFolder": "폴더 추가",
         "addFolderTitle": "리플레이 폴더 선택",
         "foldersDescription": "리플레이 라이브러리가 인덱싱하는 폴더입니다. 스타크래프트 기본 리플레이 폴더는 자동으로 추가됩니다. 폴더를 제거하면 해당 폴더의 리플레이가 북마크와 재생목록 항목을 포함해 라이브러리에서 제거됩니다.",
         "foldersTitle": "리플레이 폴더",
@@ -3363,7 +3371,6 @@
         },
         "openingTitle": "리플레이 열기",
         "quickOpen": "ShieldBattery로 연 리플레이를 미리보기 없이 바로 실행",
-        "removeFolder": "폴더 제거",
         "title": "리플레이"
       },
       "sound": {

@@ -2551,7 +2551,7 @@
       "matchesOnThisPc_one": "{{count}} on this PC",
       "matchesOnThisPc_other": "{{count}} on this PC",
       "noInstallFolder": "Set your StarCraft path in Settings to include maps from your install folder.",
-      "noMapFiles": "No map files found in your StarCraft map folders.",
+      "noMapFiles": "No map files found in your map folders.",
       "onlyOnThisPc": "This map is only on this PC.",
       "onThisPc": "On this PC",
       "pickUploadsNote": "Selecting a map uploads it to ShieldBattery the first time so other players can download it.",
@@ -3407,8 +3407,16 @@
       "title": "Settings (Alt + S)"
     },
     "app": {
+      "folders": {
+        "add": "Add folder",
+        "remove": "Remove folder"
+      },
+      "maps": {
+        "addFolderTitle": "Select a map folder",
+        "foldersTitle": "Map folders",
+        "title": "Maps"
+      },
       "replays": {
-        "addFolder": "Add folder",
         "addFolderTitle": "Select a replay folder",
         "foldersDescription": "Folders indexed by your replay library. The default StarCraft replay folder is added automatically. Removing a folder removes its replays from the library, including their bookmarks and playlist entries.",
         "foldersTitle": "Replay folders",
@@ -3443,7 +3451,6 @@
         },
         "openingTitle": "Opening replays",
         "quickOpen": "Launch replays opened with ShieldBattery immediately without previewing",
-        "removeFolder": "Remove folder",
         "title": "Replays"
       },
       "sound": {

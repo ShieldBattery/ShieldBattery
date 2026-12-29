@@ -2,15 +2,31 @@ import { readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import swallowNonBuiltins from '../../common/async/swallow-non-builtins'
 import { getErrorStack } from '../../common/errors'
-import { LocalMapIndexProgress, LocalMapInfo } from '../../common/map-library'
+import { LocalMapIndexProgress, LocalMapInfo, LocalMapRootFolder } from '../../common/map-library'
 import { MAX_MAP_FILE_SIZE_BYTES } from '../../common/maps'
 import { FolderWatchers } from '../folder-watchers'
-import { isIndexedPathVanished } from '../replay-library/replay-watcher-paths'
 import { MapDb } from './map-db'
-import { folderForFile, isMapFilename, isSkippedTopLevelFolder, MapRootFolder } from './map-folders'
+import {
+  compareIndexToScan,
+  folderKey,
+  isMapFilename,
+  isSystemFolder,
+  mapFolderAt,
+  MovedMapFile,
+  rootForFolder,
+  ScannedMapFile,
+} from './map-folders'
 
 /** Debounce window for coalescing filesystem events into a single reconcile. */
 const WATCH_DEBOUNCE_MS = 500
+/** How long filesystem events can keep putting a reconcile off by following each other closely. */
+const WATCH_MAX_WAIT_MS = 5000
+/**
+ * How much longer than a scan took the next one waits when only things other than map files changed.
+ * Any of those could be a folder with maps in it, but in a large, busy map folder (a whole drive,
+ * say) they never stop changing, and neither would the scans.
+ */
+const SCAN_REST_FACTOR = 10
 /**
  * How many files are read at once. Indexing reads every byte of every file (to hash it), so it's
  * bound by the disk; a little overlap helps, more just thrashes a hard disk.
@@ -27,11 +43,8 @@ const PROGRESS_INTERVAL_MS = 250
 const RETRY_BASE_DELAY_MS = 2000
 /** Cap on consecutive failed-reconcile retries, after which only filesystem events reconcile. */
 const MAX_RETRY_ATTEMPTS = 5
-
-interface FileMeta {
-  mtime: number
-  size: number
-}
+/** The most unreadable folders named in the log at once. */
+const MAX_LOGGED_FOLDERS = 10
 
 export interface MapWatcherCallbacks {
   /** Reports indexing progress; `undefined` means it finished (or had no work). */
@@ -69,27 +82,36 @@ export class MapWatcher {
   private retryTimer: ReturnType<typeof setTimeout> | undefined
   private retryAttempts = 0
   private progress: LocalMapIndexProgress | undefined
-  private initialScanStarted = false
+  /** When the first filesystem event that no reconcile has covered yet came in. */
+  private firstEventAt: number | undefined
+  /** Whether a map file is among what changed since then. */
+  private mapFileChanged = false
+  /** The earliest time changes to anything other than map files can start a reconcile. */
+  private nextOtherReconcileAt = 0
+  /** Whether the next scan is reported, as it can find folders full of new files. */
+  private reportsNextScan = true
+  /** The roots every file in the index was last checked to belong to. */
+  private checkedRoots: ReadonlyArray<LocalMapRootFolder> | undefined
 
   /**
    * `createReader` provides a reader for each concurrent read of a reconcile; each is closed once
    * the reconcile is done with it.
    */
   constructor(
-    private roots: ReadonlyArray<MapRootFolder>,
+    private roots: ReadonlyArray<LocalMapRootFolder>,
     private readonly db: MapDb,
     private readonly logger: MapLibraryLogger,
     private readonly callbacks: MapWatcherCallbacks,
     private readonly createReader: () => MapFileReader,
   ) {
-    this.folderWatchers = new FolderWatchers(() => this.onWatchEvent(), logger)
+    this.folderWatchers = new FolderWatchers(fileName => this.onWatchEvent(fileName), logger)
   }
 
   getProgress(): LocalMapIndexProgress | undefined {
     return this.progress
   }
 
-  getRoots(): MapRootFolder[] {
+  getRoots(): LocalMapRootFolder[] {
     return [...this.roots]
   }
 
@@ -105,31 +127,48 @@ export class MapWatcher {
 
   stop(): void {
     this.folderWatchers.close()
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer)
-      this.debounceTimer = undefined
-    }
+    this.clearPendingEvents()
     if (this.retryTimer) {
       clearTimeout(this.retryTimer)
       this.retryTimer = undefined
     }
   }
 
-  /** Swaps the indexed folders. The reconcile this starts prunes files under removed ones. */
-  setRoots(roots: ReadonlyArray<MapRootFolder>): void {
+  /**
+   * Swaps the indexed folders. A reconcile that's running for the previous ones ends early, and the
+   * one this starts first puts the files already in the index under the right folders.
+   */
+  setRoots(roots: ReadonlyArray<LocalMapRootFolder>): void {
     this.stop()
     this.roots = roots
+    this.reportsNextScan = true
     this.start()
   }
 
-  private onWatchEvent(): void {
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer)
-    }
-    this.debounceTimer = setTimeout(() => {
-      this.debounceTimer = undefined
-      this.reconcile().catch(swallowNonBuiltins)
-    }, WATCH_DEBOUNCE_MS)
+  private onWatchEvent(fileName: string | undefined): void {
+    clearTimeout(this.debounceTimer)
+    const now = Date.now()
+    this.firstEventAt ??= now
+    // Without a name, it's a map folder itself that changed
+    this.mapFileChanged ||= fileName === undefined || isMapFilename(fileName)
+    const reconcileAt = Math.max(
+      Math.min(now + WATCH_DEBOUNCE_MS, this.firstEventAt + WATCH_MAX_WAIT_MS),
+      this.mapFileChanged ? 0 : this.nextOtherReconcileAt,
+    )
+    this.debounceTimer = setTimeout(
+      () => {
+        this.clearPendingEvents()
+        this.reconcile().catch(swallowNonBuiltins)
+      },
+      Math.max(reconcileAt - now, 0),
+    )
+  }
+
+  private clearPendingEvents(): void {
+    clearTimeout(this.debounceTimer)
+    this.debounceTimer = undefined
+    this.firstEventAt = undefined
+    this.mapFileChanged = false
   }
 
   /**
@@ -188,46 +227,48 @@ export class MapWatcher {
     )
   }
 
-  /** Returns the number of files whose index write failed. */
+  /**
+   * Returns the number of files whose index write failed. Ends early, leaving the rest to the
+   * reconcile queued after it, if the roots are swapped meanwhile.
+   */
   private async runReconcile(): Promise<number> {
-    if (!this.initialScanStarted) {
-      this.initialScanStarted = true
+    const roots = this.roots
+    if (this.reportsNextScan) {
+      this.reportsNextScan = false
       this.emitProgress({ phase: 'scanning' })
     }
+    if (this.checkedRoots !== roots) {
+      this.checkIndexedFolders(roots)
+      this.checkedRoots = roots
+    }
     // Picks back up a watch that failed; this reconcile's scan covers whatever it missed
-    this.folderWatchers.refresh({ notify: false })
-
-    const { files, scannedRoots, unreadableDirs } = await this.scanMapFiles()
-    // With folders configured but none readable (e.g. a missing install), the index is left as it
-    // is rather than every file in it treated as deleted.
-    if (this.roots.length > 0 && scannedRoots.length === 0) {
-      this.emitProgress(undefined)
+    await this.folderWatchers.refresh({ notify: false })
+    if (this.roots !== roots) {
       return 0
     }
 
-    const rootPaths = this.roots.map(r => r.path)
-    const existing = this.db.getExisting()
-    const scannedPaths = new Set(files.keys())
-    const toDelete: string[] = []
-    for (const existingPath of existing.keys()) {
-      if (
-        isIndexedPathVanished(existingPath, rootPaths, scannedRoots, scannedPaths, unreadableDirs)
-      ) {
-        toDelete.push(existingPath)
-      }
+    const scanStart = Date.now()
+    const scan = await this.scanMapFiles(roots)
+    const scanEnd = Date.now()
+    this.nextOtherReconcileAt = scanEnd + (scanEnd - scanStart) * SCAN_REST_FACTOR
+    if (!scan) {
+      return 0
     }
 
-    const toIndex: string[] = []
-    for (const [filePath, meta] of files) {
-      const ex = existing.get(filePath)
-      if (!ex || ex.fileMtime !== meta.mtime || ex.fileSize !== meta.size) {
-        toIndex.push(filePath)
-      }
+    const { duplicates, moved, gone, toRead } = compareIndexToScan(
+      this.db.getExisting(),
+      scan.files,
+      scan.unreadableDirs,
+    )
+    if (duplicates.length > 0 || moved.length > 0) {
+      this.db.deleteByPaths(duplicates)
+      this.db.moveFiles(moved)
+      this.callbacks.onChange()
     }
-    if (toIndex.length === 0) {
+    if (toRead.length === 0) {
       this.emitProgress(undefined)
-      if (toDelete.length > 0) {
-        this.db.deleteByPaths(toDelete)
+      if (gone.length > 0) {
+        this.db.deleteByPaths(gone)
         this.callbacks.onChange()
       }
       return 0
@@ -235,7 +276,7 @@ export class MapWatcher {
 
     let done = 0
     let failedCount = 0
-    const total = toIndex.length
+    const total = toRead.length
     this.emitProgress({ phase: 'indexing', done, total })
 
     let nextIndex = 0
@@ -244,14 +285,14 @@ export class MapWatcher {
     const worker = async () => {
       const reader = this.createReader()
       try {
-        while (nextIndex < toIndex.length) {
-          const filePath = toIndex[nextIndex]
+        while (nextIndex < toRead.length && this.roots === roots) {
+          const file = toRead[nextIndex]
           nextIndex++
           try {
-            await this.indexFile(filePath, files.get(filePath)!, reader)
+            await this.indexFile(file, reader)
           } catch (err) {
             failedCount++
-            this.logger.warning(`Error indexing map file '${filePath}': ${getErrorStack(err)}`)
+            this.logger.warning(`Error indexing map file '${file.path}': ${getErrorStack(err)}`)
           }
           done++
           const now = Date.now()
@@ -269,11 +310,15 @@ export class MapWatcher {
       }
     }
     await Promise.all(
-      Array.from({ length: Math.min(INDEX_CONCURRENCY, toIndex.length) }, () => worker()),
+      Array.from({ length: Math.min(INDEX_CONCURRENCY, toRead.length) }, () => worker()),
     )
+    if (this.roots !== roots) {
+      this.callbacks.onChange()
+      return 0
+    }
     // Only now, so a file that moved finds the facts of its old path by hash while it's indexed
-    if (toDelete.length > 0) {
-      this.db.deleteByPaths(toDelete)
+    if (gone.length > 0) {
+      this.db.deleteByPaths(gone)
     }
 
     this.emitProgress(undefined)
@@ -281,18 +326,40 @@ export class MapWatcher {
     return failedCount
   }
 
-  private async indexFile(filePath: string, meta: FileMeta, reader: MapFileReader): Promise<void> {
-    const folder = folderForFile(filePath, this.roots)
-    if (folder === undefined) {
-      return
+  /**
+   * Puts every file in the index under the folder it has with these roots, and drops the ones that
+   * aren't in any. Doesn't look at the disk, so it's done long before a scan of it would be.
+   */
+  private checkIndexedFolders(roots: ReadonlyArray<LocalMapRootFolder>): void {
+    const removed: string[] = []
+    const moved: MovedMapFile[] = []
+    const folders = new Map<string, string | undefined>()
+    for (const [filePath, { folder: indexedFolder }] of this.db.getExisting()) {
+      const dir = path.win32.dirname(filePath)
+      if (!folders.has(dir)) {
+        folders.set(dir, mapFolderAt(dir, roots))
+      }
+      const folder = folders.get(dir)
+      if (folder === undefined) {
+        removed.push(filePath)
+      } else if (folder !== indexedFolder) {
+        moved.push({ oldPath: filePath, path: filePath, folder })
+      }
     }
+    if (removed.length > 0 || moved.length > 0) {
+      this.db.deleteByPaths(removed)
+      this.db.moveFiles(moved)
+      this.callbacks.onChange()
+    }
+  }
 
+  private async indexFile(file: ScannedMapFile, reader: MapFileReader): Promise<void> {
     let hash: string
     try {
-      hash = await reader.hash(filePath, meta.size)
+      hash = await reader.hash(file.path, file.size)
     } catch (err) {
       // The file likely vanished between the scan and now; a later reconcile catches up.
-      this.logger.verbose(`Skipping map file '${filePath}': ${getErrorStack(err)}`)
+      this.logger.verbose(`Skipping map file '${file.path}': ${getErrorStack(err)}`)
       return
     }
 
@@ -301,77 +368,94 @@ export class MapWatcher {
       try {
         map = await reader.summarize()
       } catch (err) {
-        this.logger.verbose(`Map file '${filePath}' couldn't be read: ${getErrorStack(err)}`)
+        this.logger.verbose(`Map file '${file.path}' couldn't be read: ${getErrorStack(err)}`)
       }
     }
 
     // Outside the catch above: a failed database write must reach the caller (which schedules a
     // retry) instead of being taken for an unreadable file.
     this.db.upsertFile({
-      path: filePath,
-      folder,
-      fileMtime: meta.mtime,
-      fileSize: meta.size,
+      path: file.path,
+      folder: file.folder,
+      fileMtime: file.mtime,
+      fileSize: file.size,
       hash,
       map,
     })
   }
 
   /**
-   * Walks every root for map files, leaving out the skipped folders directly inside each root.
-   * Reports which roots could be read and every folder that couldn't, so files indexed beneath an
-   * unreadable folder are kept rather than taken for deleted.
+   * Walks the folders each root covers for map files, by the `folderKey` of their paths. Reports
+   * every folder that couldn't be read, so files indexed beneath one are kept rather than taken for
+   * deleted. Gives up, returning `undefined`, if the roots are swapped meanwhile.
    */
-  private async scanMapFiles(): Promise<{
-    files: Map<string, FileMeta>
-    scannedRoots: string[]
-    unreadableDirs: string[]
-  }> {
-    const result = new Map<string, FileMeta>()
-    const scannedRoots: string[] = []
+  private async scanMapFiles(roots: ReadonlyArray<LocalMapRootFolder>): Promise<
+    | {
+        files: Map<string, ScannedMapFile>
+        unreadableDirs: string[]
+      }
+    | undefined
+  > {
+    const files = new Map<string, ScannedMapFile>()
     const unreadableDirs: string[] = []
 
-    const walk = async (dir: string, isRoot: boolean): Promise<boolean> => {
+    const walk = async (dir: string, root: LocalMapRootFolder): Promise<void> => {
+      if (this.roots !== roots) {
+        return
+      }
       let entries
       try {
         entries = await readdir(dir, { withFileTypes: true })
       } catch {
         unreadableDirs.push(dir)
-        return false
+        return
       }
 
+      let folder: string | undefined
       for (const entry of entries) {
         const full = path.join(dir, entry.name)
         if (entry.isDirectory()) {
-          if (!(isRoot && isSkippedTopLevelFolder(entry.name))) {
-            await walk(full, false)
+          if (!isSystemFolder(entry.name) && rootForFolder(full, roots) === root) {
+            await walk(full, root)
           }
         } else if (entry.isFile() && isMapFilename(entry.name)) {
+          folder ??= mapFolderAt(dir, roots)!
           try {
             const s = await stat(full)
             // The server refuses larger files, so they could never be used
             if (s.size <= MAX_MAP_FILE_SIZE_BYTES) {
-              result.set(full, { mtime: Math.floor(s.mtimeMs), size: s.size })
+              files.set(folderKey(full), {
+                path: full,
+                folder,
+                mtime: Math.floor(s.mtimeMs),
+                size: s.size,
+              })
             }
           } catch {
             // The file vanished mid-scan
           }
         }
       }
-      return true
     }
 
-    for (const root of this.roots) {
-      if (await walk(root.path, true)) {
-        scannedRoots.push(root.path)
+    for (const root of roots) {
+      if (this.folderWatchers.isDriveThere(root.path)) {
+        await walk(root.path, root)
+      } else {
+        unreadableDirs.push(root.path)
       }
+    }
+    if (this.roots !== roots) {
+      return undefined
     }
     if (unreadableDirs.length > 0) {
       this.logger.warning(
         `Could not read ${unreadableDirs.length} folder(s) while scanning for maps; ` +
-          `their indexed maps are kept as they are: ${unreadableDirs.join(', ')}`,
+          `their indexed maps are kept as they are: ` +
+          unreadableDirs.slice(0, MAX_LOGGED_FOLDERS).join(', ') +
+          (unreadableDirs.length > MAX_LOGGED_FOLDERS ? ', …' : ''),
       )
     }
-    return { files: result, scannedRoots, unreadableDirs }
+    return { files, unreadableDirs }
   }
 }

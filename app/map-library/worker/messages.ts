@@ -6,14 +6,14 @@ import {
   LocalMapLibraryStatus,
   LocalMapQuery,
   LocalMapQueryResult,
+  LocalMapRootFolder,
 } from '../../../common/map-library'
-import { MapRootFolder } from '../map-folders'
 
 /** The data handed to the map index worker at construction time (via `workerData`). */
 export interface MapIndexWorkerData {
   /** Absolute path to the SQLite index file. */
   dbPath: string
-  roots: MapRootFolder[]
+  roots: LocalMapRootFolder[]
 }
 
 /**
@@ -26,9 +26,9 @@ export interface MapIndexCalls {
   folders: (parent?: string) => LocalMapFolder[]
   status: () => LocalMapLibraryStatus
   /** The path of an indexed, readable map file with this hash, for rendering its image. */
-  findPathByHash: (hash: string) => string | undefined
+  findPathByHash: (hash: string) => Promise<string | undefined>
   /** Replaces the indexed folders. Rides the call channel so it stays ordered with queries. */
-  setRoots: (roots: MapRootFolder[]) => void
+  setRoots: (roots: LocalMapRootFolder[]) => void
 }
 
 // --- Main thread -> worker ---

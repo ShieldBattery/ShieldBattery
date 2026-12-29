@@ -65,7 +65,7 @@ export enum MapListing {
   Yours = 'yours',
   /** The maps the viewer starred: their Starred collection. */
   Starred = 'starred',
-  /** The map files in the user's StarCraft map folders (desktop app only). */
+  /** The map files in the user's map folders (desktop app only). */
   Local = 'local',
 }
 

@@ -10,6 +10,7 @@ export enum UserSettingsPage {
 export enum AppSettingsPage {
   Sound = 'AppSound',
   Replays = 'AppReplays',
+  Maps = 'AppMaps',
   System = 'AppSystem',
 }
 

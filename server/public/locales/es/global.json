@@ -2607,7 +2607,7 @@
       "matchesOnThisPc_many": "{{count}} en este PC",
       "matchesOnThisPc_other": "{{count}} en este PC",
       "noInstallFolder": "Configura la ruta de StarCraft en Ajustes para incluir los mapas de tu carpeta de instalación.",
-      "noMapFiles": "No se encontraron archivos de mapa en tus carpetas de mapas de StarCraft.",
+      "noMapFiles": "No se encontraron archivos de mapa en tus carpetas de mapas.",
       "onlyOnThisPc": "Este mapa solo está en este PC.",
       "onThisPc": "En este PC",
       "pickUploadsNote": "La primera vez que eliges un mapa, se sube a ShieldBattery para que los demás jugadores puedan descargarlo.",
@@ -3487,8 +3487,16 @@
       "title": "Ajustes (Alt + S)"
     },
     "app": {
+      "folders": {
+        "add": "Añadir carpeta",
+        "remove": "Quitar carpeta"
+      },
+      "maps": {
+        "addFolderTitle": "Selecciona una carpeta de mapas",
+        "foldersTitle": "Carpetas de mapas",
+        "title": "Mapas"
+      },
       "replays": {
-        "addFolder": "Añadir carpeta",
         "addFolderTitle": "Selecciona una carpeta de replays",
         "foldersDescription": "Carpetas indexadas por tu biblioteca de replays. La carpeta de replays predeterminada de StarCraft se añade automáticamente. Al quitar una carpeta, sus replays se eliminan de la biblioteca, incluidos sus marcadores y entradas en playlists.",
         "foldersTitle": "Carpetas de replays",
@@ -3523,7 +3531,6 @@
         },
         "openingTitle": "Abrir replays",
         "quickOpen": "Inicie los replays abiertos con ShieldBattery inmediatamente sin vista previa",
-        "removeFolder": "Quitar carpeta",
         "title": "Replays"
       },
       "sound": {

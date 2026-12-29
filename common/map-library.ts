@@ -1,11 +1,11 @@
 import { MapExtension } from './maps'
 
 /**
- * Types for the app's index of the map files in the user's StarCraft map folders (the "On this PC"
- * maps), shared between the app's indexing worker and the renderer.
+ * Types for the app's index of the map files in the user's map folders (the "On this PC" maps),
+ * shared between the app's indexing worker and the renderer.
  */
 
-/** The map folders the app indexes, by the key their files' folders start with. */
+/** StarCraft's own map folders, which are always indexed, by their `LocalMapRootFolder.key`. */
 export enum LocalMapRoot {
   /** The `Maps` folder of the StarCraft install. */
   Install = 'install',
@@ -13,7 +13,17 @@ export enum LocalMapRoot {
   Documents = 'documents',
 }
 
-export const ALL_LOCAL_MAP_ROOTS: ReadonlyArray<LocalMapRoot> = Object.values(LocalMapRoot)
+/** A folder the app indexes map files in, along with the folders below it. */
+export interface LocalMapRootFolder {
+  /**
+   * What the `LocalMapFile.folder` of the files in it starts with: a `LocalMapRoot` for StarCraft's
+   * own folders, or the folder's own path for one the user added. A path always has a drive or a
+   * server in it, so no added folder can be mistaken for StarCraft's.
+   */
+  key: string
+  /** The folder's absolute path. */
+  path: string
+}
 
 /** The path the app serves local map files' images under, followed by the file's hash. */
 export const LOCAL_MAP_IMAGE_PATH_PREFIX = '/local-map-image/'
@@ -46,8 +56,8 @@ export interface LocalMapFile {
   /** The file's absolute path. */
   path: string
   /**
-   * The file's folder: its root's key, then the folders below that root, `/`-separated (e.g.
-   * `documents/Download/UMS`).
+   * The file's folder: the key of the `LocalMapRootFolder` it's in, then the folders below that one,
+   * `/`-separated (e.g. `documents/Download/UMS` or `D:\Maps/UMS`).
    */
   folder: string
   fileName: string
@@ -187,6 +197,8 @@ export interface LocalMapLibraryStatus {
   totalIndexed: number
   /** Present while files are being scanned or indexed. */
   progress?: LocalMapIndexProgress
-  /** The folders being indexed, by root. */
-  roots: Array<{ root: LocalMapRoot; path: string }>
+  /**
+   * The folders being indexed. One whose files are all listed under another of them isn't included.
+   */
+  roots: LocalMapRootFolder[]
 }

@@ -34,7 +34,7 @@ export enum MapCatalogTab {
   /** The collections the viewer can browse (see {@link MAP_COLLECTIONS_SEGMENT}). */
   Collections = 'collections',
   Yours = 'yours',
-  /** The map files in the user's StarCraft map folders (desktop app only). */
+  /** The map files in the user's map folders (desktop app only). */
   Local = 'local',
 }
 

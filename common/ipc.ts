@@ -24,6 +24,7 @@ import {
   LocalMapLibraryStatus,
   LocalMapQuery,
   LocalMapQueryResult,
+  LocalMapRootFolder,
 } from './map-library'
 import { MapDownloadOutcome, MapExtension } from './maps'
 import { ReplayChat } from './replays'
@@ -442,6 +443,8 @@ interface IpcInvokeables {
    * renderer can't compute the OS documents directory itself.
    */
   settingsGetDefaultReplayFolder: () => Promise<string>
+  /** Returns StarCraft's own map folders, which are always part of the maps on this PC. */
+  settingsGetStarcraftMapFolders: () => Promise<LocalMapRootFolder[]>
   settingsGetPrimaryResolution: () => Promise<{ width: number; height: number }>
   settingsGetMonitorInfo: () => Promise<{ primary: Display; monitors: Display[] }>
   settingsOverwriteBlizzardFile: () => void
