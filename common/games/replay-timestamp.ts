@@ -53,6 +53,20 @@ export function formatReplayTimestamp(seconds: number): string {
   return (hours ? `${hours}h` : '') + (hours || minutes ? `${minutes}m` : '') + `${secs}s`
 }
 
+/**
+ * Returns the time a link into a game's replay should start it at, or `undefined` if it should start
+ * from the beginning: the link has no time, or it's past the end of the game, where there's nothing
+ * to show. A game with no recorded length accepts any time.
+ */
+export function getReplayStartTimestamp(
+  linkedSeconds: number | undefined,
+  gameLengthMs: number | null | undefined,
+): number | undefined {
+  return linkedSeconds !== undefined && (!gameLengthMs || linkedSeconds * 1000 < gameLengthMs)
+    ? linkedSeconds
+    : undefined
+}
+
 /** The simulation frame the in-game clock reaches the given time on. */
 export function replayFrameForSeconds(seconds: number): number {
   return Math.round((seconds * 1000) / MS_PER_GAME_FRAME)

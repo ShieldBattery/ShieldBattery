@@ -1,16 +1,22 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import i18next from 'i18next'
+import { initReactI18next } from 'react-i18next'
+import { Provider as ReduxProvider } from 'react-redux'
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { GameConfigPlayer, GameSource } from '../../common/games/configuration'
 import { GameType } from '../../common/games/game-type'
 import { GameRecordJson } from '../../common/games/games'
 import { makeSeasonId, MatchmakingSeasonJson } from '../../common/matchmaking'
 import { asMockedFunction } from '../../common/testing/mocks'
 import { makeSbUserId } from '../../common/users/sb-user-id'
+import createStore from '../create-store'
 import { dispatch } from '../dispatch-registry'
 import { fetchJson } from '../network/fetch'
 import { FetchError } from '../network/fetch-errors'
 import {
   collapseMatchupSide,
   findSeasonAt,
+  GameLinkCardContent,
   getMatchupColumns,
   getMatchupHeight,
   getVersusSides,
@@ -278,5 +284,59 @@ describe('client/games/game-link-card/findSeasonAt', () => {
   test('finds nothing before the first season or when its season is missing', () => {
     expect(findSeasonAt(SEASONS, 500)).toBeUndefined()
     expect(findSeasonAt([season(3, 3000)], 2500)).toBeUndefined()
+  })
+})
+
+describe('client/games/game-link-card/GameLinkCardContent', () => {
+  const GAME_LENGTH_MS = 20 * 60 * 1000
+
+  beforeAll(async () => {
+    await i18next
+      .use(initReactI18next)
+      .init({ lng: 'en', resources: {}, interpolation: { escapeValue: false } })
+  })
+
+  afterEach(() => {
+    cleanup()
+  })
+
+  function renderWatchButton(linkedSeconds: number | undefined) {
+    const onWatch = vi.fn()
+    const game = {
+      ...makeGame(GameType.Melee, [[player(1), player(2)]]),
+      startTime: 0,
+      gameLength: GAME_LENGTH_MS,
+      results: null,
+    } as GameRecordJson
+    render(
+      <ReduxProvider store={createStore()}>
+        <GameLinkCardContent
+          state={{ status: 'loaded', game, map: undefined, divisionById: undefined }}
+          onClick={() => {}}
+          onWatch={onWatch}
+          linkedSeconds={linkedSeconds}
+        />
+      </ReduxProvider>,
+    )
+    return { button: screen.getByTestId('game-link-card-watch-button'), onWatch }
+  }
+
+  test('watches from the time the link points at', () => {
+    const { button, onWatch } = renderWatchButton(15 * 60)
+    expect(button.textContent).toContain('Watch from 15:00')
+
+    fireEvent.click(button)
+    expect(onWatch).toHaveBeenCalledWith(15 * 60)
+  })
+
+  test('watches from the beginning when the link has no time, or one past the end', () => {
+    for (const linkedSeconds of [undefined, 25 * 60]) {
+      const { button, onWatch } = renderWatchButton(linkedSeconds)
+      expect(button.textContent).not.toContain('Watch from')
+
+      fireEvent.click(button)
+      expect(onWatch).toHaveBeenCalledWith(undefined)
+      cleanup()
+    }
   })
 })

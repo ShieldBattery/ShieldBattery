@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { GetGameResponse } from '../../common/games/games'
+import { ResultsSubPage } from '../../common/games/results-sub-page'
+import { encodePrettyId } from '../../common/pretty-id'
 import { fetchJson } from '../network/fetch'
 import { ensureReplayCached, startReplay } from '../replays/action-creators'
-import { watchGameReplay } from './action-creators'
+import { getGameReplayTimestampUrl, watchGameReplay } from './action-creators'
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn() }))
 
@@ -47,18 +49,38 @@ function viewFetches() {
   return vi.mocked(fetchJson).mock.calls.filter(([url]) => String(url).includes(VIEW_URL_PART))
 }
 
-function runWatch(): Promise<{ dispatched: unknown[]; error: unknown }> {
+function runWatch(startFrame?: number): Promise<{ dispatched: unknown[]; error: unknown }> {
   const dispatched: unknown[] = []
   return new Promise(resolve => {
-    watchGameReplay(HELD_REPLAY, GAME_ID, {
-      onSuccess: () => resolve({ dispatched, error: undefined }),
-      onError: error => resolve({ dispatched, error }),
-    })(action => {
+    watchGameReplay(
+      HELD_REPLAY,
+      GAME_ID,
+      {
+        onSuccess: () => resolve({ dispatched, error: undefined }),
+        onError: error => resolve({ dispatched, error }),
+      },
+      startFrame,
+    )(action => {
       dispatched.push(action)
       return action
     }, vi.fn())
   })
 }
+
+describe('client/games/action-creators/getGameReplayTimestampUrl', () => {
+  const gameUuid = '9a3e0000-0000-0000-0000-000000000077'
+  const routeId = encodePrettyId(gameUuid)
+
+  test('links to the results page at a time', () => {
+    expect(getGameReplayTimestampUrl(gameUuid, 900)).toBe(`/games/${routeId}?t=15m0s`)
+  })
+
+  test('links to a tab of the results page at a time', () => {
+    expect(getGameReplayTimestampUrl(gameUuid, 900, ResultsSubPage.Summary)).toBe(
+      `/games/${routeId}/summary?t=15m0s`,
+    )
+  })
+})
 
 describe('client/games/action-creators/watchGameReplay', () => {
   beforeEach(() => {
@@ -80,6 +102,18 @@ describe('client/games/action-creators/watchGameReplay', () => {
     expect(startReplay).toHaveBeenCalledWith({
       path: 'C:/cache/replay-1.rep',
       name: `Replay ${GAME_ID}`,
+    })
+  })
+
+  test('starts a replay at the given frame', async () => {
+    mocks.invoke.mockResolvedValue('C:/cache/replay-1.rep')
+
+    await runWatch(1000)
+
+    expect(startReplay).toHaveBeenCalledWith({
+      path: 'C:/cache/replay-1.rep',
+      name: `Replay ${GAME_ID}`,
+      startFrame: 1000,
     })
   })
 

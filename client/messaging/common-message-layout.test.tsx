@@ -416,6 +416,21 @@ describe('client/messaging/common-message-layout/TextMessage', () => {
       })
     })
 
+    test('a game results link with a time resolves to that time', () => {
+      expect(gameFromMessageLink(`https://shieldbattery.net/games/${ROUTE_GAME_ID}?t=15m`)).toEqual(
+        { gameId: GAME_ID, subPage: undefined, timestampSeconds: 900 },
+      )
+      expect(
+        gameFromMessageLink(`https://shieldbattery.net/games/${ROUTE_GAME_ID}/summary?t=12m34s`),
+      ).toEqual({ gameId: GAME_ID, subPage: 'summary', timestampSeconds: 754 })
+      expect(
+        gameFromMessageLink(`https://shieldbattery.net/games/${ROUTE_GAME_ID}/?t=15m`),
+      ).toEqual({ gameId: GAME_ID, subPage: undefined, timestampSeconds: 900 })
+      expect(
+        gameFromMessageLink(`https://shieldbattery.net/games/${ROUTE_GAME_ID}?t=soon`),
+      ).toEqual({ gameId: GAME_ID, subPage: undefined, timestampSeconds: undefined })
+    })
+
     test('non-game ShieldBattery paths resolve to no game', () => {
       expect(gameFromMessageLink('https://shieldbattery.net/games/')).toBeUndefined()
       expect(gameFromMessageLink('https://shieldbattery.net/games/not-a-game-id')).toBeUndefined()

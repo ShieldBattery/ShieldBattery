@@ -131,7 +131,7 @@ function GameRecordSidePanelContent({
           label={t('gameDetails.buttonWatchReplay', 'Watch replay')}
           iconStart='play_arrow'
           disabled={isStartingReplay}
-          onClick={onWatchReplay}
+          onClick={() => onWatchReplay()}
         />
       ) : (
         <GameSidePanelPrimaryAction

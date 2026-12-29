@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import {
   formatReplayTimestamp,
+  getReplayStartTimestamp,
   parseReplayTimestamp,
   replayFrameForSeconds,
 } from './replay-timestamp'
@@ -51,6 +52,26 @@ describe('formatReplayTimestamp', () => {
     for (const seconds of [1, 59, 60, 754, 3599, 3600, 7322]) {
       expect(parseReplayTimestamp(formatReplayTimestamp(seconds))).toBe(seconds)
     }
+  })
+})
+
+describe('getReplayStartTimestamp', () => {
+  test('keeps a time within the game', () => {
+    expect(getReplayStartTimestamp(900, 901_000)).toBe(900)
+  })
+
+  test('ignores a time at or past the end of the game', () => {
+    expect(getReplayStartTimestamp(900, 900_000)).toBeUndefined()
+    expect(getReplayStartTimestamp(900, 60_000)).toBeUndefined()
+  })
+
+  test('keeps any time when the length of the game is unknown', () => {
+    expect(getReplayStartTimestamp(900, undefined)).toBe(900)
+    expect(getReplayStartTimestamp(900, null)).toBe(900)
+  })
+
+  test('has no start time without a linked one', () => {
+    expect(getReplayStartTimestamp(undefined, 900_000)).toBeUndefined()
   })
 })
 

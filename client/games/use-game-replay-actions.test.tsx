@@ -69,6 +69,14 @@ describe('client/games/use-game-replay-actions', () => {
     expect(result.current[1].isStartingReplay).toBe(true)
   })
 
+  test('starts at the frame of the given game time', () => {
+    const { result } = renderTwoSurfaces()
+
+    act(() => result.current[0].onWatchReplay(42))
+
+    expect(vi.mocked(watchGameReplay).mock.lastCall![3]).toBe(1000)
+  })
+
   test('allows watching again once the replay has started', () => {
     const { result } = renderTwoSurfaces()
 

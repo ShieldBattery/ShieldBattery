@@ -28,6 +28,7 @@ import {
   NetcodeV2RequestedRegion,
 } from '../../common/games/netcode-v2'
 import {
+  getReplayStartTimestamp,
   parseReplayTimestamp,
   REPLAY_TIMESTAMP_PARAM,
   replayFrameForSeconds,
@@ -424,11 +425,7 @@ export function ConnectedGameResultsPage({
     return t('gameDetails.headlineDefault', 'Results')
   }, [game, t, selfUser, selfIsParticipant, masked])
 
-  // A link to a time past the end of the game has nothing to show there.
-  const startTimestamp =
-    linkedTimestamp !== undefined && (!game?.gameLength || linkedTimestamp * 1000 < game.gameLength)
-      ? linkedTimestamp
-      : undefined
+  const startTimestamp = getReplayStartTimestamp(linkedTimestamp, game?.gameLength)
 
   const onWatchReplay = (fromSeconds?: number) => {
     if (!replayInfo || !IS_ELECTRON) return
