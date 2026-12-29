@@ -83,6 +83,10 @@ export interface LocalMapInfo {
 export interface LocalMapDetails extends LocalMapInfo {
   /** The map's own description, with color codes removed. Empty if the map doesn't set one. */
   description: string
+  /** The player slots in every game type but Use Map Settings, whatever the map's kind is. */
+  slots: number
+  /** The player slots with Use Map Settings, whatever the map's kind is. */
+  umsSlots: number
 }
 
 /** A map file read by its path, which can be in any folder on this PC. */
@@ -100,11 +104,22 @@ export interface LocalMapFileDetails {
   map: LocalMapDetails
 }
 
+/** The name a map file on this PC goes by: its own name, else its file name. */
+export function localMapName(file: { fileName: string; map?: Pick<LocalMapInfo, 'name'> }): string {
+  if (file.map?.name) {
+    return file.map.name
+  }
+  const dot = file.fileName.lastIndexOf('.')
+  return dot === -1 ? file.fileName : file.fileName.slice(0, dot)
+}
+
 /** How reading a map file by its path went. */
 export type LocalMapFileRead =
   | { status: 'read'; file: LocalMapFileDetails }
   /** There's no file at the path. */
   | { status: 'missing' }
+  /** The file is larger than the largest map file ShieldBattery takes. */
+  | { status: 'tooLarge' }
   /** The file isn't a map that can be read, or couldn't be opened. */
   | { status: 'unreadable' }
 

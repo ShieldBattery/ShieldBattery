@@ -1,4 +1,5 @@
 import { DEFAULT_MAX_FILE_SIZE_BYTES, FilesErrorCode } from '../../common/files'
+import { MapServiceErrorCode } from '../../common/maps'
 import { fetchJson } from '../network/fetch'
 import { postFormWithProgress } from '../network/upload-with-progress'
 
@@ -12,13 +13,18 @@ function getExtension(filePath: string) {
 }
 
 export class ClientSideUploadError extends Error {
-  code: FilesErrorCode
+  code: FilesErrorCode | MapServiceErrorCode
 
-  constructor(code: FilesErrorCode, message: string) {
+  constructor(code: FilesErrorCode | MapServiceErrorCode, message: string) {
     super(message)
     this.name = 'ClientSideUploadError'
     this.code = code
   }
+}
+
+/** A map file on this PC isn't where it was anymore. */
+export class LocalMapFileMissingError extends Error {
+  override name = 'LocalMapFileMissingError'
 }
 
 /**

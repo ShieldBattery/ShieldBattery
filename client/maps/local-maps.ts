@@ -3,9 +3,11 @@ import { debounce } from 'lodash-es'
 import { useEffect, useState } from 'react'
 import { Client, useClient } from 'urql'
 import { timeoutPromise } from '../../common/async/timeout-promise'
+import { FilesErrorCode } from '../../common/files'
 import { TypedIpcRenderer } from '../../common/ipc'
 import {
   LocalMapFile,
+  LocalMapFileDetails,
   LocalMapFileRead,
   LocalMapFolder,
   LocalMapIndexProgress,
@@ -14,14 +16,17 @@ import {
   LocalMapQueryResult,
 } from '../../common/map-library'
 import { urlForMap } from '../../common/map-url'
-import { SbMapId } from '../../common/maps'
+import { MapServiceErrorCode, SbMapId } from '../../common/maps'
 import { graphql } from '../gql'
 import { jotaiStore } from '../jotai-store'
 import { push } from '../navigation/routing'
 import { useAppDispatch } from '../redux-hooks'
 import { mapUploadErrorMessage, uploadMapFile } from './action-creators'
+import { UploadedMap } from './actions'
 import { canReadLocalMapPath, openChosenMapFilePage } from './local-map-paths'
-import { mapLibraryVersionAtom } from './map-uploads'
+import { isServerMap, MapChoice } from './map-choice'
+import { mapLibraryVersionAtom, useAddMapFileToLibrary } from './map-uploads'
+import { ClientSideUploadError, LocalMapFileMissingError } from './upload'
 
 /**
  * Access to the app's index of the map files in the user's StarCraft map folders (the "On this PC"
@@ -34,8 +39,6 @@ const ipcRenderer = new TypedIpcRenderer()
 const localMapsVersionAtom = atom(0)
 /** How far the index is through scanning or indexing files, while it is. */
 const localMapsProgressAtom = atom<LocalMapIndexProgress | undefined>(undefined)
-/** Changes whenever the map file whose page is open does. */
-const followedFileVersionAtom = atom(0)
 
 /** Index changes come in bursts while files are indexed; reading once per burst is enough. */
 const CHANGE_DEBOUNCE_MS = 300
@@ -55,8 +58,10 @@ function listenForIndexEvents() {
   ipcRenderer.on('localMapsIndexProgress', (_event, progress) => {
     jotaiStore.set(localMapsProgressAtom, progress)
   })
-  ipcRenderer.on('localMapsFollowedFileChanged', () => {
-    jotaiStore.set(followedFileVersionAtom, v => v + 1)
+  ipcRenderer.on('localMapsFollowedFileChanged', (_event, path) => {
+    for (const onChanged of Array.from(followers.get(path) ?? [])) {
+      onChanged(path)
+    }
   })
 }
 
@@ -132,26 +137,62 @@ export function readLocalMapsStatus(version: number): Promise<IndexRead<LocalMap
   })
 }
 
+/** What to call when each followed map file changes, by the file's path. */
+const followers = new Map<string, Set<(path: string) => void>>()
+
+/**
+ * Calls `onChanged` whenever one of the map files at `paths` is saved, moved or deleted. They can be
+ * in any folder on this PC. Returns a function that stops that.
+ */
+export function followLocalMapFiles(
+  paths: ReadonlyArray<string>,
+  onChanged: (path: string) => void,
+): () => void {
+  listenForIndexEvents()
+  const sendFollowed = () => {
+    ipcRenderer.send('localMapsFollowFiles', Array.from(followers.keys()))
+  }
+
+  const newPaths = paths.filter(path => !followers.has(path))
+  for (const path of paths) {
+    followers.set(path, (followers.get(path) ?? new Set()).add(onChanged))
+  }
+  if (newPaths.length) {
+    sendFollowed()
+  }
+
+  return () => {
+    for (const path of paths) {
+      followers.get(path)?.delete(onChanged)
+    }
+    // A file that's followed again right away (by an effect that runs again) stays followed
+    // throughout, so none of its changes are missed
+    queueMicrotask(() => {
+      const unfollowed = paths.filter(path => followers.get(path)?.size === 0)
+      for (const path of unfollowed) {
+        followers.delete(path)
+      }
+      if (unfollowed.length) {
+        sendFollowed()
+      }
+    })
+  }
+}
+
 /**
  * What reading the map file at `path` gave, which can be in any folder on this PC, or `undefined`
- * until it's been read. The file is read again whenever it's saved, moved or deleted. Only one file
- * can be followed at a time, so this is for the page of a single file. A path that may not be read (see
- * {@link canReadLocalMapPath}) counts as unreadable.
+ * until it's been read. The file is read again whenever it's saved, moved or deleted. A path that may
+ * not be read (see {@link canReadLocalMapPath}) counts as unreadable.
  */
 export function useLocalMapFile(path: string): LocalMapFileRead | undefined {
-  const version = useAtomValue(followedFileVersionAtom)
+  const [version, setVersion] = useState(0)
   const [read, setRead] = useState<LocalMapFileRead>()
 
   // Runs before the first read, so a save right after that read isn't missed
   useEffect(() => {
-    if (!canReadLocalMapPath(path)) {
-      return undefined
-    }
-    listenForIndexEvents()
-    ipcRenderer.send('localMapsFollowFile', path)
-    return () => {
-      ipcRenderer.send('localMapsFollowFile', undefined)
-    }
+    return canReadLocalMapPath(path)
+      ? followLocalMapFiles([path], () => setVersion(v => v + 1))
+      : undefined
   }, [path])
 
   useEffect(() => {
@@ -214,12 +255,12 @@ async function findKnownMap(
 }
 
 /**
- * How long opening a file waits for the server to say whether it has the file. A file can be looked
- * at without the server, so one that doesn't answer mustn't hold it up.
+ * How long opening or choosing a file waits for the server to say whether it has the file. Neither
+ * needs the server, so one that doesn't answer mustn't hold them up.
  */
 const OPEN_CHECK_TIMEOUT_MS = 3000
 
-/** The server's map for a file that's being opened, if it has one and says so in time. */
+/** The server's map for a file that's being opened or chosen, if it has one and says so in time. */
 export function findMapToOpen(
   client: Client,
   hash: string,
@@ -228,6 +269,74 @@ export function findMapToOpen(
     findKnownMap(client, hash).catch(() => undefined),
     timeoutPromise(OPEN_CHECK_TIMEOUT_MS)[0].then(() => undefined),
   ])
+}
+
+const LocalAddToLibraryMutation = graphql(/* GraphQL */ `
+  mutation LocalAddToLibrary($id: SbMapId!) {
+    mapAddToLibrary(id: $id) {
+      id
+      inLibrary
+    }
+  }
+`)
+
+/**
+ * Puts the server's map for a file the viewer picked in the viewer's own maps, as uploading the file
+ * would have.
+ */
+export function addPickedMapToLibrary(client: Client, mapId: SbMapId): void {
+  client
+    .mutation(LocalAddToLibraryMutation, { id: mapId })
+    .toPromise()
+    .catch(() => {})
+}
+
+/**
+ * Reads the map file at `path`. Rejects if it can't be played, with an error whose message
+ * {@link mapUploadErrorMessage} has.
+ */
+export async function readPlayableMapFile(path: string): Promise<LocalMapFileDetails> {
+  const read = await ipcRenderer.invoke('localMapsReadFile', path)
+  if (read?.status === 'missing') {
+    throw new LocalMapFileMissingError(`there is no file at ${path}`)
+  }
+  if (read?.status === 'tooLarge') {
+    throw new ClientSideUploadError(FilesErrorCode.MaxFileSizeExceeded, 'the file is too large')
+  }
+  if (read?.status !== 'read') {
+    throw new ClientSideUploadError(MapServiceErrorCode.InvalidMapFile, "the file can't be read")
+  }
+  const { file } = read
+  if (!file.map.slots && !file.map.umsSlots) {
+    throw new ClientSideUploadError(MapServiceErrorCode.NoPlayerSlots, 'the map has no slots')
+  }
+  return file
+}
+
+/**
+ * Chooses the map file at `path` to be played, without uploading it: resolves to the server's map
+ * with the same contents, or else to the file itself. Rejects if the file can't be played, with an
+ * error whose message {@link mapUploadErrorMessage} has.
+ */
+export async function chooseLocalMap(client: Client, path: string): Promise<MapChoice> {
+  const file = await readPlayableMapFile(path)
+  return (await findMapToOpen(client, file.hash))?.id ?? file
+}
+
+/**
+ * Returns a function that adds the map file at `path` to the viewer's own maps as it's on disk by
+ * then, uploading it if the server doesn't have it. Rejects like {@link chooseLocalMap}.
+ */
+export function useUploadLocalMap(): (
+  path: string,
+  onProgress?: (fraction: number) => void,
+) => Promise<UploadedMap> {
+  const addToLibrary = useAddMapFileToLibrary()
+  return async (path, onProgress) => {
+    const { fileName } = await readPlayableMapFile(path)
+    const bytes = await ipcRenderer.invoke('fsReadFile', path)
+    return addToLibrary(new File([bytes!], fileName), onProgress)
+  }
 }
 
 function useSetLocalMapUpload(): (path: string, upload: LocalMapUpload | undefined) => void {
@@ -332,5 +441,31 @@ export function useChooseLocalMapFile(): (
       .catch(() => undefined)
       .then(known => (known ? finish({ id: known.id, uploaded: false }) : upload()))
       .catch(() => {})
+  }
+}
+
+/**
+ * Returns a function that picks a file on this PC without uploading it: `onPicked` gets the server's
+ * map with the same contents, or else the file itself, and returns whether picking it succeeded.
+ * The file's state is tracked in {@link useLocalMapUploads} until then.
+ */
+export function usePickLocalMapFile(): (
+  file: LocalMapFile,
+  onPicked: (map: MapChoice) => Promise<boolean>,
+) => void {
+  const client = useClient()
+  const update = useSetLocalMapUpload()
+
+  return (file, onPicked) => {
+    update(file.path, { checking: true })
+    chooseLocalMap(client, file.path)
+      .then(map => {
+        if (isServerMap(map)) {
+          addPickedMapToLibrary(client, map)
+        }
+        return onPicked(map)
+      })
+      .then(ok => update(file.path, ok ? undefined : { pickFailed: true }))
+      .catch((err: unknown) => update(file.path, { error: mapUploadErrorMessage(err) }))
   }
 }

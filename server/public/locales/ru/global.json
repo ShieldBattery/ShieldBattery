@@ -1948,11 +1948,13 @@
       "allowObserversWithMax": "Разрешить зрителей (до {{maxObservers}})",
       "errorDialogTitle": "Ошибка при создании лобби",
       "errorGeneric": "Что-то пошло не так при создании лобби. Пожалуйста, попробуйте ещё раз.",
+      "errorMapUpload": "{{fileName}}: {{reason}}",
       "gameSubTypeHeader": "Команды",
       "gameSubTypeOption": "{{numTeams}} команды",
       "gameSubTypeOptionTvB": "{{topSlots}} против {{bottomSlots}}",
       "gameTypeHeader": "Тип игры",
       "lobbyName": "Название лобби",
+      "localMapNote": "Загрузится при создании лобби",
       "lockedAlliances": "Закрепить союзы",
       "mapPlayerCount_one": "{{count}} игрок",
       "mapPlayerCount_few": "{{count}} игрока",
@@ -1998,6 +2000,8 @@
     },
     "gameSetup": {
       "dropToUpload": "Перетащите сюда карту, чтобы загрузить и выбрать её.",
+      "dropToUse": "Перетащите сюда карту, чтобы выбрать её.",
+      "oneFileAtATime": "Выбирайте по одному файлу карты за раз.",
       "title": "Настройки игры"
     },
     "hostGame": {
@@ -2011,6 +2015,7 @@
       "summarySlots_few": "{{count}} слота",
       "summarySlots_many": "{{count}} слотов",
       "summarySlots_other": "{{count}} слота",
+      "uploadingMap": "Загрузка {{name}} ({{number}} из {{total}})",
       "visibilityListedDescription": "Любой может присоединиться из списка лобби. Игры и реплеи общедоступны.",
       "visibilityUnlistedDescription": "Присоединиться могут только те, у кого есть ссылка. Остальные не увидят эти игры в профилях игроков, а скачать реплей могут только участники игры."
     },
@@ -2811,6 +2816,7 @@
       "addAll": "Добавить все",
       "addToCollection": "Добавить карты в «{{title}}»",
       "addToQueue": "Добавить карты в очередь",
+      "chooseFile": "Выбрать файл",
       "collectionCount_one": "{{count}} карта в этой подборке",
       "collectionCount_few": "{{count}} карты в этой подборке",
       "collectionCount_many": "{{count}} карт в этой подборке",

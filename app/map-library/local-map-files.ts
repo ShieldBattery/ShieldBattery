@@ -30,14 +30,15 @@ export interface LocalMapFilesOptions {
 }
 
 /**
- * Reads single map files by their path, wherever they are on this PC, and follows one of them for
+ * Reads single map files by their path, wherever they are on this PC, and follows some of them for
  * changes. Unlike the map index, this knows nothing about the user's map folders.
  */
 export class LocalMapFiles {
   /** The hash each file had when it was last read, by the file's path. */
   private readonly hashes = new Map<string, string>()
   private lastRead: Promise<unknown> = Promise.resolve()
-  private stopFollowing: (() => void) | undefined
+  /** What stops following each followed file, by the file's path. */
+  private readonly followed = new Map<string, () => void>()
 
   constructor(private readonly options: LocalMapFilesOptions) {}
 
@@ -58,10 +59,19 @@ export class LocalMapFiles {
     return undefined
   }
 
-  /** Reports changes of the file at `filePath` from now on, instead of the one followed before. */
-  follow(filePath: string | undefined): void {
-    this.stopFollowing?.()
-    this.stopFollowing = filePath ? this.watchFile(filePath) : undefined
+  /** Reports changes of the files at `filePaths` from now on, and of no others. */
+  follow(filePaths: ReadonlyArray<string>): void {
+    for (const [filePath, stopFollowing] of this.followed) {
+      if (!filePaths.includes(filePath)) {
+        stopFollowing()
+        this.followed.delete(filePath)
+      }
+    }
+    for (const filePath of filePaths) {
+      if (!this.followed.has(filePath)) {
+        this.followed.set(filePath, this.watchFile(filePath))
+      }
+    }
   }
 
   private async readNow(filePath: string): Promise<LocalMapFileRead> {
@@ -86,7 +96,7 @@ export class LocalMapFiles {
           const { mtimeMs, size } = await stat(filePath)
           // The server refuses larger files, so they could never be used
           if (size > MAX_MAP_FILE_SIZE_BYTES) {
-            return { status: 'unreadable' }
+            return { status: 'tooLarge' }
           }
           const hash = await reader.hash(filePath, size)
           const map = await reader.describe()

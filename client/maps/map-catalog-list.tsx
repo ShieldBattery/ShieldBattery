@@ -32,6 +32,7 @@ import {
   MapListing,
   ServerMapListing,
 } from './map-catalog-params'
+import { MapChoice } from './map-choice'
 import {
   mapTagLabel,
   MAX_FILTER_TAGS,
@@ -112,11 +113,20 @@ export interface MapPickOptions {
    * does. When only one map is being picked, that does nothing if another pick was started or the
    * picker was closed in the meantime.
    */
-  beginPick: () => (mapId: SbMapId, familyId?: string) => Promise<boolean>
+  beginPick: () => (map: MapChoice, familyId?: string) => Promise<boolean>
+  /**
+   * Whether files on this PC that the server doesn't have are picked as they are. Otherwise they're
+   * uploaded to pick them.
+   */
+  picksLocalFiles?: boolean
   /** The map currently chosen, marked on its tile. */
   selectedMapId?: SbMapId
+  /** The hash of the file currently chosen, marked on its tile among the files on this PC. */
+  selectedHash?: string
   /** Where each map sits in the lobby's map queue (1-based), for maps that are queued. */
   queuePositions?: ReadonlyMap<SbMapId, ReadonlyArray<number>>
+  /** The same as `queuePositions`, by the hash of the map's file. */
+  queuePositionsByHash?: ReadonlyMap<string, ReadonlyArray<number>>
   /** The map whose pick is being completed. */
   pendingMapId?: SbMapId
   /** The map whose last pick failed. */

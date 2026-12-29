@@ -20,6 +20,50 @@ export function gameTypeForMap(
   return gameType === GameType.UseMapSettings ? regularGameType : gameType
 }
 
+/** What the game type set up for a map depends on. */
+export interface GameTypeMapInfo {
+  kind: MapInfoKind
+  mapData: { slots: number }
+}
+
+/**
+ * Returns the game type and sub-type to go on with once `map` takes the place of `prevMap`, which
+ * they were set up for. A newer save of the same map file keeps any game type picked for it, unless
+ * the save turned it into the other kind of map.
+ */
+export function gameSetupForMap({
+  gameType,
+  gameSubType,
+  prevMap,
+  map,
+  isNewSave,
+  regularGameType,
+}: {
+  gameType: GameType
+  gameSubType: number
+  prevMap: GameTypeMapInfo | undefined
+  map: GameTypeMapInfo
+  isNewSave: boolean
+  regularGameType?: GameType
+}): { gameType: GameType; gameSubType: number } {
+  const nextGameType =
+    isNewSave && prevMap?.kind === map.kind
+      ? gameType
+      : gameTypeForMap(gameType, map.kind, regularGameType)
+  return {
+    gameType: nextGameType,
+    gameSubType: isTeamType(nextGameType)
+      ? carriedOverGameSubType({
+          gameType,
+          gameSubType,
+          prevSlots: prevMap?.mapData.slots,
+          nextGameType,
+          slots: map.mapData.slots,
+        })
+      : gameSubType,
+  }
+}
+
 /**
  * Returns `gameSubType` as it carries over to `nextGameType` on a map with `slots` player slots,
  * having been set up for `gameType` on one with `prevSlots`. It's 0 for game types without

@@ -500,10 +500,10 @@ interface IpcRendererSendables {
   discordSetActivity: (activity: DiscordActivity | null) => void
 
   /**
-   * Starts sending `localMapsFollowedFileChanged` when the map file at `path` changes, instead of
-   * for the file followed before. `undefined` stops following.
+   * Starts sending `localMapsFollowedFileChanged` when one of the map files at `paths` changes, and
+   * stops sending it for any other file.
    */
-  localMapsFollowFile: (path: string | undefined) => void
+  localMapsFollowFiles: (paths: string[]) => void
 
   gameServerRegionsSetList: (regions: GameServerRegion[]) => void
 
@@ -610,7 +610,7 @@ interface IpcMainSendables {
    * work).
    */
   localMapsIndexProgress: (progress: LocalMapIndexProgress | undefined) => void
-  /** Sent after the file followed with `localMapsFollowFile` was saved, moved or deleted. */
+  /** Sent after a file followed with `localMapsFollowFiles` was saved, moved or deleted. */
   localMapsFollowedFileChanged: (path: string) => void
 
   replaysOpen: (replayPaths: string[]) => void

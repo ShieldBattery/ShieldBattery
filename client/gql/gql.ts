@@ -73,6 +73,7 @@ type Documents = {
   '\n  query MapSpawnsTestMaps {\n    maps(first: 100) {\n      edges {\n        node {\n          id\n          name\n          file {\n            id\n            image256Url\n            image512Url\n            image1024Url\n            image2048Url\n            imageSpawnsBaked\n            width\n            height\n            startLocations {\n              id\n              slot\n              x\n              y\n            }\n            umsContent\n          }\n        }\n      }\n    }\n  }\n': typeof types.MapSpawnsTestMapsDocument
   '\n  query MapSpawnsTestMap($id: SbMapId!) {\n    map(id: $id) {\n      id\n      name\n      file {\n        id\n        image256Url\n        image512Url\n        image1024Url\n        image2048Url\n        imageSpawnsBaked\n        width\n        height\n        startLocations {\n          id\n          slot\n          x\n          y\n        }\n        umsContent\n      }\n    }\n  }\n': typeof types.MapSpawnsTestMapDocument
   '\n  query LocalKnownMap($hashes: [String!]!) {\n    mapsByHash(hashes: $hashes) {\n      id\n      name\n    }\n  }\n': typeof types.LocalKnownMapDocument
+  '\n  mutation LocalAddToLibrary($id: SbMapId!) {\n    mapAddToLibrary(id: $id) {\n      id\n      inLibrary\n    }\n  }\n': typeof types.LocalAddToLibraryDocument
   '\n  query MapAddToCollection($fileId: SbMapId!, $staff: Boolean!) {\n    map(id: $fileId) {\n      id\n      family {\n        id\n        viewerCollectionIds\n      }\n    }\n    currentUser {\n      id\n      mapCollections {\n        id\n        kind\n        title\n        canEdit\n      }\n    }\n    staffCollections: mapCollections(section: STAFF, first: 100) @include(if: $staff) {\n      edges {\n        node {\n          id\n          kind\n          title\n          canEdit\n        }\n      }\n    }\n  }\n': typeof types.MapAddToCollectionDocument
   '\n  mutation MapAddToCollectionCreate($title: String!, $addMapId: SbMapId!) {\n    mapCollectionCreate(title: $title, addMapId: $addMapId) {\n      id\n      kind\n      title\n      canEdit\n    }\n  }\n': typeof types.MapAddToCollectionCreateDocument
   '\n  query MapCatalogAll(\n    $filter: MapFilter\n    $sort: MapSort\n    $after: String\n    $first: Int\n    $withCount: Boolean!\n  ) {\n    maps(filter: $filter, sort: $sort, after: $after, first: $first) {\n      totalCount @include(if: $withCount)\n      pageInfo {\n        hasNextPage\n        endCursor\n      }\n      edges {\n        cursor\n        node {\n          id\n          family {\n            id\n          }\n          ...MapTile_SbMapFragment\n        }\n      }\n    }\n  }\n': typeof types.MapCatalogAllDocument
@@ -128,7 +129,6 @@ type Documents = {
   '\n  mutation MapFeatureRemove($week: DateTime!, $kind: MapKind!) {\n    mapFeatureRemove(week: $week, kind: $kind)\n  }\n': typeof types.MapFeatureRemoveDocument
   '\n  query MapFeatureDialogWeeks($first: Int!) {\n    mapFeatures(first: $first) {\n      edges {\n        node {\n          id\n          ...MapFeaturePick_FeatureFragment\n        }\n      }\n    }\n  }\n': typeof types.MapFeatureDialogWeeksDocument
   '\n  fragment MapFileImage_FileFragment on MapFile {\n    id\n    image256Url\n    image512Url\n    image1024Url\n    image2048Url\n    imageSpawnsBaked\n    width\n    height\n    startLocations {\n      id\n      slot\n      x\n      y\n    }\n    umsContent\n  }\n': typeof types.MapFileImage_FileFragmentFragmentDoc
-  '\n  mutation LocalAddToLibrary($id: SbMapId!) {\n    mapAddToLibrary(id: $id) {\n      id\n      inLibrary\n    }\n  }\n': typeof types.LocalAddToLibraryDocument
   '\n  mutation MapFamilySetDefault($fileId: SbMapId!) {\n    mapFamilySetDefault(fileId: $fileId) {\n      id\n      name\n      current {\n        id\n        name\n      }\n      defaultMap {\n        id\n      }\n      defaultSetAt\n      defaultSetBy {\n        id\n        name\n      }\n    }\n  }\n': typeof types.MapFamilySetDefaultDocument
   '\n  fragment MapOwner_FamilyOwnerFragment on MapFamily {\n    id\n    owner {\n      id\n      name\n    }\n    ownerKind\n    ownerSetAt\n    credit\n    filesLocked\n  }\n': typeof types.MapOwner_FamilyOwnerFragmentFragmentDoc
   '\n  mutation MapOwnerClaim($familyId: UUID!, $note: String) {\n    mapOwnerClaim(familyId: $familyId, note: $note) {\n      id\n      granted\n      claim {\n        id\n        status\n        note\n        createdAt\n      }\n      family {\n        id\n        ...MapOwner_FamilyOwnerFragment\n      }\n    }\n  }\n': typeof types.MapOwnerClaimDocument
@@ -345,6 +345,8 @@ const documents: Documents = {
     types.MapSpawnsTestMapDocument,
   '\n  query LocalKnownMap($hashes: [String!]!) {\n    mapsByHash(hashes: $hashes) {\n      id\n      name\n    }\n  }\n':
     types.LocalKnownMapDocument,
+  '\n  mutation LocalAddToLibrary($id: SbMapId!) {\n    mapAddToLibrary(id: $id) {\n      id\n      inLibrary\n    }\n  }\n':
+    types.LocalAddToLibraryDocument,
   '\n  query MapAddToCollection($fileId: SbMapId!, $staff: Boolean!) {\n    map(id: $fileId) {\n      id\n      family {\n        id\n        viewerCollectionIds\n      }\n    }\n    currentUser {\n      id\n      mapCollections {\n        id\n        kind\n        title\n        canEdit\n      }\n    }\n    staffCollections: mapCollections(section: STAFF, first: 100) @include(if: $staff) {\n      edges {\n        node {\n          id\n          kind\n          title\n          canEdit\n        }\n      }\n    }\n  }\n':
     types.MapAddToCollectionDocument,
   '\n  mutation MapAddToCollectionCreate($title: String!, $addMapId: SbMapId!) {\n    mapCollectionCreate(title: $title, addMapId: $addMapId) {\n      id\n      kind\n      title\n      canEdit\n    }\n  }\n':
@@ -455,8 +457,6 @@ const documents: Documents = {
     types.MapFeatureDialogWeeksDocument,
   '\n  fragment MapFileImage_FileFragment on MapFile {\n    id\n    image256Url\n    image512Url\n    image1024Url\n    image2048Url\n    imageSpawnsBaked\n    width\n    height\n    startLocations {\n      id\n      slot\n      x\n      y\n    }\n    umsContent\n  }\n':
     types.MapFileImage_FileFragmentFragmentDoc,
-  '\n  mutation LocalAddToLibrary($id: SbMapId!) {\n    mapAddToLibrary(id: $id) {\n      id\n      inLibrary\n    }\n  }\n':
-    types.LocalAddToLibraryDocument,
   '\n  mutation MapFamilySetDefault($fileId: SbMapId!) {\n    mapFamilySetDefault(fileId: $fileId) {\n      id\n      name\n      current {\n        id\n        name\n      }\n      defaultMap {\n        id\n      }\n      defaultSetAt\n      defaultSetBy {\n        id\n        name\n      }\n    }\n  }\n':
     types.MapFamilySetDefaultDocument,
   '\n  fragment MapOwner_FamilyOwnerFragment on MapFamily {\n    id\n    owner {\n      id\n      name\n    }\n    ownerKind\n    ownerSetAt\n    credit\n    filesLocked\n  }\n':
@@ -1022,6 +1022,12 @@ export function graphql(
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
 export function graphql(
+  source: '\n  mutation LocalAddToLibrary($id: SbMapId!) {\n    mapAddToLibrary(id: $id) {\n      id\n      inLibrary\n    }\n  }\n',
+): (typeof documents)['\n  mutation LocalAddToLibrary($id: SbMapId!) {\n    mapAddToLibrary(id: $id) {\n      id\n      inLibrary\n    }\n  }\n']
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(
   source: '\n  query MapAddToCollection($fileId: SbMapId!, $staff: Boolean!) {\n    map(id: $fileId) {\n      id\n      family {\n        id\n        viewerCollectionIds\n      }\n    }\n    currentUser {\n      id\n      mapCollections {\n        id\n        kind\n        title\n        canEdit\n      }\n    }\n    staffCollections: mapCollections(section: STAFF, first: 100) @include(if: $staff) {\n      edges {\n        node {\n          id\n          kind\n          title\n          canEdit\n        }\n      }\n    }\n  }\n',
 ): (typeof documents)['\n  query MapAddToCollection($fileId: SbMapId!, $staff: Boolean!) {\n    map(id: $fileId) {\n      id\n      family {\n        id\n        viewerCollectionIds\n      }\n    }\n    currentUser {\n      id\n      mapCollections {\n        id\n        kind\n        title\n        canEdit\n      }\n    }\n    staffCollections: mapCollections(section: STAFF, first: 100) @include(if: $staff) {\n      edges {\n        node {\n          id\n          kind\n          title\n          canEdit\n        }\n      }\n    }\n  }\n']
 /**
@@ -1348,12 +1354,6 @@ export function graphql(
 export function graphql(
   source: '\n  fragment MapFileImage_FileFragment on MapFile {\n    id\n    image256Url\n    image512Url\n    image1024Url\n    image2048Url\n    imageSpawnsBaked\n    width\n    height\n    startLocations {\n      id\n      slot\n      x\n      y\n    }\n    umsContent\n  }\n',
 ): (typeof documents)['\n  fragment MapFileImage_FileFragment on MapFile {\n    id\n    image256Url\n    image512Url\n    image1024Url\n    image2048Url\n    imageSpawnsBaked\n    width\n    height\n    startLocations {\n      id\n      slot\n      x\n      y\n    }\n    umsContent\n  }\n']
-/**
- * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
- */
-export function graphql(
-  source: '\n  mutation LocalAddToLibrary($id: SbMapId!) {\n    mapAddToLibrary(id: $id) {\n      id\n      inLibrary\n    }\n  }\n',
-): (typeof documents)['\n  mutation LocalAddToLibrary($id: SbMapId!) {\n    mapAddToLibrary(id: $id) {\n      id\n      inLibrary\n    }\n  }\n']
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */

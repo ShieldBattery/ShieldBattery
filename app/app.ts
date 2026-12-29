@@ -1857,7 +1857,7 @@ app.on('ready', () => {
           logger,
         })
         ipcMain.handle('localMapsReadFile', (_, filePath) => localMapFiles.read(filePath))
-        ipcMain.on('localMapsFollowFile', (_, filePath) => localMapFiles.follow(filePath))
+        ipcMain.on('localMapsFollowFiles', (_, filePaths) => localMapFiles.follow(filePaths))
         // Files in the indexed folders, or ones read from anywhere else on this PC
         const findPathByHash = async (hash: string) =>
           (await library.findPathByHash(hash)) ?? localMapFiles.findPathByHash(hash)

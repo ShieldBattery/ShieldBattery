@@ -36,7 +36,7 @@ import { fetchJson } from '../network/fetch'
 import { isFetchError } from '../network/fetch-errors'
 import { makeServerRsUrl } from '../network/server-url'
 import { UploadedMap } from './actions'
-import { ClientSideUploadError, uploadFile } from './upload'
+import { ClientSideUploadError, LocalMapFileMissingError, uploadFile } from './upload'
 
 export function fetchBatchMapInfo(mapIds: ReadonlyArray<SbMapId>, signal?: AbortSignal) {
   const params = mapIds.map(m => urlPath`m=${m}`).join('&')
@@ -73,6 +73,9 @@ async function loadUploadedMap(mapId: SbMapId): Promise<UploadedMap> {
 
 /** Returns a message explaining why uploading a map failed with `err`, for showing the user. */
 export function mapUploadErrorMessage(err: unknown): string {
+  if (err instanceof LocalMapFileMissingError) {
+    return i18n.t('maps.local.fileMissing', 'This map file was moved or deleted.')
+  }
   if (err instanceof ClientSideUploadError || (isFetchError(err) && err.code)) {
     if (err.code === FilesErrorCode.MaxFileSizeExceeded) {
       return i18n.t('maps.local.mapFileSizeErrorMessage', {

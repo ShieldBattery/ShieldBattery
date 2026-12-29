@@ -1867,11 +1867,13 @@
       "allowObserversWithMax": "관전자 허용 (최대 {{maxObservers}}명)",
       "errorDialogTitle": "로비 생성 오류",
       "errorGeneric": "로비를 만드는 중 문제가 발생했습니다. 다시 시도해 주세요.",
+      "errorMapUpload": "{{fileName}}: {{reason}}",
       "gameSubTypeHeader": "팀 구성",
       "gameSubTypeOption": "{{numTeams}} 팀",
       "gameSubTypeOptionTvB": "{{topSlots}} 대 {{bottomSlots}}",
       "gameTypeHeader": "게임 모드",
       "lobbyName": "로비 이름",
+      "localMapNote": "로비를 만들 때 업로드됩니다",
       "lockedAlliances": "동맹 고정",
       "mapPlayerCount_other": "{{count}}인용",
       "mapRequired": "플레이할 맵을 선택해 주세요",
@@ -1905,6 +1907,8 @@
     },
     "gameSetup": {
       "dropToUpload": "여기에 맵을 끌어다 놓으면 업로드해서 바로 사용합니다.",
+      "dropToUse": "여기에 맵을 끌어다 놓으면 바로 사용합니다.",
+      "oneFileAtATime": "맵 파일은 한 번에 하나만 선택해 주세요.",
       "title": "게임 설정"
     },
     "hostGame": {
@@ -1915,6 +1919,7 @@
       "summaryObserversOff": "관전자 없음",
       "summaryObserversOn": "관전자 허용",
       "summarySlots_other": "슬롯 {{count}}개",
+      "uploadingMap": "{{name}} 업로드 중 ({{number}}/{{total}})",
       "visibilityListedDescription": "누구나 로비 목록에서 참가할 수 있습니다. 게임과 리플레이가 공개됩니다.",
       "visibilityUnlistedDescription": "링크가 있는 사람만 참가할 수 있습니다. 게임에 참여하지 않은 사람에게는 플레이어 프로필에 게임이 표시되지 않으며, 리플레이는 게임에 참여했던 사람만 다운로드할 수 있습니다."
     },
@@ -2625,6 +2630,7 @@
       "addAll": "모두 추가",
       "addToCollection": "{{title}}에 맵 추가",
       "addToQueue": "대기열에 맵 추가",
+      "chooseFile": "파일 선택",
       "collectionCount_other": "이 컬렉션의 맵 {{count}}개",
       "collectionFull": "컬렉션이 가득 찼습니다",
       "inQueue": "대기열 {{positions}}",

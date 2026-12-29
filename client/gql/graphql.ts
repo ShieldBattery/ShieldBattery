@@ -1578,6 +1578,14 @@ export type LocalKnownMapQueryVariables = Exact<{
 
 export type LocalKnownMapQuery = { mapsByHash: Array<{ id: Types.SbMapId; name: string }> }
 
+export type LocalAddToLibraryMutationVariables = Exact<{
+  id: Types.SbMapId
+}>
+
+export type LocalAddToLibraryMutation = {
+  mapAddToLibrary: { id: Types.SbMapId; inLibrary: boolean }
+}
+
 export type MapAddToCollectionQueryVariables = Exact<{
   fileId: Types.SbMapId
   staff: boolean
@@ -2568,14 +2576,6 @@ export type MapFileImage_FileFragmentFragment = {
   umsContent: boolean | null
   startLocations: Array<{ id: string; slot: number; x: number; y: number }>
 } & { ' $fragmentName'?: 'MapFileImage_FileFragmentFragment' }
-
-export type LocalAddToLibraryMutationVariables = Exact<{
-  id: Types.SbMapId
-}>
-
-export type LocalAddToLibraryMutation = {
-  mapAddToLibrary: { id: Types.SbMapId; inLibrary: boolean }
-}
 
 export type MapFamilySetDefaultMutationVariables = Exact<{
   fileId: Types.SbMapId
@@ -12620,6 +12620,49 @@ export const LocalKnownMapDocument = {
     },
   ],
 } as unknown as DocumentNode<LocalKnownMapQuery, LocalKnownMapQueryVariables>
+export const LocalAddToLibraryDocument = {
+  kind: 'Document',
+  definitions: [
+    {
+      kind: 'OperationDefinition',
+      operation: 'mutation',
+      name: { kind: 'Name', value: 'LocalAddToLibrary' },
+      variableDefinitions: [
+        {
+          kind: 'VariableDefinition',
+          variable: { kind: 'Variable', name: { kind: 'Name', value: 'id' } },
+          type: {
+            kind: 'NonNullType',
+            type: { kind: 'NamedType', name: { kind: 'Name', value: 'SbMapId' } },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: 'SelectionSet',
+        selections: [
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'mapAddToLibrary' },
+            arguments: [
+              {
+                kind: 'Argument',
+                name: { kind: 'Name', value: 'id' },
+                value: { kind: 'Variable', name: { kind: 'Name', value: 'id' } },
+              },
+            ],
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'inLibrary' } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<LocalAddToLibraryMutation, LocalAddToLibraryMutationVariables>
 export const MapAddToCollectionDocument = {
   kind: 'Document',
   definitions: [
@@ -18904,49 +18947,6 @@ export const MapFeatureDialogWeeksDocument = {
     },
   ],
 } as unknown as DocumentNode<MapFeatureDialogWeeksQuery, MapFeatureDialogWeeksQueryVariables>
-export const LocalAddToLibraryDocument = {
-  kind: 'Document',
-  definitions: [
-    {
-      kind: 'OperationDefinition',
-      operation: 'mutation',
-      name: { kind: 'Name', value: 'LocalAddToLibrary' },
-      variableDefinitions: [
-        {
-          kind: 'VariableDefinition',
-          variable: { kind: 'Variable', name: { kind: 'Name', value: 'id' } },
-          type: {
-            kind: 'NonNullType',
-            type: { kind: 'NamedType', name: { kind: 'Name', value: 'SbMapId' } },
-          },
-        },
-      ],
-      selectionSet: {
-        kind: 'SelectionSet',
-        selections: [
-          {
-            kind: 'Field',
-            name: { kind: 'Name', value: 'mapAddToLibrary' },
-            arguments: [
-              {
-                kind: 'Argument',
-                name: { kind: 'Name', value: 'id' },
-                value: { kind: 'Variable', name: { kind: 'Name', value: 'id' } },
-              },
-            ],
-            selectionSet: {
-              kind: 'SelectionSet',
-              selections: [
-                { kind: 'Field', name: { kind: 'Name', value: 'id' } },
-                { kind: 'Field', name: { kind: 'Name', value: 'inLibrary' } },
-              ],
-            },
-          },
-        ],
-      },
-    },
-  ],
-} as unknown as DocumentNode<LocalAddToLibraryMutation, LocalAddToLibraryMutationVariables>
 export const MapFamilySetDefaultDocument = {
   kind: 'Document',
   definitions: [

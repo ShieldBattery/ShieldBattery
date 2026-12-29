@@ -1,8 +1,9 @@
-import { mkdir, mkdtemp, rename, rm, unlink, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, rm, truncate, unlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { LocalMapDetails, LocalMapKind } from '../../common/map-library'
+import { MAX_MAP_FILE_SIZE_BYTES } from '../../common/maps'
 import { LocalMapFiles, MapDetailsReader } from './local-map-files'
 
 const WAIT = { timeout: 5000, interval: 20 }
@@ -16,6 +17,8 @@ const DETAILS: LocalMapDetails = {
   playerCount: 2,
   isEud: false,
   description: 'A map.',
+  slots: 2,
+  umsSlots: 2,
 }
 
 describe('app/map-library/local-map-files/LocalMapFiles', () => {
@@ -40,7 +43,7 @@ describe('app/map-library/local-map-files/LocalMapFiles', () => {
   })
 
   afterEach(async () => {
-    files.follow(undefined)
+    files.follow([])
     await rm(tempDir, { recursive: true, force: true, maxRetries: 5 })
   })
 
@@ -114,7 +117,7 @@ describe('app/map-library/local-map-files/LocalMapFiles', () => {
 
   test('reports the followed file being saved in place, replaced and deleted', async () => {
     const filePath = await writeMap('test.scx')
-    files.follow(filePath)
+    files.follow([filePath])
 
     await writeFile(filePath, 'saved')
     await vi.waitFor(() => expect(onFollowedFileChanged).toHaveBeenCalledTimes(1), WAIT)
@@ -130,25 +133,51 @@ describe('app/map-library/local-map-files/LocalMapFiles', () => {
   test('does not report other files, or a file that is no longer followed', async () => {
     const filePath = await writeMap('test.scx')
     const otherPath = await writeMap('other.scx')
-    files.follow(filePath)
+    files.follow([filePath])
     await writeFile(otherPath, 'saved')
-    files.follow(otherPath)
+    files.follow([otherPath])
     await writeFile(filePath, 'saved')
     await new Promise(resolve => setTimeout(resolve, 800))
     expect(onFollowedFileChanged.mock.calls.filter(([p]) => p === filePath)).toEqual([])
 
-    files.follow(undefined)
+    files.follow([])
     onFollowedFileChanged.mockClear()
     await writeFile(otherPath, 'saved again')
     await new Promise(resolve => setTimeout(resolve, 800))
     expect(onFollowedFileChanged).not.toHaveBeenCalled()
   })
 
+  test('says a file that is too large to use is too large, without reading it', async () => {
+    const filePath = await writeMap('huge.scx')
+    await truncate(filePath, MAX_MAP_FILE_SIZE_BYTES + 1)
+    expect(await files.read(filePath)).toEqual({ status: 'tooLarge' })
+    expect(hash).not.toHaveBeenCalled()
+  })
+
+  test('follows several files, and keeps following the ones that stay', async () => {
+    const [first, second, third] = [
+      await writeMap('first.scx'),
+      await writeMap('second.scx'),
+      await writeMap('third.scx'),
+    ]
+    files.follow([first, second])
+    await writeFile(first, 'saved')
+    await writeFile(second, 'saved')
+    // The pending report of the first file has to survive the change of what's followed
+    await new Promise(resolve => setTimeout(resolve, 100))
+    files.follow([first, third])
+    await writeFile(third, 'saved')
+
+    await vi.waitFor(() => expect(onFollowedFileChanged).toHaveBeenCalledTimes(2), WAIT)
+    await new Promise(resolve => setTimeout(resolve, 700))
+    expect(onFollowedFileChanged.mock.calls.map(([p]) => p).sort()).toEqual([first, third].sort())
+  })
+
   test('reports the folder of the followed file being deleted, once', async () => {
     const folder = path.join(tempDir, 'maps')
     await mkdir(folder)
     const filePath = await writeMap(path.join('maps', 'test.scx'))
-    files.follow(filePath)
+    files.follow([filePath])
 
     await rm(folder, { recursive: true, force: true, maxRetries: 5 })
     await vi.waitFor(() => expect(onFollowedFileChanged).toHaveBeenCalled(), WAIT)

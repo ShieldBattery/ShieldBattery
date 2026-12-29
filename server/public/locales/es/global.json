@@ -1921,11 +1921,13 @@
       "allowObserversWithMax": "Permitir observadores (hasta {{maxObservers}})",
       "errorDialogTitle": "Error al crear el lobby",
       "errorGeneric": "Algo salió mal al crear el lobby. Intenta de nuevo.",
+      "errorMapUpload": "{{fileName}}: {{reason}}",
       "gameSubTypeHeader": "Equipos",
       "gameSubTypeOption": "{{numTeams}} equipos",
       "gameSubTypeOptionTvB": "{{topSlots}} contra {{bottomSlots}}",
       "gameTypeHeader": "Tipo de juego",
       "lobbyName": "Nombre del lobby",
+      "localMapNote": "Se sube al crear el lobby",
       "lockedAlliances": "Bloquear alianzas",
       "mapPlayerCount_one": "{{count}} jugador",
       "mapPlayerCount_many": "{{count}} jugadores",
@@ -1967,6 +1969,8 @@
     },
     "gameSetup": {
       "dropToUpload": "Suelta un mapa aquí para subirlo y usarlo.",
+      "dropToUse": "Suelta un mapa aquí para usarlo.",
+      "oneFileAtATime": "Elige un solo archivo de mapa a la vez.",
       "title": "Configuración de la partida"
     },
     "hostGame": {
@@ -1979,6 +1983,7 @@
       "summarySlots_one": "{{count}} espacio",
       "summarySlots_many": "{{count}} espacios",
       "summarySlots_other": "{{count}} espacios",
+      "uploadingMap": "Subiendo {{name}} ({{number}} de {{total}})",
       "visibilityListedDescription": "Cualquiera puede unirse desde la lista de lobbies. Las partidas y los replays son públicos.",
       "visibilityUnlistedDescription": "Solo puede unirse quien tenga el enlace. Nadie más verá las partidas en los perfiles de los jugadores, y solo quienes estuvieron en la partida pueden descargar el replay."
     },
@@ -2749,6 +2754,7 @@
       "addAll": "Añadir todos",
       "addToCollection": "Añadir mapas a {{title}}",
       "addToQueue": "Añadir mapas a la cola",
+      "chooseFile": "Elegir archivo",
       "collectionCount_one": "{{count}} mapa en esta colección",
       "collectionCount_many": "{{count}} de mapas en esta colección",
       "collectionCount_other": "{{count}} mapas en esta colección",

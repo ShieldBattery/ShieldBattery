@@ -3,7 +3,7 @@ import * as React from 'react'
 import { Suspense, use, useDeferredValue, useEffect, useEffectEvent, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
-import { useMutation } from 'urql'
+import { useClient } from 'urql'
 import {
   LocalMapFile,
   LocalMapIndexProgress,
@@ -12,7 +12,6 @@ import {
   LocalMapSort,
 } from '../../common/map-library'
 import { redirectToLogin, useSelfUser } from '../auth/auth-utils'
-import { graphql } from '../gql'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { crumbsForPath, FolderBreadcrumb, FolderRows } from '../lists/folder-navigation'
 import InfiniteScrollList from '../lists/infinite-scroll-list'
@@ -22,6 +21,7 @@ import { push } from '../navigation/routing'
 import { LoadingDotsArea } from '../progress/dots'
 import { bodyMedium } from '../styles/typography'
 import {
+  addPickedMapToLibrary,
   readLocalMapFolders,
   readLocalMaps,
   readLocalMapsStatus,
@@ -30,6 +30,7 @@ import {
   useLocalMapsVersion,
   useLocalMapUploads,
   useOpenLocalMapFile,
+  usePickLocalMapFile,
 } from './local-maps'
 import {
   CatalogDensity,
@@ -66,15 +67,6 @@ export function validateLocalMapView(value: unknown): LocalMapView | undefined {
     ? (value as LocalMapView)
     : undefined
 }
-
-const LocalAddToLibraryMutation = graphql(/* GraphQL */ `
-  mutation LocalAddToLibrary($id: SbMapId!) {
-    mapAddToLibrary(id: $id) {
-      id
-      inLibrary
-    }
-  }
-`)
 
 const StatusLine = styled.div`
   ${bodyMedium};
@@ -147,8 +139,8 @@ export interface LocalMapListProps {
   /** The folder shown in the folders view; unset shows the map folders themselves. */
   folder: string | undefined
   /**
-   * When set, choosing a map picks it (uploading it first if the server doesn't have it) instead of
-   * opening its page.
+   * When set, choosing a map picks it instead of opening its page. A file the server doesn't have is
+   * uploaded first, unless `picksLocalFiles` says otherwise.
    */
   pick?: MapPickOptions
   /** Remembers how many pages were loaded across visits to the listing. */
@@ -317,7 +309,7 @@ function LocalMapListContent(props: LocalMapListProps) {
           )}
         </StatusLine>
       ) : null}
-      {props.pick ? (
+      {props.pick && !props.pick.picksLocalFiles ? (
         <StatusLine>
           <MaterialIcon icon='cloud_upload' size={20} />
           {t(
@@ -415,9 +407,10 @@ function LocalMapPage({
   const { t } = useTranslation()
   const selfUser = useSelfUser()
   const page = use(readLocalMaps(query, version))
-  const [, addToLibrary] = useMutation(LocalAddToLibraryMutation)
+  const client = useClient()
   const uploads = useLocalMapUploads()
   const chooseFile = useChooseLocalMapFile()
+  const pickFile = usePickLocalMapFile()
   const openFile = useOpenLocalMapFile()
 
   const choose = (file: LocalMapFile) => {
@@ -430,10 +423,13 @@ function LocalMapPage({
       return
     }
     const finishPick = pick.beginPick()
+    if (pick.picksLocalFiles) {
+      pickFile(file, finishPick)
+      return
+    }
     chooseFile(file, map => {
       if (!map.uploaded) {
-        // Picking a map from this PC also puts it in the viewer's maps, as uploading it would have
-        addToLibrary({ id: map.id }).catch(() => {})
+        addPickedMapToLibrary(client, map.id)
       }
       return finishPick(map.id)
     })
@@ -449,6 +445,8 @@ function LocalMapPage({
           key={file.id}
           file={file}
           upload={uploads.get(file.path)}
+          selected={!!file.hash && file.hash === pick?.selectedHash}
+          queuePositions={file.hash ? pick?.queuePositionsByHash?.get(file.hash) : undefined}
           disabled={!!pick?.disabled}
           folderLabel={spansFolders ? fileFolderLabel(file.folder, t) : undefined}
           onActivate={() => choose(file)}

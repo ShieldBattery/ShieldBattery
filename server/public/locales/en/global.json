@@ -1894,11 +1894,13 @@
       "allowObserversWithMax": "Allow observers (up to {{maxObservers}})",
       "errorDialogTitle": "Error creating lobby",
       "errorGeneric": "Something went wrong while creating the lobby. Please try again.",
+      "errorMapUpload": "{{fileName}}: {{reason}}",
       "gameSubTypeHeader": "Teams",
       "gameSubTypeOption": "{{numTeams}} teams",
       "gameSubTypeOptionTvB": "{{topSlots}} vs {{bottomSlots}}",
       "gameTypeHeader": "Game type",
       "lobbyName": "Lobby name",
+      "localMapNote": "Uploads when you create the lobby",
       "lockedAlliances": "Lock alliances",
       "mapPlayerCount_one": "{{count}} player",
       "mapPlayerCount_other": "{{count}} players",
@@ -1936,6 +1938,8 @@
     },
     "gameSetup": {
       "dropToUpload": "Drop a map here to upload and use it.",
+      "dropToUse": "Drop a map here to use it.",
+      "oneFileAtATime": "Choose one map file at a time.",
       "title": "Game setup"
     },
     "hostGame": {
@@ -1947,6 +1951,7 @@
       "summaryObserversOn": "Observers on",
       "summarySlots_one": "{{count}} slots",
       "summarySlots_other": "{{count}} slots",
+      "uploadingMap": "Uploading {{name}} ({{number}} of {{total}})",
       "visibilityListedDescription": "Anyone can join from the lobby list. Games and replays are public.",
       "visibilityUnlistedDescription": "Only people with the link can join. Games stay off players' profiles for everyone else, and only people that were in the game can download the replay."
     },
@@ -2687,6 +2692,7 @@
       "addAll": "Add all",
       "addToCollection": "Add maps to {{title}}",
       "addToQueue": "Add maps to queue",
+      "chooseFile": "Choose file",
       "collectionCount_one": "{{count}} map in collection",
       "collectionCount_other": "{{count}} maps in collection",
       "collectionFull": "Collection is full",

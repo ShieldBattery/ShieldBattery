@@ -18,14 +18,14 @@ describe('lobbies/map-queue-editor', () => {
   test('toQueueEntries keeps order and repeats, with a distinct key per entry', () => {
     const entries = toQueueEntries([A, B, A])
 
-    expect(entries.map(e => e.mapId)).toEqual([A, B, A])
+    expect(entries.map(e => e.map)).toEqual([A, B, A])
     expect(new Set(entries.map(e => e.key)).size).toBe(3)
   })
 
   test('appendQueuedMap adds to the end and allows repeats', () => {
     const queue = appendQueuedMap(appendQueuedMap(appendQueuedMap([], A), B), A)
 
-    expect(queue.map(e => e.mapId)).toEqual([A, B, A])
+    expect(queue.map(e => e.map)).toEqual([A, B, A])
   })
 
   test('appendQueuedMap leaves a full queue as it is', () => {
@@ -37,7 +37,7 @@ describe('lobbies/map-queue-editor', () => {
   test('useMapQueueEditor starts empty by default and adds up to the maximum', () => {
     const { result } = renderHook(() => useMapQueueEditor())
 
-    expect(result.current.queueIds).toEqual([])
+    expect(result.current.queuedMaps).toEqual([])
     expect(result.current.canQueueMore).toBe(true)
 
     act(() => {
@@ -53,13 +53,13 @@ describe('lobbies/map-queue-editor', () => {
   test('useMapQueueEditor starts from the given maps', () => {
     const { result } = renderHook(() => useMapQueueEditor([A, B]))
 
-    expect(result.current.queueIds).toEqual([A, B])
+    expect(result.current.queuedMaps).toEqual([A, B])
   })
 
   test('appendQueuedMaps adds in order after the queued maps, repeats included', () => {
     const queue = appendQueuedMaps(toQueueEntries([A]), [B, A, C])
 
-    expect(queue.map(e => e.mapId)).toEqual([A, B, A, C])
+    expect(queue.map(e => e.map)).toEqual([A, B, A, C])
     expect(new Set(queue.map(e => e.key)).size).toBe(4)
   })
 
@@ -68,7 +68,7 @@ describe('lobbies/map-queue-editor', () => {
     const queue = appendQueuedMaps(start, [B, C, B, C])
 
     expect(queue).toHaveLength(MAX_MAP_QUEUE)
-    expect(queue.slice(-2).map(e => e.mapId)).toEqual([B, C])
+    expect(queue.slice(-2).map(e => e.map)).toEqual([B, C])
     expect(queue.slice(0, start.length).map(e => e.key)).toEqual(start.map(e => e.key))
   })
 
@@ -85,7 +85,7 @@ describe('lobbies/map-queue-editor', () => {
       result.current.addMaps(Array(MAX_MAP_QUEUE).fill(B))
     })
 
-    expect(result.current.queueIds).toEqual([A, ...Array(MAX_MAP_QUEUE - 1).fill(B)])
+    expect(result.current.queuedMaps).toEqual([A, ...Array(MAX_MAP_QUEUE - 1).fill(B)])
     expect(result.current.canQueueMore).toBe(false)
   })
 

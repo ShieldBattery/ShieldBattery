@@ -2,7 +2,7 @@ import { TFunction } from 'i18next'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled, { keyframes } from 'styled-components'
-import { LocalMapFile, LocalMapInfo, LocalMapKind } from '../../common/map-library'
+import { LocalMapFile, LocalMapInfo, LocalMapKind, localMapName } from '../../common/map-library'
 import { urlForMap } from '../../common/map-url'
 import { filterColorCodes, SbMapId, Tileset, tilesetToName } from '../../common/maps'
 import { matchmakingTypeToLabel } from '../../common/matchmaking'
@@ -217,6 +217,19 @@ const QueueChip = styled.div`
   pointer-events: none;
 `
 
+/** Says where a map sits in the lobby's map queue. */
+function InQueueChip({ positions }: { positions: ReadonlyArray<number> }) {
+  const { t } = useTranslation()
+  return (
+    <QueueChip>
+      {t('maps.picker.inQueue', {
+        defaultValue: '{{positions}} in queue',
+        positions: positions.map(p => `#${p}`).join(', '),
+      })}
+    </QueueChip>
+  )
+}
+
 /** A word over the top left corner of a map or collection image, such as "New". */
 export const TileBadge = styled.div`
   ${labelSmall};
@@ -430,12 +443,7 @@ export function MapTile({
           <BottomChips>
             {pick?.markedLabel ? <QueueChip>{pick.markedLabel}</QueueChip> : null}
             {!pick?.markedLabel && pick?.queuePositions?.length ? (
-              <QueueChip>
-                {t('maps.picker.inQueue', {
-                  defaultValue: '{{positions}} in queue',
-                  positions: pick.queuePositions.map(p => `#${p}`).join(', '),
-                })}
-              </QueueChip>
+              <InQueueChip positions={pick.queuePositions} />
             ) : null}
             {poolTypes.length ? (
               <PoolChips>
@@ -786,15 +794,6 @@ function localMapMeta(map: LocalMapInfo, t: TFunction): string {
   )
 }
 
-/** The name a map file on this PC goes by: its own name, else its file name. */
-export function localMapName(file: Pick<LocalMapFile, 'fileName' | 'map'>): string {
-  if (file.map?.name) {
-    return file.map.name
-  }
-  const dot = file.fileName.lastIndexOf('.')
-  return dot === -1 ? file.fileName : file.fileName.slice(0, dot)
-}
-
 /**
  * A map file on this PC, read from the file itself, with an image the app renders from the
  * StarCraft install.
@@ -802,6 +801,8 @@ export function localMapName(file: Pick<LocalMapFile, 'fileName' | 'map'>): stri
 export function LocalMapTile({
   file,
   upload,
+  selected = false,
+  queuePositions,
   disabled = false,
   folderLabel,
   onActivate,
@@ -809,6 +810,10 @@ export function LocalMapTile({
   file: LocalMapFile
   /** What's happening with the file since it was chosen, until that's done or if it failed. */
   upload?: LocalMapUpload
+  /** Whether this is the map currently chosen for the lobby. */
+  selected?: boolean
+  /** Where the map sits in the lobby's map queue (1-based), if it's queued. */
+  queuePositions?: ReadonlyArray<number>
   disabled?: boolean
   /** Where the file is, for listings that span folders. */
   folderLabel?: string
@@ -855,7 +860,7 @@ export function LocalMapTile({
         disabled={!readable || busy || disabled}
         title={file.path}
         onClick={onActivate}>
-        <LocalImage ref={imageAreaRef}>
+        <LocalImage ref={imageAreaRef} $selected={selected}>
           <MaterialIcon icon={readable ? 'map' : 'block'} size={40} />
           {image.src ? (
             <LocalMapImg
@@ -872,6 +877,11 @@ export function LocalMapTile({
           ) : null}
           {uploading && upload.progress !== undefined ? (
             <UploadProgressBar progress={upload.progress} overImage={!!image.src} />
+          ) : null}
+          {queuePositions?.length ? (
+            <BottomChips>
+              <InQueueChip positions={queuePositions} />
+            </BottomChips>
           ) : null}
           {upload?.checking ? (
             <PendingOverlay>
@@ -896,7 +906,7 @@ export function LocalMapTile({
   )
 }
 
-const LocalImage = styled.div`
+const LocalImage = styled.div<{ $selected: boolean }>`
   position: relative;
   aspect-ratio: 1;
   width: 100%;
@@ -916,6 +926,10 @@ const LocalImage = styled.div`
 
   ${TilePickButton}:hover:not(:disabled) & {
     outline: 2px solid var(--theme-outline-variant);
+  }
+
+  && {
+    ${props => (props.$selected ? 'outline: 2px solid var(--theme-amber);' : '')}
   }
 `
 

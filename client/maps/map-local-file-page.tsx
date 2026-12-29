@@ -1,18 +1,29 @@
+import prettyBytes from 'pretty-bytes'
 import * as React from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { useClient } from 'urql'
 import { GameType, gameTypeToLabel } from '../../common/games/game-type'
-import { TypedIpcRenderer } from '../../common/ipc'
-import { LocalMapFileDetails, localMapImageUrl, LocalMapKind } from '../../common/map-library'
+import {
+  LocalMapFileDetails,
+  localMapImageUrl,
+  LocalMapKind,
+  localMapName,
+} from '../../common/map-library'
 import {
   MAP_LOCAL_FILE_PATH_PARAM,
   MapCatalogTab,
   urlForMap,
   urlForMapCatalog,
 } from '../../common/map-url'
-import { filterColorCodes, SbMapId, Tileset, tilesetToName } from '../../common/maps'
+import {
+  filterColorCodes,
+  MAX_MAP_FILE_SIZE_BYTES,
+  SbMapId,
+  Tileset,
+  tilesetToName,
+} from '../../common/maps'
 import { dateTimeFormat, useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { SectionLabel } from '../lobbies/room/room-parts'
@@ -29,8 +40,8 @@ import {
   openLocalMapPreviewDialog,
   openMapPublishDialog,
 } from './action-creators'
-import { findMapToOpen, useLocalMapFile } from './local-maps'
-import { useMapHostAction } from './map-host-action'
+import { findMapToOpen, useLocalMapFile, useUploadLocalMap } from './local-maps'
+import { useLocalMapHostAction, useMapHostAction } from './map-host-action'
 import { MapNoImage } from './map-image'
 import { useCopyMapLink } from './map-link'
 import {
@@ -51,10 +62,7 @@ import {
   RightColumn,
   Title,
 } from './map-page-layout'
-import { localMapName } from './map-tile'
-import { uploadStatusText, useAddMapFileToLibrary } from './map-uploads'
-
-const ipcRenderer = new TypedIpcRenderer()
+import { uploadStatusText } from './map-uploads'
 
 /** The route for the page of a map file on this PC: `/maps/local/file?path=…`. */
 export function LocalMapFilePageRoute() {
@@ -71,7 +79,7 @@ export function LocalMapFilePageRoute() {
 
 /**
  * The page of a map file on this PC that the server doesn't have: what the file says about itself,
- * and the ways to play or share it, which upload it first. It belongs to the file's path, so it
+ * and the ways to play or share it, which upload it. It belongs to the file's path, so it
  * shows new saves of the file as they're made. Once the server has the file, the page of the
  * server's map takes its place.
  */
@@ -120,6 +128,15 @@ function LocalMapFilePage({ path }: { path: string }) {
         {t('maps.local.fileUnreadable', "Couldn't read this file as a StarCraft map.")}
       </NotFoundText>
     )
+  } else if (read?.status === 'tooLarge') {
+    content = (
+      <NotFoundText>
+        {t('maps.local.mapFileSizeErrorMessage', {
+          defaultValue: 'This map file is too large. The limit is {{fileSize}}.',
+          fileSize: prettyBytes(MAX_MAP_FILE_SIZE_BYTES),
+        })}
+      </NotFoundText>
+    )
   } else if (!read || !opened) {
     content = <LoadingDotsArea />
   } else {
@@ -129,9 +146,10 @@ function LocalMapFilePage({ path }: { path: string }) {
   return <CenteredContentContainer>{content}</CenteredContentContainer>
 }
 
-/** The page's actions, all of which upload the file first. */
+/** The page's actions that upload the file first. */
 enum LocalFileAction {
-  Play = 'play',
+  /** Switches the lobby the viewer is hosting to the map. */
+  UseInLobby = 'useInLobby',
   CopyLink = 'copyLink',
   Publish = 'publish',
 }
@@ -154,7 +172,7 @@ function useUploadLocalFile(): LocalFileUpload & {
 } {
   const dispatch = useAppDispatch()
   const snackbarController = useSnackbarController()
-  const addToLibrary = useAddMapFileToLibrary()
+  const uploadLocalMap = useUploadLocalMap()
   const { play } = useMapHostAction()
   const copyLink = useCopyMapLink()
   const [upload, setUpload] = useState<LocalFileUpload>({})
@@ -177,7 +195,7 @@ function useUploadLocalFile(): LocalFileUpload & {
     }
 
     replace(mapUrl)
-    if (action === LocalFileAction.Play) {
+    if (action === LocalFileAction.UseInLobby) {
       play(mapId)
     } else if (action === LocalFileAction.Publish) {
       dispatch(openMapPublishDialog({ fileId: mapId, selectedId: mapId }))
@@ -186,12 +204,7 @@ function useUploadLocalFile(): LocalFileUpload & {
 
   const start = (action: LocalFileAction, file: LocalMapFileDetails) => {
     setUpload({ action })
-    Promise.resolve(ipcRenderer.invoke('fsReadFile', file.path))
-      .then(bytes =>
-        addToLibrary(new File([bytes!], file.fileName), progress =>
-          setUpload({ action, progress }),
-        ),
-      )
+    uploadLocalMap(file.path, progress => setUpload({ action, progress }))
       .then(({ map }) => finish(action, map.id, urlForMap(map.id, map.name)))
       .catch((err: unknown) => {
         const error = mapUploadErrorMessage(err)
@@ -227,6 +240,7 @@ function LocalMapFileContent({
   const { t } = useTranslation()
   const savedDate = useFormat(savedDateFormat)
   const { isLobbyHost } = useMapHostAction()
+  const hostFile = useLocalMapHostAction()
   const { map } = file
   const name = filterColorCodes(localMapName(file))
   const description = map.description.trim()
@@ -293,12 +307,17 @@ function LocalMapFileContent({
             {isLobbyHost ? (
               <FilledButton
                 iconStart='swap_horiz'
-                {...actionProps(LocalFileAction.Play, t('maps.page.useInMyLobby', 'Use in lobby'))}
+                {...actionProps(
+                  LocalFileAction.UseInLobby,
+                  t('maps.page.useInMyLobby', 'Use in lobby'),
+                )}
               />
             ) : (
               <FilledButton
                 iconStart='add'
-                {...actionProps(LocalFileAction.Play, t('maps.page.hostLobby', 'Create lobby'))}
+                label={t('maps.page.hostLobby', 'Create lobby')}
+                disabled={!!uploading}
+                onClick={() => hostFile(file.path)}
               />
             )}
             <OutlinedButton

@@ -114,8 +114,8 @@ export function hasUmsContent(summary: MapSummary): boolean {
   )
 }
 
-/** Applies ShieldBattery's rules to a map's facts. */
-export function toLocalMapInfo(summary: MapSummary): LocalMapInfo {
+/** Counts a map's player slots, with Use Map Settings and with every other game type. */
+function countPlayerSlots(summary: MapSummary): { playersMelee: number; playersUms: number } {
   let playersMelee = 0
   let playersUms = 0
   for (const slot of summary.players) {
@@ -127,7 +127,12 @@ export function toLocalMapInfo(summary: MapSummary): LocalMapInfo {
       playersUms += 1
     }
   }
+  return { playersMelee, playersUms }
+}
 
+/** Applies ShieldBattery's rules to a map's facts. */
+export function toLocalMapInfo(summary: MapSummary): LocalMapInfo {
+  const { playersMelee, playersUms } = countPlayerSlots(summary)
   const isUms = playersMelee < 2 || summary.usesEud || hasUmsContent(summary)
 
   let playerCount: number
@@ -148,11 +153,14 @@ export function toLocalMapInfo(summary: MapSummary): LocalMapInfo {
   }
 }
 
-/** Applies ShieldBattery's rules to a map's facts, with the texts only a page about it shows. */
+/** Applies ShieldBattery's rules to a map's facts, with what only showing or hosting it takes. */
 export function toLocalMapDetails(summary: MapSummary): LocalMapDetails {
+  const { playersMelee, playersUms } = countPlayerSlots(summary)
   return {
     ...toLocalMapInfo(summary),
     description: filterColorCodes(summary.description ?? ''),
+    slots: playersMelee,
+    umsSlots: playersUms,
   }
 }
 

@@ -2,38 +2,39 @@ import { nanoid } from 'nanoid'
 import { useState } from 'react'
 import { MAX_MAP_QUEUE } from '../../common/lobbies'
 import { SbMapId } from '../../common/maps'
+import { MapChoice } from '../maps/map-choice'
 
 /**
  * One map in a map queue being edited. The same map can be queued more than once, so each entry
  * carries its own key to tell the copies apart.
  */
-export interface QueuedMapEntry {
+export interface QueuedMapEntry<T extends MapChoice = SbMapId> {
   key: string
-  mapId: SbMapId
+  map: T
 }
 
-/** Builds the editable entries for a list of map ids, in the same order. */
-export function toQueueEntries(mapIds: ReadonlyArray<SbMapId>): QueuedMapEntry[] {
-  return mapIds.map(mapId => ({ key: nanoid(), mapId }))
+/** Builds the editable entries for a list of maps, in the same order. */
+export function toQueueEntries<T extends MapChoice>(maps: ReadonlyArray<T>): QueuedMapEntry<T>[] {
+  return maps.map(map => ({ key: nanoid(), map }))
 }
 
 /** Adds a map to the end of the queue, unless the queue is already at `MAX_MAP_QUEUE` maps. */
-export function appendQueuedMap(
-  queue: ReadonlyArray<QueuedMapEntry>,
-  mapId: SbMapId,
-): QueuedMapEntry[] {
-  return queue.length < MAX_MAP_QUEUE ? [...queue, { key: nanoid(), mapId }] : queue.slice()
+export function appendQueuedMap<T extends MapChoice>(
+  queue: ReadonlyArray<QueuedMapEntry<T>>,
+  map: T,
+): QueuedMapEntry<T>[] {
+  return queue.length < MAX_MAP_QUEUE ? [...queue, { key: nanoid(), map }] : queue.slice()
 }
 
 /**
  * Adds maps to the end of the queue in order, as {@link appendQueuedMap} adds each one, so the
  * maps past `MAX_MAP_QUEUE` are left out.
  */
-export function appendQueuedMaps(
-  queue: ReadonlyArray<QueuedMapEntry>,
-  mapIds: ReadonlyArray<SbMapId>,
-): QueuedMapEntry[] {
-  return mapIds.reduce<QueuedMapEntry[]>((q, mapId) => appendQueuedMap(q, mapId), queue.slice())
+export function appendQueuedMaps<T extends MapChoice>(
+  queue: ReadonlyArray<QueuedMapEntry<T>>,
+  maps: ReadonlyArray<T>,
+): QueuedMapEntry<T>[] {
+  return maps.reduce<QueuedMapEntry<T>[]>((q, map) => appendQueuedMap(q, map), queue.slice())
 }
 
 /**
@@ -48,18 +49,20 @@ export function splitMapAndQueue(mapIds: ReadonlyArray<SbMapId>): {
 }
 
 /**
- * The state of a map queue being edited, starting from `initialMapIds` (only read on the first
+ * The state of a map queue being edited, starting from `initialMaps` (only read on the first
  * render).
  */
-export function useMapQueueEditor(initialMapIds: ReadonlyArray<SbMapId> = []) {
-  const [queue, setQueue] = useState<QueuedMapEntry[]>(() => toQueueEntries(initialMapIds))
+export function useMapQueueEditor<T extends MapChoice = SbMapId>(
+  initialMaps: ReadonlyArray<T> = [],
+) {
+  const [queue, setQueue] = useState<QueuedMapEntry<T>[]>(() => toQueueEntries(initialMaps))
 
   return {
     queue,
     setQueue,
-    queueIds: queue.map(entry => entry.mapId),
+    queuedMaps: queue.map(entry => entry.map),
     canQueueMore: queue.length < MAX_MAP_QUEUE,
-    addMap: (mapId: SbMapId) => setQueue(q => appendQueuedMap(q, mapId)),
-    addMaps: (mapIds: ReadonlyArray<SbMapId>) => setQueue(q => appendQueuedMaps(q, mapIds)),
+    addMap: (map: T) => setQueue(q => appendQueuedMap(q, map)),
+    addMaps: (maps: ReadonlyArray<T>) => setQueue(q => appendQueuedMaps(q, maps)),
   }
 }
