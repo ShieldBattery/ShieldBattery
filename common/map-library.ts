@@ -1,3 +1,5 @@
+import { MapExtension } from './maps'
+
 /**
  * Types for the app's index of the map files in the user's StarCraft map folders (the "On this PC"
  * maps), shared between the app's indexing worker and the renderer.
@@ -22,6 +24,14 @@ export const LOCAL_MAP_IMAGE_PATH_PREFIX = '/local-map-image/'
  */
 export function localMapImageUrl(hash: string): string {
   return `shieldbattery://app${LOCAL_MAP_IMAGE_PATH_PREFIX}${hash}`
+}
+
+/** What follows the hash in the path of a local map file's large image. */
+export const LOCAL_MAP_LARGE_IMAGE_SUFFIX = '/large'
+
+/** The URL of a large version of `localMapImageUrl`, as detailed as the server's largest images. */
+export function localMapLargeImageUrl(hash: string): string {
+  return localMapImageUrl(hash) + LOCAL_MAP_LARGE_IMAGE_SUFFIX
 }
 
 /** Whether a map is meant for melee games or has its own Use Map Settings rules. */
@@ -68,6 +78,35 @@ export interface LocalMapInfo {
   playerCount: number
   isEud: boolean
 }
+
+/** Everything a page about a single map file shows of what the file says about itself. */
+export interface LocalMapDetails extends LocalMapInfo {
+  /** The map's own description, with color codes removed. Empty if the map doesn't set one. */
+  description: string
+}
+
+/** A map file read by its path, which can be in any folder on this PC. */
+export interface LocalMapFileDetails {
+  /** The file's absolute path. */
+  path: string
+  /** The absolute path of the folder the file is in. */
+  folder: string
+  fileName: string
+  format: MapExtension
+  /** Last modified time, in milliseconds since the epoch. */
+  fileMtime: number
+  /** The hash the server identifies the file by (see `LocalMapFile.hash`). */
+  hash: string
+  map: LocalMapDetails
+}
+
+/** How reading a map file by its path went. */
+export type LocalMapFileRead =
+  | { status: 'read'; file: LocalMapFileDetails }
+  /** There's no file at the path. */
+  | { status: 'missing' }
+  /** The file isn't a map that can be read, or couldn't be opened. */
+  | { status: 'unreadable' }
 
 /** Size classes by the larger of a map's width and height, matching the server's `MapSizeClass`. */
 export enum LocalMapSize {

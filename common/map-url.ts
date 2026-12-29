@@ -47,6 +47,20 @@ export function urlForMapCatalog(tab: MapCatalogTab, search?: string): string {
 }
 
 /**
+ * The path segment after `/maps/local` for the page of a single map file on this PC (desktop app
+ * only), which the `path` query param names.
+ */
+export const MAP_LOCAL_FILE_SEGMENT = 'file'
+
+/** The query param of a local map file's page that holds the file's absolute path. */
+export const MAP_LOCAL_FILE_PATH_PARAM = 'path'
+
+/** Returns the URL of the page of the map file at `filePath` on this PC. */
+export function urlForLocalMapFile(filePath: string): string {
+  return urlPath`/maps/${MapCatalogTab.Local}/${MAP_LOCAL_FILE_SEGMENT}?${MAP_LOCAL_FILE_PATH_PARAM}=${filePath}`
+}
+
+/**
  * The path segment after `/maps` for the page comparing two maps. Like the catalog tabs, it can't
  * be read as a map id, so it shares the `/maps/:segment` namespace with map pages.
  */

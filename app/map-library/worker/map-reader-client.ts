@@ -2,7 +2,7 @@ import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 import createDeferred, { Deferred } from '../../../common/async/deferred'
 import { getErrorStack } from '../../../common/errors'
-import { LocalMapInfo } from '../../../common/map-library'
+import { LocalMapDetails, LocalMapInfo } from '../../../common/map-library'
 import { MapFileReader } from '../map-watcher'
 import { ReaderRequest, ReaderResponse } from './messages'
 
@@ -17,7 +17,7 @@ const RESTART_AFTER_FILE_BYTES = 16 * 1024 * 1024
  * unreadable. The largest real maps take a few seconds; a file that makes broodmap loop forever
  * would otherwise hold its slot, and with it the indexing pass, for good.
  */
-const SUMMARIZE_TIMEOUT_MS = 60 * 1000
+const READ_FACTS_TIMEOUT_MS = 60 * 1000
 
 /**
  * A `MapFileReader` backed by a `map-reader` worker. The worker starts on first use and is replaced
@@ -47,13 +47,28 @@ export class WorkerMapFileReader implements MapFileReader {
   }
 
   summarize(): Promise<LocalMapInfo> {
-    const request = this.request({ type: 'summarize', id: this.nextId++ }, SUMMARIZE_TIMEOUT_MS)
+    return this.readFacts('summarize', response => ('map' in response ? response.map : undefined))
+  }
+
+  /** Reads everything about the file last hashed. Rejects if it isn't a readable map. */
+  describe(): Promise<LocalMapDetails> {
+    return this.readFacts('describe', response =>
+      'details' in response ? response.details : undefined,
+    )
+  }
+
+  private readFacts<T>(
+    type: 'summarize' | 'describe',
+    factsOf: (response: ReaderResponse) => T | undefined,
+  ): Promise<T> {
+    const request = this.request({ type, id: this.nextId++ }, READ_FACTS_TIMEOUT_MS)
     return request.then(response => {
-      if ('map' in response) {
+      const facts = factsOf(response)
+      if (facts) {
         if (this.lastFileSize > RESTART_AFTER_FILE_BYTES) {
           this.close().catch(() => {})
         }
-        return response.map
+        return facts
       }
       // A failed read may have left the WebAssembly instance in a bad state; the next file gets a
       // fresh one. Hashing the next file reads it again, so nothing is lost.

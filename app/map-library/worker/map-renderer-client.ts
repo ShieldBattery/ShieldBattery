@@ -11,6 +11,12 @@ export interface RenderedMapImage {
   bgra: Uint8Array
 }
 
+/**
+ * What a render rejects with when the file couldn't be read, or isn't the one that was asked for
+ * anymore (it was moved or saved again, for example). The same render can still succeed later.
+ */
+export class MapFileUnavailableError extends Error {}
+
 /** Renders images of local map files from a StarCraft install's assets. */
 export interface MapImageRenderer {
   /** Renders the file at `filePath`, which must still hash to `hash`, with its longest side `size`. */
@@ -122,7 +128,11 @@ export class WorkerMapImageRenderer implements MapImageRenderer {
       return
     }
     if ('error' in response) {
-      this.fail(new Error(response.error))
+      this.fail(
+        response.fileUnavailable
+          ? new MapFileUnavailableError(response.error)
+          : new Error(response.error),
+      )
       return
     }
 

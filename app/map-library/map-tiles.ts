@@ -5,7 +5,11 @@ import { MAP_TILE_NATIVE_DENSITY, MapTileId } from '../../common/map-tiles'
 import { MapExtension } from '../../common/maps'
 import { readInstallBuildKey } from './build-info'
 import { LocalMapImagesLogger } from './map-images'
-import { MapImageRenderer, RenderedMapImage } from './worker/map-renderer-client'
+import {
+  MapFileUnavailableError,
+  MapImageRenderer,
+  RenderedMapImage,
+} from './worker/map-renderer-client'
 
 /**
  * Part of every cached tile's key. Bump it when what's rendered changes (the options, or a broodmap
@@ -110,7 +114,9 @@ export class LocalMapTiles {
       })
       jpeg = this.options.encodeJpeg(image)
     } catch (err) {
-      this.failed.add(tilePath)
+      if (!(err instanceof MapFileUnavailableError)) {
+        this.failed.add(tilePath)
+      }
       this.options.logger.warning(
         `Couldn't render tile ${x}-${y} at ${density} px/tile of ${filePath}: ${getErrorStack(err)}`,
       )

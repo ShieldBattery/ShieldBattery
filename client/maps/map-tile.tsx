@@ -787,7 +787,7 @@ function localMapMeta(map: LocalMapInfo, t: TFunction): string {
 }
 
 /** The name a map file on this PC goes by: its own name, else its file name. */
-export function localMapName(file: LocalMapFile): string {
+export function localMapName(file: Pick<LocalMapFile, 'fileName' | 'map'>): string {
   if (file.map?.name) {
     return file.map.name
   }
@@ -797,8 +797,7 @@ export function localMapName(file: LocalMapFile): string {
 
 /**
  * A map file on this PC, read from the file itself, with an image the app renders from the
- * StarCraft install. Choosing it uses the server's copy of the map, uploading the file first if the
- * server doesn't have one.
+ * StarCraft install.
  */
 export function LocalMapTile({
   file,

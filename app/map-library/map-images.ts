@@ -2,7 +2,11 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promise
 import path from 'node:path'
 import { getErrorStack } from '../../common/errors'
 import { readInstallBuildKey } from './build-info'
-import { MapImageRenderer, RenderedMapImage } from './worker/map-renderer-client'
+import {
+  MapFileUnavailableError,
+  MapImageRenderer,
+  RenderedMapImage,
+} from './worker/map-renderer-client'
 
 /** The longest side of a local map's image, in pixels: enough for a catalog tile on a 2x display. */
 export const LOCAL_MAP_IMAGE_SIZE = 512
@@ -13,6 +17,9 @@ export const LOCAL_MAP_IMAGE_SIZE = 512
 const LOCAL_MAP_RENDER_VERSION = 1
 /** The server's quality for its JPEG map images (`JPEG_QUALITY` in `server-rs/src/maps/render.rs`). */
 export const LOCAL_MAP_JPEG_QUALITY = 90
+
+/** The longest side of a local map's large image, in pixels: that of the server's largest image. */
+export const LOCAL_MAP_LARGE_IMAGE_SIZE = 2048
 
 const HASH_PATTERN = /^[0-9a-f]{64}$/
 
@@ -80,6 +87,34 @@ export class LocalMapImages {
     return result
   }
 
+  /**
+   * Returns a JPEG image of the map file with this hash that's as large as the server's largest, or
+   * `undefined` for the same reasons as `getImage`. These aren't cached: they take about as long to
+   * render as the small ones, but many times the space, and only the page of a single file asks for
+   * them.
+   */
+  async getLargeImage(hash: string): Promise<Buffer | undefined> {
+    if (!HASH_PATTERN.test(hash)) {
+      return undefined
+    }
+    const installPath = await this.options.getInstallPath()
+    const filePath = installPath ? await this.options.findPathByHash(hash) : undefined
+    if (!installPath || !filePath) {
+      return undefined
+    }
+
+    try {
+      return this.options.encodeJpeg(
+        await this.options.renderer.render(installPath, filePath, hash, LOCAL_MAP_LARGE_IMAGE_SIZE),
+      )
+    } catch (err) {
+      this.options.logger.warning(
+        `Couldn't render a large image of ${filePath}: ${getErrorStack(err)}`,
+      )
+      return undefined
+    }
+  }
+
   private async readOrRender(
     installPath: string,
     hash: string,
@@ -106,7 +141,9 @@ export class LocalMapImages {
       )
       jpeg = this.options.encodeJpeg(image)
     } catch (err) {
-      this.failed.add(imagePath)
+      if (!(err instanceof MapFileUnavailableError)) {
+        this.failed.add(imagePath)
+      }
       this.options.logger.warning(`Couldn't render an image of ${filePath}: ${getErrorStack(err)}`)
       return undefined
     }

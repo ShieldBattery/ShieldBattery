@@ -1,4 +1,5 @@
 import {
+  LocalMapDetails,
   LocalMapFolder,
   LocalMapIndexProgress,
   LocalMapInfo,
@@ -74,14 +75,19 @@ export interface LogMessage {
 
 // --- Index worker <-> map reader worker ---
 
-/** Asks a map reader to read and hash a file, or to read the facts of the file it last hashed. */
+/**
+ * Asks a map reader to read and hash a file, or to read the facts of the file it last hashed
+ * (`summarize` for what the index stores, `describe` for everything about a single file).
+ */
 export type ReaderRequest =
   | { type: 'hash'; id: number; path: string; size: number }
   | { type: 'summarize'; id: number }
+  | { type: 'describe'; id: number }
 
 export type ReaderResponse = { id: number } & (
   | { hash: string }
   | { map: LocalMapInfo }
+  | { details: LocalMapDetails }
   | { error: string }
 )
 
@@ -118,7 +124,11 @@ export type RenderResponse = { id: number } & (
       /** The size of the map file, so the renderer can be replaced after very large ones. */
       fileSize: number
     }
-  | { error: string }
+  | {
+      error: string
+      /** Whether the file was gone, locked or changed, which says nothing about the map itself. */
+      fileUnavailable: boolean
+    }
 )
 
 export type FromWorkerMessage =

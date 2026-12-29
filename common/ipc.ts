@@ -18,6 +18,7 @@ import { NetcodeV2ServerSetup } from './games/netcode-v2'
 import { GameClientPlayerResult } from './games/results'
 import { SbLobbyId } from './lobbies/sb-lobby-id'
 import {
+  LocalMapFileRead,
   LocalMapFolder,
   LocalMapIndexProgress,
   LocalMapLibraryStatus,
@@ -236,6 +237,12 @@ interface IpcInvokeables {
   discordCanShowActivity: () => boolean
 
   // TODO(tec27): Add types for options + returning a string if encoding is specified?
+  /**
+   * Puts `text` on the clipboard, also while the window isn't focused (when the page's own clipboard
+   * API refuses to).
+   */
+  clipboardWriteText: (text: string) => Promise<void>
+
   fsReadFile: (filePath: string) => Promise<ArrayBuffer>
   fsUnlink: (filePath: string) => Promise<void>
 
@@ -305,6 +312,8 @@ interface IpcInvokeables {
   localMapsFolders: (parent?: string) => Promise<LocalMapFolder[]>
   /** Current status of the local map index (total indexed, progress, indexed folders). */
   localMapsStatus: () => Promise<LocalMapLibraryStatus>
+  /** Reads the map file at `path`, which doesn't have to be in an indexed folder. */
+  localMapsReadFile: (path: string) => Promise<LocalMapFileRead>
   /**
    * Lists the folders inside `parent` that hold indexed replays, or the watched folders themselves
    * when `parent` is omitted. A `parent` that no longer holds any replays resolves to its nearest
@@ -490,6 +499,12 @@ interface IpcRendererSendables {
    */
   discordSetActivity: (activity: DiscordActivity | null) => void
 
+  /**
+   * Starts sending `localMapsFollowedFileChanged` when the map file at `path` changes, instead of
+   * for the file followed before. `undefined` stops following.
+   */
+  localMapsFollowFile: (path: string | undefined) => void
+
   gameServerRegionsSetList: (regions: GameServerRegion[]) => void
 
   networkSiteConnected: () => void
@@ -595,6 +610,8 @@ interface IpcMainSendables {
    * work).
    */
   localMapsIndexProgress: (progress: LocalMapIndexProgress | undefined) => void
+  /** Sent after the file followed with `localMapsFollowFile` was saved, moved or deleted. */
+  localMapsFollowedFileChanged: (path: string) => void
 
   replaysOpen: (replayPaths: string[]) => void
 

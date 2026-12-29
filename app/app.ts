@@ -3,6 +3,7 @@ import crypto from 'crypto'
 import {
   app,
   BrowserWindow,
+  clipboard,
   desktopCapturer,
   dialog,
   Menu,
@@ -31,7 +32,11 @@ import { DEEP_LINK_SCHEMES } from '../common/deep-links'
 import { DISCORD_APPLICATION_IDS } from '../common/discord-presence'
 import { getErrorStack } from '../common/errors'
 import { TwitchOauthFlowResult, TypedIpcMain, TypedIpcSender } from '../common/ipc'
-import { LOCAL_MAP_IMAGE_PATH_PREFIX, LocalMapRoot } from '../common/map-library'
+import {
+  LOCAL_MAP_IMAGE_PATH_PREFIX,
+  LOCAL_MAP_LARGE_IMAGE_SUFFIX,
+  LocalMapRoot,
+} from '../common/map-library'
 import { MAP_TILE_PATH_PREFIX, parseMapTilePath } from '../common/map-tiles'
 import { LocalSettings } from '../common/settings/local-settings'
 import { setAppId } from './app-id'
@@ -59,9 +64,11 @@ import { classifyLaunchArgs, DeepLink } from './launch-args'
 import { appLogBaseName, gameLogBaseName } from './log-paths'
 import logger from './logger'
 import { LocalMapLibraryService, setupLocalMapLibrary } from './map-library'
+import { LocalMapFiles } from './map-library/local-map-files'
 import { MapRootFolder } from './map-library/map-folders'
 import { LOCAL_MAP_JPEG_QUALITY, LocalMapImages } from './map-library/map-images'
 import { LocalMapTiles, MAP_TILE_JPEG_QUALITY } from './map-library/map-tiles'
+import { WorkerMapFileReader } from './map-library/worker/map-reader-client'
 import { RenderedMapImage, WorkerMapImageRenderer } from './map-library/worker/map-renderer-client'
 import { ReplayLibraryService, setupReplayLibrary } from './replay-library'
 import { parseReplayChat, parseReplayMetadata } from './replay-library/replay-parser'
@@ -1234,6 +1241,7 @@ function setupIpc(localSettings: LocalSettingsManager, scrSettings: ScrSettingsM
     return await result
   })
 
+  ipcMain.handle('clipboardWriteText', async (_, text) => clipboard.writeText(text))
   ipcMain.handle('fsReadFile', async (_, filePath) => {
     // NOTE(tec27): We can guarantee this is an ArrayBuffer and not a SharedArrayBuffer, and if it
     // were, it wouldn't be transferable anyway (thus it'd cause an error)
@@ -1356,9 +1364,10 @@ function setupCspProtocol(curSession: Session, localSettings: LocalSettingsManag
 
     try {
       if (pathname.startsWith(LOCAL_MAP_IMAGE_PATH_PREFIX)) {
-        const image = await localMapImages?.getImage(
-          pathname.slice(LOCAL_MAP_IMAGE_PATH_PREFIX.length),
-        )
+        const imagePath = pathname.slice(LOCAL_MAP_IMAGE_PATH_PREFIX.length)
+        const image = await (imagePath.endsWith(LOCAL_MAP_LARGE_IMAGE_SUFFIX)
+          ? localMapImages?.getLargeImage(imagePath.slice(0, -LOCAL_MAP_LARGE_IMAGE_SUFFIX.length))
+          : localMapImages?.getImage(imagePath))
         return image
           ? new Response(new Uint8Array(image), { headers: { 'content-type': 'image/jpeg' } })
           : new Response('Not Found', { status: 404, statusText: 'Not Found' })
@@ -1838,6 +1847,20 @@ app.on('ready', () => {
           getSender: () => TypedIpcSender.from(mainWindow?.webContents),
         })
         localMapLibrary = library
+        const localMapFiles = new LocalMapFiles({
+          createReader: () => new WorkerMapFileReader(),
+          onFollowedFileChanged: filePath =>
+            TypedIpcSender.from(mainWindow?.webContents).send(
+              'localMapsFollowedFileChanged',
+              filePath,
+            ),
+          logger,
+        })
+        ipcMain.handle('localMapsReadFile', (_, filePath) => localMapFiles.read(filePath))
+        ipcMain.on('localMapsFollowFile', (_, filePath) => localMapFiles.follow(filePath))
+        // Files in the indexed folders, or ones read from anywhere else on this PC
+        const findPathByHash = async (hash: string) =>
+          (await library.findPathByHash(hash)) ?? localMapFiles.findPathByHash(hash)
         const getInstallPath = async () => (await localSettings.get()).starcraftPath
         // One renderer for images and tiles, so their renders share its asset cache
         const renderer = new WorkerMapImageRenderer()
@@ -1852,7 +1875,7 @@ app.on('ready', () => {
           // Shared by dev instances: images are keyed by file hash and game build, not by session
           cacheDir: path.join(app.getPath('userData'), 'map-images'),
           getInstallPath,
-          findPathByHash: hash => library.findPathByHash(hash),
+          findPathByHash,
           renderer,
           encodeJpeg: encodeJpeg(LOCAL_MAP_JPEG_QUALITY),
           logger,
@@ -1863,7 +1886,7 @@ app.on('ready', () => {
           getInstallPath,
           // Maps on this PC, or ones the client downloaded to the map store (as it does for games)
           findPath: async (hash, format) => {
-            const localPath = await library.findPathByHash(hash)
+            const localPath = await findPathByHash(hash)
             if (localPath) {
               return localPath
             }

@@ -38,28 +38,17 @@ import { MaterialIcon } from '../icons/material/material-icon'
 import { LoadErrorRow } from '../lists/load-error-row'
 import { RoomChip, SectionLabel } from '../lobbies/room/room-parts'
 import { FilledButton, IconButton, OutlinedButton } from '../material/button'
-import { buttonReset } from '../material/button-reset'
-import { Card } from '../material/card'
 import { MenuItem } from '../material/menu/item'
 import { MenuList } from '../material/menu/menu'
 import { Popover, usePopoverController, useRefAnchorPosition } from '../material/popover'
-import { elevationPlus1 } from '../material/shadows'
 import { Tooltip } from '../material/tooltip'
 import { useScrollMemory } from '../navigation/router-hooks'
 import { push, replace } from '../navigation/routing'
-import { makeServerUrl } from '../network/server-url'
 import { LoadingDotsArea } from '../progress/dots'
 import { useAppDispatch } from '../redux-hooks'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import { CenteredContentContainer } from '../styles/centered-container'
-import {
-  bodyLarge,
-  bodyMedium,
-  displayMedium,
-  displaySmall,
-  labelLarge,
-  titleSmall,
-} from '../styles/typography'
+import { bodyMedium, titleSmall } from '../styles/typography'
 import { ConnectedUsername } from '../users/connected-username'
 import {
   openMapDelistDialog,
@@ -88,6 +77,7 @@ import { useToggleMapFavorite } from './map-favorites'
 import { featuredChipText } from './map-feature-weeks'
 import { useMapHostAction } from './map-host-action'
 import { MapFileImage } from './map-image'
+import { useCopyMapLink } from './map-link'
 import { claimMenuState } from './map-owner'
 import {
   claimBlockedText,
@@ -101,6 +91,26 @@ import { MapLiveGames, MapOpenLobbies, MapRecentGames } from './map-page-activit
 import { MapCollectionsCard } from './map-page-collections'
 import { MapFilesCard } from './map-page-files'
 import { MapGamesPage } from './map-page-games'
+import {
+  ActionRow,
+  Chips,
+  Columns,
+  Description,
+  Header,
+  HeroButton,
+  HeroFrame,
+  LeftColumn,
+  MapFact,
+  MapFactsCard,
+  NotFoundText,
+  Notice,
+  PageContent,
+  ProseCard,
+  ProseText,
+  RightColumn,
+  Title,
+  TitleRow,
+} from './map-page-layout'
 import { MapSettingsCard } from './map-page-settings'
 import { MapMatchupsCard, MapStatsCard } from './map-page-stats'
 import { forceTeamsText, umsForceLayout } from './map-page-summaries'
@@ -176,13 +186,6 @@ const MapPageFileQuery = graphql(/* GraphQL */ `
  * the query sees the same context every render (a new object would make it start over).
  */
 const NO_SUSPENSE_CONTEXT = { suspense: false }
-
-const NotFoundText = styled.div`
-  ${bodyLarge};
-  padding: 32px 16px;
-  color: var(--theme-on-surface-variant);
-  text-align: center;
-`
 
 function MapNotFound() {
   const { t } = useTranslation()
@@ -392,84 +395,8 @@ export function MapPage({ pageId, subPage, correctUrl = true }: MapPageProps) {
   return <CenteredContentContainer ref={setScroller}>{content}</CenteredContentContainer>
 }
 
-/** The page's width below which its two columns stack into one. */
-const SINGLE_COLUMN_BELOW_PX = 760
-
-const PageContent = styled.div`
-  padding-block: 32px 48px;
-  container: map-page / inline-size;
-
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 16px;
-`
-
 const ReportBarRow = styled.div`
   width: 100%;
-`
-
-const Columns = styled.div`
-  width: 100%;
-
-  display: grid;
-  grid-template-columns: clamp(220px, 40%, 420px) minmax(0, 1fr);
-  align-items: start;
-  gap: 32px;
-
-  @container map-page (width < ${SINGLE_COLUMN_BELOW_PX}px) {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 24px;
-  }
-`
-
-const LeftColumn = styled.div`
-  min-width: 0;
-
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-
-  @container map-page (width < ${SINGLE_COLUMN_BELOW_PX}px) {
-    width: 100%;
-    max-width: 420px;
-  }
-`
-
-const RightColumn = styled.div`
-  min-width: 0;
-
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-`
-
-const HeroFrame = styled.div`
-  ${elevationPlus1};
-  width: 100%;
-  display: block;
-
-  border-radius: 8px;
-  overflow: hidden;
-  background-color: var(--theme-container);
-`
-
-const HeroButton = styled.button`
-  ${buttonReset};
-  ${elevationPlus1};
-  width: 100%;
-  padding: 0;
-  display: block;
-
-  border-radius: 8px;
-  overflow: hidden;
-  background-color: var(--theme-container);
-  cursor: zoom-in;
-
-  &:focus-visible {
-    outline: 2px solid var(--theme-primary);
-    outline-offset: 2px;
-  }
 `
 
 function MapHero({
@@ -528,40 +455,13 @@ const MapPage_FactsFragment = graphql(/* GraphQL */ `
   }
 `)
 
-const FactsCard = styled(Card)`
-  padding: 12px 16px;
-
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-`
-
-const FactRow = styled.div`
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
-`
-
-const FactLabel = styled.div`
-  ${bodyMedium};
-  color: var(--theme-on-surface-variant);
-`
-
-const FactValue = styled.div`
-  ${labelLarge};
-  color: var(--theme-on-surface);
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-`
-
 function MapFacts({ map: mapRef }: { map: FragmentType<typeof MapPage_FactsFragment> }) {
   const { t } = useTranslation()
   const map = useFragment(MapPage_FactsFragment, mapRef)
   const { file } = map
   const isUms = map.kind === MapKind.Ums
 
-  const facts: Array<[label: string, value: React.ReactNode]> = [
+  const facts: MapFact[] = [
     [t('maps.page.size', 'Size'), `${file.width}×${file.height}`],
     [t('maps.page.tileset', 'Tileset'), tilesetToName(file.tileset as Tileset, t)],
     [t('maps.page.players', 'Players'), map.playerCount],
@@ -593,16 +493,7 @@ function MapFacts({ map: mapRef }: { map: FragmentType<typeof MapPage_FactsFragm
     facts.push([t('maps.page.eud', 'EUD'), t('maps.page.eudRemasteredOnly', 'Remastered only')])
   }
 
-  return (
-    <FactsCard>
-      {facts.map(([label, value]) => (
-        <FactRow key={label}>
-          <FactLabel>{label}</FactLabel>
-          <FactValue>{value}</FactValue>
-        </FactRow>
-      ))}
-    </FactsCard>
-  )
+  return <MapFactsCard facts={facts} />
 }
 
 const MapPage_HeaderFragment = graphql(/* GraphQL */ `
@@ -639,53 +530,13 @@ const MapPage_HeaderFragment = graphql(/* GraphQL */ `
 
 const publishedDateFormat = dateTimeFormat({ year: 'numeric', month: 'short', day: 'numeric' })
 
-const Header = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-`
-
-const Chips = styled.div`
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-`
-
 const StaffPickChip = styled(RoomChip)`
   background-color: var(--theme-amber-container);
   color: var(--theme-on-amber-container);
 `
 
-const TitleRow = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-`
-
 const CopyLinkButton = styled.div`
   flex-shrink: 0;
-`
-
-const Title = styled.h1`
-  ${displayMedium};
-  min-width: 0;
-  margin: 0;
-  overflow-wrap: anywhere;
-  color: var(--theme-on-surface);
-
-  @container map-page (width < ${SINGLE_COLUMN_BELOW_PX}px) {
-    ${displaySmall};
-  }
-`
-
-const Notice = styled.div`
-  ${bodyMedium};
-  display: flex;
-  align-items: center;
-  gap: 8px;
-
-  color: var(--theme-on-surface-variant);
 `
 
 /** Lines up with the text of the notice above it, past its icon. */
@@ -721,37 +572,6 @@ const HeaderByline = styled(MapByline)`
   && {
     ${bodyMedium};
   }
-`
-
-const Description = styled.div`
-  ${bodyMedium};
-  max-width: 640px;
-  color: var(--theme-on-surface-variant);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  user-select: text;
-`
-
-/** A card of prose taken from a map's file: what it says about itself, or how to play it. */
-const ProseCard = styled(Card)`
-  padding: 16px 20px;
-
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-
-  /* The label lines up with the text under it, which starts flush with the card's padding. */
-  & ${SectionLabel} {
-    padding: 0;
-  }
-`
-
-const ProseText = styled.div`
-  ${bodyMedium};
-  color: var(--theme-on-surface);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  user-select: text;
 `
 
 const FromFileName = styled.div`
@@ -904,6 +724,7 @@ function MapHeader({
   const map = useFragment(MapPage_HeaderFragment, mapRef)
   const tagsData = useFragment(MapPage_TagsFragment, tags)
   const publishedDate = useFormat(publishedDateFormat)
+  const copyLink = useCopyMapLink()
   const poolTypes = map.ladderPools
 
   const name = filterColorCodes(map.name)
@@ -982,16 +803,6 @@ function MapHeader({
     descriptionElem = <Description>{description}</Description>
   }
 
-  const onCopyLink = () => {
-    const url = new URL(makeServerUrl(urlForMapFile(family, map.id)), location.origin).toString()
-    navigator.clipboard
-      .writeText(url)
-      .then(() => snackbarController.showSnackbar(t('maps.page.linkCopied', 'Link copied')))
-      .catch(() =>
-        snackbarController.showSnackbar(t('maps.page.linkCopyError', "Couldn't copy link")),
-      )
-  }
-
   const header = (
     <Header>
       {hasChips ? (
@@ -1034,7 +845,7 @@ function MapHeader({
               <IconButton
                 icon={<MaterialIcon icon='link' />}
                 ariaLabel={t('maps.page.copyLink', 'Copy link')}
-                onClick={onCopyLink}
+                onClick={() => copyLink(urlForMapFile(family, map.id))}
               />
             </Tooltip>
           </CopyLinkButton>
@@ -1181,13 +992,6 @@ interface MenuEntry {
   onClick: () => void
   disabled?: boolean
 }
-
-const ActionRow = styled.div`
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-`
 
 /** What the page's actions need to know about the map the shown file is in. */
 interface ActionsFamily {

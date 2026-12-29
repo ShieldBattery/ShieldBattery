@@ -1,7 +1,7 @@
 import { type MapLimitOptions, type MapSummary, summarizeMapJson } from '@shieldbattery/broodmap'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
-import { LocalMapInfo, LocalMapKind } from '../../common/map-library'
+import { LocalMapDetails, LocalMapInfo, LocalMapKind } from '../../common/map-library'
 import { MAX_MAP_FILE_SIZE_BYTES } from '../../common/maps'
 
 /**
@@ -145,6 +145,14 @@ export function toLocalMapInfo(summary: MapSummary): LocalMapInfo {
     kind: isUms ? LocalMapKind.Ums : LocalMapKind.Melee,
     playerCount,
     isEud: summary.usesEud,
+  }
+}
+
+/** Applies ShieldBattery's rules to a map's facts, with the texts only a page about it shows. */
+export function toLocalMapDetails(summary: MapSummary): LocalMapDetails {
+  return {
+    ...toLocalMapInfo(summary),
+    description: filterColorCodes(summary.description ?? ''),
   }
 }
 

@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { useLocationProperty } from 'wouter/use-browser-location'
-import { MapCatalogTab, urlForMapCatalog } from '../../common/map-url'
+import { MapCatalogTab, urlForLocalMapFile, urlForMapCatalog } from '../../common/map-url'
 import { redirectToLogin, useSelfUser } from '../auth/auth-utils'
 import { FileDropZone } from '../file-browser/file-drop-zone'
 import { MaterialIcon } from '../icons/material/material-icon'
@@ -17,6 +17,7 @@ import { push, replace } from '../navigation/routing'
 import { createViewStateStore } from '../navigation/view-state-store'
 import { useUserLocalStorageValue } from '../react/state-hooks'
 import { SearchInput, SearchInputHandle } from '../search/search-input'
+import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import { CenteredContentContainer } from '../styles/centered-container'
 import { bodyLarge, bodyMedium, singleLine, titleMedium } from '../styles/typography'
 import {
@@ -218,7 +219,8 @@ export function CatalogSearchInput({
 /**
  * The layout every catalog tab and collection page shares: the header bar with the catalog's tabs
  * and `search` (a {@link CatalogSearchInput}, or nothing), the scrolling content below it, and the
- * drop zone that uploads map files to the viewer's maps.
+ * drop zone for map files. Files dropped on Your maps are uploaded to it. Anywhere else the app opens
+ * a dropped file's page without uploading it, which a browser can't do, so there it's uploaded too.
  */
 export function MapCatalogFrame({
   tab,
@@ -232,9 +234,36 @@ export function MapCatalogFrame({
 }) {
   const { t } = useTranslation()
   const selfUser = useSelfUser()
+  const snackbarController = useSnackbarController()
   const uploadFiles = useUploadMapFiles()
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
   useScrollMemory(scroller)
+
+  const dropUploads = !IS_ELECTRON || tab === MapCatalogTab.Yours
+  const onFilesDropped = (files: File[]) => {
+    if (dropUploads) {
+      uploadFiles(files)
+      return
+    }
+    if (files.length > 1) {
+      snackbarController.showSnackbar(
+        t(
+          'maps.catalog.dropOneToOpen',
+          'Drop a single map to open it, or drop maps on Your maps to upload them.',
+        ),
+      )
+      return
+    }
+    // Files that aren't on disk (dragged out of an archive, for example) have no path
+    const filePath = window.SHIELDBATTERY_ELECTRON_API?.webUtils.getPathForFile(files[0])
+    if (!filePath) {
+      snackbarController.showSnackbar(
+        t('maps.catalog.dropOpenError', "Couldn't open this file. Save it to a folder first."),
+      )
+      return
+    }
+    push(urlForLocalMapFile(filePath))
+  }
 
   // Switching tabs keeps the filters, tags and search, so the same maps are looked for on the next
   // tab. Discover doesn't search, so the search stays behind.
@@ -273,10 +302,12 @@ export function MapCatalogFrame({
         <Content>{children}</Content>
       </Scroller>
       {selfUser ? (
-        <DropZone extensions={[...MAP_FILE_EXTENSIONS]} onFilesDropped={uploadFiles}>
+        <DropZone extensions={[...MAP_FILE_EXTENSIONS]} onFilesDropped={onFilesDropped}>
           <DropContents>
-            <MaterialIcon icon='upload_file' size={48} />
-            {t('maps.catalog.dropToUpload', 'Drop maps here to add them to Your maps.')}
+            <MaterialIcon icon={dropUploads ? 'upload_file' : 'file_open'} size={48} />
+            {dropUploads
+              ? t('maps.catalog.dropToUpload', 'Drop maps here to add them to Your maps.')
+              : t('maps.catalog.dropToOpen', 'Drop a map here to open it.')}
           </DropContents>
         </DropZone>
       ) : null}

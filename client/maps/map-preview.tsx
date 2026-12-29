@@ -2,8 +2,10 @@ import * as React from 'react'
 import { useEffect } from 'react'
 import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
+import { localMapLargeImageUrl } from '../../common/map-library'
 import { MapInfoJson, SbMapId } from '../../common/maps'
 import { CommonDialogProps } from '../dialogs/common-dialog-props'
+import { LocalMapPreviewFile } from '../dialogs/dialog-type'
 import { Dialog } from '../material/dialog'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
 import { batchGetMapInfo } from './action-creators'
@@ -31,6 +33,36 @@ const StyledDialog = styled(Dialog)`
   max-width: min(var(--sb-map-preview-height-restricted), var(--sb-map-preview-width-restricted));
 `
 
+/** The frame of a preview dialog: as large as the window allows for a map of this size in tiles. */
+function PreviewDialog({
+  title,
+  width,
+  height,
+  onCancel,
+  children,
+}: {
+  title: string
+  width: number | undefined
+  height: number | undefined
+  onCancel: CommonDialogProps['onCancel']
+  children: React.ReactNode
+}) {
+  const style = {
+    '--sb-map-width': width,
+    '--sb-map-height': height,
+  } as React.CSSProperties
+  return (
+    <StyledDialog
+      style={style}
+      onCancel={onCancel}
+      fullBleed={true}
+      showCloseButton={true}
+      title={title}>
+      {children}
+    </StyledDialog>
+  )
+}
+
 export interface MapPreviewDialogProps extends CommonDialogProps {
   mapId: SbMapId
 }
@@ -42,20 +74,39 @@ export function MapPreviewDialog({ mapId, onCancel }: MapPreviewDialogProps) {
     dispatch(batchGetMapInfo(mapId))
   }, [dispatch, mapId])
 
-  const style = {
-    '--sb-map-width': map?.mapData.width,
-    '--sb-map-height': map?.mapData.height,
-  } as React.CSSProperties
-
   return (
-    <StyledDialog
-      style={style}
-      onCancel={onCancel}
-      fullBleed={true}
-      showCloseButton={true}
-      title={map?.name ?? ''}>
+    <PreviewDialog
+      title={map?.name ?? ''}
+      width={map?.mapData.width}
+      height={map?.mapData.height}
+      onCancel={onCancel}>
       {map ? <ZoomableMap mapId={mapId} map={map} /> : null}
-    </StyledDialog>
+    </PreviewDialog>
+  )
+}
+
+export interface LocalMapPreviewDialogProps extends CommonDialogProps {
+  file: LocalMapPreviewFile
+}
+
+/** The preview of a map file on this PC, which the server doesn't need to have. */
+export function LocalMapPreviewDialog({ file, onCancel }: LocalMapPreviewDialogProps) {
+  const { name, hash, format, width, height } = file
+  return (
+    <PreviewDialog title={name} width={width} height={height} onCancel={onCancel}>
+      <ZoomableImage
+        view={useViewTransform()}
+        size={{ width, height }}
+        image={{
+          name,
+          imageUrl: localMapLargeImageUrl(hash),
+          width,
+          height,
+          imageInfo: { name, mapData: { width, height } },
+          tiles: { hash, format },
+        }}
+      />
+    </PreviewDialog>
   )
 }
 
@@ -73,10 +124,9 @@ const PreviewViewport = styled(Viewport)`
 `
 
 function ZoomableMap({ mapId, map }: { mapId: SbMapId; map: ReadonlyDeep<MapInfoJson> }) {
-  const viewTransform = useViewTransform()
-  const { transform } = viewTransform
+  const view = useViewTransform()
   // The full-detail tiles need the map file, which isn't worth downloading for a look at the map.
-  const tiles = useMapTileSource(mapId, transform.zoom > 1)
+  const tiles = useMapTileSource(mapId, view.transform.zoom > 1)
 
   const imageUrl = map.image2048Url ?? map.image1024Url ?? map.image512Url ?? map.image256Url
   const image: MapViewImage | undefined = imageUrl
@@ -90,18 +140,31 @@ function ZoomableMap({ mapId, map }: { mapId: SbMapId; map: ReadonlyDeep<MapInfo
       }
     : undefined
 
+  return <ZoomableImage view={view} size={map.mapData} image={image} />
+}
+
+function ZoomableImage({
+  view,
+  size,
+  image,
+}: {
+  view: ReturnType<typeof useViewTransform>
+  /** Map size in tiles. */
+  size: { width: number; height: number }
+  image: MapViewImage | undefined
+}) {
   return (
     <ViewerRoot>
       <PreviewViewport
-        transform={transform}
-        onTransform={viewTransform.onTransform}
-        onSize={viewTransform.onSize}
-        tiles={map.mapData}
+        transform={view.transform}
+        onTransform={view.onTransform}
+        onSize={view.onSize}
+        tiles={size}
         content={frame =>
           image ? <MapImageBox image={image} frame={frame} showSpawns={true} /> : null
         }
       />
-      <FloatingZoomControls view={viewTransform} />
+      <FloatingZoomControls view={view} />
     </ViewerRoot>
   )
 }

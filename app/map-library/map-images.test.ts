@@ -2,8 +2,12 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { LOCAL_MAP_IMAGE_SIZE, LocalMapImages } from './map-images'
-import { MapImageRenderer, RenderedMapImage } from './worker/map-renderer-client'
+import { LOCAL_MAP_IMAGE_SIZE, LOCAL_MAP_LARGE_IMAGE_SIZE, LocalMapImages } from './map-images'
+import {
+  MapFileUnavailableError,
+  MapImageRenderer,
+  RenderedMapImage,
+} from './worker/map-renderer-client'
 
 const HASH = 'a'.repeat(64)
 const BUILD_KEY = '864772b9ff94f6d372aa4ee90ee2f8ab'
@@ -90,5 +94,31 @@ describe('app/map-library/map-images/LocalMapImages', () => {
     })
     const cachedPath = path.join(cacheDir, `${BUILD_KEY}-r1-${LOCAL_MAP_IMAGE_SIZE}`, `${HASH}.jpg`)
     expect((await readFile(cachedPath)).toString()).toBe('jpeg 2x1')
+  })
+
+  test('retries a render that failed because the file was gone or changed', async () => {
+    const images = createImages()
+    render.mockRejectedValueOnce(new MapFileUnavailableError('gone'))
+    expect(await images.getImage(HASH)).toBeUndefined()
+    expect((await images.getImage(HASH))?.toString()).toBe('jpeg 2x1')
+  })
+
+  test('renders large images without caching them, and fails like the small ones', async () => {
+    const images = createImages()
+    expect((await images.getLargeImage(HASH))?.toString()).toBe('jpeg 2x1')
+    expect(render).toHaveBeenCalledWith(
+      installPath,
+      'C:\\maps\\map.scm',
+      HASH,
+      LOCAL_MAP_LARGE_IMAGE_SIZE,
+    )
+    await expect(readdir(cacheDir)).rejects.toThrow()
+
+    render.mockRejectedValueOnce(new Error('broken map'))
+    expect(await images.getLargeImage(HASH)).toBeUndefined()
+    expect(await images.getLargeImage('../secret')).toBeUndefined()
+    expect(await createImages(async () => undefined).getLargeImage(HASH)).toBeUndefined()
+    findPathByHash.mockResolvedValue(undefined)
+    expect(await images.getLargeImage(HASH)).toBeUndefined()
   })
 })

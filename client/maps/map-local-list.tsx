@@ -11,7 +11,6 @@ import {
   LocalMapRoot,
   LocalMapSort,
 } from '../../common/map-library'
-import { urlForMap } from '../../common/map-url'
 import { redirectToLogin, useSelfUser } from '../auth/auth-utils'
 import { graphql } from '../gql'
 import { MaterialIcon } from '../icons/material/material-icon'
@@ -30,6 +29,7 @@ import {
   useLocalMapsProgress,
   useLocalMapsVersion,
   useLocalMapUploads,
+  useOpenLocalMapFile,
 } from './local-maps'
 import {
   CatalogDensity,
@@ -146,7 +146,10 @@ export interface LocalMapListProps {
   view: LocalMapView
   /** The folder shown in the folders view; unset shows the map folders themselves. */
   folder: string | undefined
-  /** When set, choosing a map picks it (uploading it first if the server doesn't have it). */
+  /**
+   * When set, choosing a map picks it (uploading it first if the server doesn't have it) instead of
+   * opening its page.
+   */
   pick?: MapPickOptions
   /** Remembers how many pages were loaded across visits to the listing. */
   windowStore?: LocalListWindowStore
@@ -160,8 +163,7 @@ export interface LocalMapListProps {
 
 /**
  * The map files in the user's StarCraft map folders, as the app's index has them: filtered,
- * searched and sorted locally, either as one list or folder by folder. Files the server already has
- * show as the server's map; the rest are read from the file and uploaded when chosen.
+ * searched and sorted locally, either as one list or folder by folder.
  */
 export function LocalMapList(listProps: LocalMapListProps) {
   // Files on disk have no tags, so a tags filter left in the params doesn't apply here
@@ -315,18 +317,15 @@ function LocalMapListContent(props: LocalMapListProps) {
           )}
         </StatusLine>
       ) : null}
-      <StatusLine>
-        <MaterialIcon icon='cloud_upload' size={20} />
-        {props.pick
-          ? t(
-              'maps.local.pickUploadsNote',
-              'Selecting a map uploads it to ShieldBattery the first time so other players can download it.',
-            )
-          : t(
-              'maps.local.openUploadsNote',
-              'Opening a map uploads it to ShieldBattery the first time and adds it to Your maps.',
-            )}
-      </StatusLine>
+      {props.pick ? (
+        <StatusLine>
+          <MaterialIcon icon='cloud_upload' size={20} />
+          {t(
+            'maps.local.pickUploadsNote',
+            'Selecting a map uploads it to ShieldBattery the first time so other players can download it.',
+          )}
+        </StatusLine>
+      ) : null}
       {inFolders ? <FolderBreadcrumb crumbs={crumbs} onNavigate={onFolderChange} /> : null}
       {folders?.ok && folders.value.length > 0 ? (
         <FolderRows
@@ -419,18 +418,19 @@ function LocalMapPage({
   const [, addToLibrary] = useMutation(LocalAddToLibraryMutation)
   const uploads = useLocalMapUploads()
   const chooseFile = useChooseLocalMapFile()
+  const openFile = useOpenLocalMapFile()
 
   const choose = (file: LocalMapFile) => {
     if (!selfUser) {
       redirectToLogin(push)
       return
     }
-    const finishPick = pick?.beginPick()
+    if (!pick) {
+      openFile(file)
+      return
+    }
+    const finishPick = pick.beginPick()
     chooseFile(file, map => {
-      if (!finishPick) {
-        push(urlForMap(map.id, map.name))
-        return true
-      }
       if (!map.uploaded) {
         // Picking a map from this PC also puts it in the viewer's maps, as uploading it would have
         addToLibrary({ id: map.id }).catch(() => {})

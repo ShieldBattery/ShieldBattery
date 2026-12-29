@@ -1,7 +1,7 @@
 import { open } from 'node:fs/promises'
 import { isMainThread, parentPort } from 'node:worker_threads'
 import { getErrorStack } from '../../../common/errors'
-import { hashMapBytes, readMapSummary, toLocalMapInfo } from '../map-summary'
+import { hashMapBytes, readMapSummary, toLocalMapDetails, toLocalMapInfo } from '../map-summary'
 import { ReaderRequest, ReaderResponse } from './messages'
 
 // Reads map files for the map index worker: hashes them, and reads their facts with broodmap. This
@@ -55,6 +55,13 @@ parentPort!.on('message', (request: ReaderRequest) => {
     case 'summarize':
       try {
         post({ id: request.id, map: toLocalMapInfo(readMapSummary(lastBytes!)) })
+      } catch (err) {
+        post({ id: request.id, error: getErrorStack(err) ?? String(err) })
+      }
+      break
+    case 'describe':
+      try {
+        post({ id: request.id, details: toLocalMapDetails(readMapSummary(lastBytes!)) })
       } catch (err) {
         post({ id: request.id, error: getErrorStack(err) ?? String(err) })
       }

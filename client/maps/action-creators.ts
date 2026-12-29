@@ -18,6 +18,7 @@ import { makeSbUserId } from '../../common/users/sb-user-id'
 import { openDialog } from '../dialogs/action-creators'
 import {
   DialogType,
+  LocalMapPreviewFile,
   MapFamilyActionKind,
   MapFeatureDialogData,
   MapFeatureRemoveDialogData,
@@ -343,6 +344,11 @@ export function getMapInfo(mapId: SbMapId, spec: RequestHandlingSpec<void>): Thu
 
 export function openMapPreviewDialog(mapId: SbMapId) {
   return openDialog({ type: DialogType.MapPreview, initData: { mapId } })
+}
+
+/** Opens a preview of a map file on this PC, which the server doesn't need to have. */
+export function openLocalMapPreviewDialog(file: LocalMapPreviewFile) {
+  return openDialog({ type: DialogType.LocalMapPreview, initData: { file } })
 }
 
 /** Opens the dialog that confirms a staff change to a map's files, spelling out its effects. */

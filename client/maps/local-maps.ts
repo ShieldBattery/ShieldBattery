@@ -1,19 +1,23 @@
 import { atom, useAtomValue, useSetAtom } from 'jotai'
 import { debounce } from 'lodash-es'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Client, useClient } from 'urql'
+import { timeoutPromise } from '../../common/async/timeout-promise'
 import { TypedIpcRenderer } from '../../common/ipc'
 import {
   LocalMapFile,
+  LocalMapFileRead,
   LocalMapFolder,
   LocalMapIndexProgress,
   LocalMapLibraryStatus,
   LocalMapQuery,
   LocalMapQueryResult,
 } from '../../common/map-library'
+import { urlForLocalMapFile, urlForMap } from '../../common/map-url'
 import { SbMapId } from '../../common/maps'
 import { graphql } from '../gql'
 import { jotaiStore } from '../jotai-store'
+import { push } from '../navigation/routing'
 import { useAppDispatch } from '../redux-hooks'
 import { mapUploadErrorMessage, uploadMapFile } from './action-creators'
 import { mapLibraryVersionAtom } from './map-uploads'
@@ -29,6 +33,8 @@ const ipcRenderer = new TypedIpcRenderer()
 const localMapsVersionAtom = atom(0)
 /** How far the index is through scanning or indexing files, while it is. */
 const localMapsProgressAtom = atom<LocalMapIndexProgress | undefined>(undefined)
+/** Changes whenever the map file whose page is open does. */
+const followedFileVersionAtom = atom(0)
 
 /** Index changes come in bursts while files are indexed; reading once per burst is enough. */
 const CHANGE_DEBOUNCE_MS = 300
@@ -47,6 +53,9 @@ function listenForIndexEvents() {
   )
   ipcRenderer.on('localMapsIndexProgress', (_event, progress) => {
     jotaiStore.set(localMapsProgressAtom, progress)
+  })
+  ipcRenderer.on('localMapsFollowedFileChanged', () => {
+    jotaiStore.set(followedFileVersionAtom, v => v + 1)
   })
 }
 
@@ -122,6 +131,42 @@ export function readLocalMapsStatus(version: number): Promise<IndexRead<LocalMap
   })
 }
 
+/**
+ * What reading the map file at `path` gave, which can be in any folder on this PC, or `undefined`
+ * until it's been read. The file is read again whenever it's saved, moved or deleted. Only one file
+ * can be followed at a time, so this is for the page of a single file.
+ */
+export function useLocalMapFile(path: string): LocalMapFileRead | undefined {
+  const version = useAtomValue(followedFileVersionAtom)
+  const [read, setRead] = useState<LocalMapFileRead>()
+
+  // Runs before the first read, so a save right after that read isn't missed
+  useEffect(() => {
+    listenForIndexEvents()
+    ipcRenderer.send('localMapsFollowFile', path)
+    return () => {
+      ipcRenderer.send('localMapsFollowFile', undefined)
+    }
+  }, [path])
+
+  useEffect(() => {
+    let canceled = false
+    Promise.resolve(ipcRenderer.invoke('localMapsReadFile', path))
+      .catch(() => undefined)
+      .then(result => {
+        if (!canceled) {
+          setRead(result ?? { status: 'unreadable' })
+        }
+      })
+      .catch(() => {})
+    return () => {
+      canceled = true
+    }
+  }, [path, version])
+
+  return read
+}
+
 /** The state of a file on this PC that was chosen, by the file's path, until it's done with. */
 export interface LocalMapUpload {
   /** Whether the server is being asked if it has the file. Nothing is sent until it answers. */
@@ -161,10 +206,64 @@ async function findKnownMap(
   return map ? { id: map.id as SbMapId, name: map.name } : undefined
 }
 
+/**
+ * How long opening a file waits for the server to say whether it has the file. A file can be looked
+ * at without the server, so one that doesn't answer mustn't hold it up.
+ */
+const OPEN_CHECK_TIMEOUT_MS = 3000
+
+/** The server's map for a file that's being opened, if it has one and says so in time. */
+export function findMapToOpen(
+  client: Client,
+  hash: string,
+): Promise<{ id: SbMapId; name: string } | undefined> {
+  return Promise.race([
+    findKnownMap(client, hash).catch(() => undefined),
+    timeoutPromise(OPEN_CHECK_TIMEOUT_MS)[0].then(() => undefined),
+  ])
+}
+
+function useSetLocalMapUpload(): (path: string, upload: LocalMapUpload | undefined) => void {
+  const setUploads = useSetAtom(localUploadsAtom)
+  return (path, upload) => {
+    setUploads(uploads => {
+      const next = new Map(uploads)
+      if (upload) {
+        next.set(path, upload)
+      } else {
+        next.delete(path)
+      }
+      return next
+    })
+  }
+}
+
+/**
+ * Returns a function that opens a file on this PC: the page of the server's map with the same hash,
+ * or else the page of the file itself. Nothing is uploaded.
+ */
+export function useOpenLocalMapFile(): (file: LocalMapFile) => void {
+  const client = useClient()
+  const update = useSetLocalMapUpload()
+
+  return file => {
+    if (!file.hash) {
+      push(urlForLocalMapFile(file.path))
+      return
+    }
+    update(file.path, { checking: true })
+    findMapToOpen(client, file.hash)
+      .then(known => {
+        update(file.path, undefined)
+        push(known ? urlForMap(known.id, known.name) : urlForLocalMapFile(file.path))
+      })
+      .catch(() => {})
+  }
+}
+
 /** A chosen file's map, and whether it was just uploaded or the server already had it. */
 export interface ChosenLocalMap {
   id: SbMapId
-  name: string
   uploaded: boolean
 }
 
@@ -180,20 +279,8 @@ export function useChooseLocalMapFile(): (
 ) => void {
   const dispatch = useAppDispatch()
   const client = useClient()
-  const setUploads = useSetAtom(localUploadsAtom)
+  const update = useSetLocalMapUpload()
   const setLibraryVersion = useSetAtom(mapLibraryVersionAtom)
-
-  const update = (path: string, upload: LocalMapUpload | undefined) => {
-    setUploads(uploads => {
-      const next = new Map(uploads)
-      if (upload) {
-        next.set(path, upload)
-      } else {
-        next.delete(path)
-      }
-      return next
-    })
-  }
 
   return (file, onChosen) => {
     const finish = (map: ChosenLocalMap) => {
@@ -213,7 +300,7 @@ export function useChooseLocalMapFile(): (
               {
                 onSuccess: ({ map }) => {
                   setLibraryVersion(v => v + 1)
-                  finish({ id: map.id, name: map.name, uploaded: true })
+                  finish({ id: map.id, uploaded: true })
                 },
                 onError: err => update(file.path, { error: mapUploadErrorMessage(err) }),
               },
@@ -232,7 +319,7 @@ export function useChooseLocalMapFile(): (
     // Failing to check is no reason not to upload, so any error here just means uploading
     findKnownMap(client, file.hash)
       .catch(() => undefined)
-      .then(known => (known ? finish({ ...known, uploaded: false }) : upload()))
+      .then(known => (known ? finish({ id: known.id, uploaded: false }) : upload()))
       .catch(() => {})
   }
 }
