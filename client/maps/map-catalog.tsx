@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { useLocationProperty } from 'wouter/use-browser-location'
-import { MapCatalogTab, urlForLocalMapFile, urlForMapCatalog } from '../../common/map-url'
+import { MapCatalogTab, urlForMapCatalog } from '../../common/map-url'
 import { redirectToLogin, useSelfUser } from '../auth/auth-utils'
 import { FileDropZone } from '../file-browser/file-drop-zone'
 import { MaterialIcon } from '../icons/material/material-icon'
@@ -20,6 +20,7 @@ import { SearchInput, SearchInputHandle } from '../search/search-input'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import { CenteredContentContainer } from '../styles/centered-container'
 import { bodyLarge, bodyMedium, singleLine, titleMedium } from '../styles/typography'
+import { openChosenMapFilePage } from './local-map-paths'
 import {
   CatalogDensity,
   EmptyState,
@@ -262,7 +263,7 @@ export function MapCatalogFrame({
       )
       return
     }
-    push(urlForLocalMapFile(filePath))
+    openChosenMapFilePage(filePath)
   }
 
   // Switching tabs keeps the filters, tags and search, so the same maps are looked for on the next

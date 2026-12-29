@@ -13,13 +13,14 @@ import {
   LocalMapQuery,
   LocalMapQueryResult,
 } from '../../common/map-library'
-import { urlForLocalMapFile, urlForMap } from '../../common/map-url'
+import { urlForMap } from '../../common/map-url'
 import { SbMapId } from '../../common/maps'
 import { graphql } from '../gql'
 import { jotaiStore } from '../jotai-store'
 import { push } from '../navigation/routing'
 import { useAppDispatch } from '../redux-hooks'
 import { mapUploadErrorMessage, uploadMapFile } from './action-creators'
+import { canReadLocalMapPath, openChosenMapFilePage } from './local-map-paths'
 import { mapLibraryVersionAtom } from './map-uploads'
 
 /**
@@ -134,7 +135,8 @@ export function readLocalMapsStatus(version: number): Promise<IndexRead<LocalMap
 /**
  * What reading the map file at `path` gave, which can be in any folder on this PC, or `undefined`
  * until it's been read. The file is read again whenever it's saved, moved or deleted. Only one file
- * can be followed at a time, so this is for the page of a single file.
+ * can be followed at a time, so this is for the page of a single file. A path that may not be read (see
+ * {@link canReadLocalMapPath}) counts as unreadable.
  */
 export function useLocalMapFile(path: string): LocalMapFileRead | undefined {
   const version = useAtomValue(followedFileVersionAtom)
@@ -142,6 +144,9 @@ export function useLocalMapFile(path: string): LocalMapFileRead | undefined {
 
   // Runs before the first read, so a save right after that read isn't missed
   useEffect(() => {
+    if (!canReadLocalMapPath(path)) {
+      return undefined
+    }
     listenForIndexEvents()
     ipcRenderer.send('localMapsFollowFile', path)
     return () => {
@@ -151,7 +156,9 @@ export function useLocalMapFile(path: string): LocalMapFileRead | undefined {
 
   useEffect(() => {
     let canceled = false
-    Promise.resolve(ipcRenderer.invoke('localMapsReadFile', path))
+    Promise.resolve(
+      canReadLocalMapPath(path) ? ipcRenderer.invoke('localMapsReadFile', path) : undefined,
+    )
       .catch(() => undefined)
       .then(result => {
         if (!canceled) {
@@ -248,14 +255,18 @@ export function useOpenLocalMapFile(): (file: LocalMapFile) => void {
 
   return file => {
     if (!file.hash) {
-      push(urlForLocalMapFile(file.path))
+      openChosenMapFilePage(file.path)
       return
     }
     update(file.path, { checking: true })
     findMapToOpen(client, file.hash)
       .then(known => {
         update(file.path, undefined)
-        push(known ? urlForMap(known.id, known.name) : urlForLocalMapFile(file.path))
+        if (known) {
+          push(urlForMap(known.id, known.name))
+        } else {
+          openChosenMapFilePage(file.path)
+        }
       })
       .catch(() => {})
   }
