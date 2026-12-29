@@ -988,6 +988,36 @@ describe('netcode-v2/recordSlotConnectedNotification', () => {
     expect(recordPlayerConnected).not.toHaveBeenCalled()
   })
 
+  test('records where the connection came from when the relay reported it', () => {
+    const recordPlayerConnected = vi.fn().mockReturnValue(true)
+    const recordSlotAddress = vi.fn()
+
+    recordSlotConnectedNotification(
+      makeSlotConnectedNotification(),
+      recordPlayerConnected,
+      recordSlotAddress,
+    )
+    expect(recordSlotAddress).not.toHaveBeenCalled()
+
+    recordSlotConnectedNotification(
+      makeSlotConnectedNotification({ externalRef: 'not-a-number', clientAddr: '192.0.2.7' }),
+      recordPlayerConnected,
+      recordSlotAddress,
+    )
+    expect(recordSlotAddress).not.toHaveBeenCalled()
+
+    recordSlotConnectedNotification(
+      makeSlotConnectedNotification({ clientAddr: '192.0.2.7' }),
+      recordPlayerConnected,
+      recordSlotAddress,
+    )
+    expect(recordSlotAddress).toHaveBeenCalledExactlyOnceWith(
+      GAME_ID,
+      makeSbUserId(42),
+      '192.0.2.7',
+    )
+  })
+
   test('is a no-op for a game the loader no longer knows about', () => {
     // A load can complete or be cancelled before this webhook lands; the loader saying "no such
     // game" must not become an error back to the coordinator.

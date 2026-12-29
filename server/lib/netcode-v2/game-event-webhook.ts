@@ -173,6 +173,7 @@ const SLOT_CONNECTED_EVENT_SCHEMA = Joi.object<SlotConnectedEnvelope>({
   externalRef: Joi.string(),
   resumed: Joi.boolean().required(),
   connectedAtMs: Joi.number().integer().min(0).max(MAX_EPOCH_MS).required(),
+  clientAddr: Joi.string().ip({ cidr: 'forbidden' }),
   // Observation validation is independent so unsupported evidence cannot suppress a connection.
   evidence: Joi.any(),
 })

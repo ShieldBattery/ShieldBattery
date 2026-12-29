@@ -36,6 +36,7 @@ import { EvidenceStoreResult } from '../models/game-session-evidence'
 import { recordUserDeparture } from '../models/games-users'
 import { storeRecoveredEvidence } from './evidence-service'
 import { loadConfigFromEnv } from './netcode-v2-service'
+import { SlotAddresses } from './slot-addresses'
 import { TenantPubkeyCache } from './tenant-pubkey-cache'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -549,6 +550,13 @@ type RecordPlayerConnected = (gameId: string, userId: SbUserId) => boolean
 const defaultRecordPlayerConnected: RecordPlayerConnected = (gameId, userId) =>
   container.resolve(GameLoader).recordPlayerConnected(gameId, userId)
 
+/** The `SlotAddresses.record` call, factored out for injection in tests. */
+type RecordSlotAddress = (gameId: string, userId: SbUserId, address: string) => void
+
+/** Production `RecordSlotAddress`: resolves the singleton from the DI container. */
+const defaultRecordSlotAddress: RecordSlotAddress = (gameId, userId, address) =>
+  container.resolve(SlotAddresses).record(gameId, userId, address)
+
 /** The `GameLoader.recordSessionStarted` call the load-progress ingest needs, factored out for injection in tests. */
 type RecordSessionStarted = (gameId: string) => boolean
 
@@ -573,10 +581,12 @@ const defaultRegisterGameAsLoaded: RegisterGameAsLoaded = (gameId, userId) =>
  * already have completed or been cancelled, and this webhook can arrive after either.
  *
  * @param recordPlayerConnected injectable for testing; defaults to the real loader.
+ * @param recordSlotAddress injectable for testing; defaults to the real service.
  */
 export function recordSlotConnectedNotification(
   notification: NetcodeV2SlotConnectedNotification,
   recordPlayerConnected: RecordPlayerConnected = defaultRecordPlayerConnected,
+  recordSlotAddress: RecordSlotAddress = defaultRecordSlotAddress,
 ): void {
   const gameId = parseGameId(notification.externalId, 'slotConnected')
   if (!gameId) {
@@ -589,6 +599,9 @@ export function recordSlotConnectedNotification(
   }
 
   recordPlayerConnected(gameId, userId)
+  if (notification.clientAddr) {
+    recordSlotAddress(gameId, userId, notification.clientAddr)
+  }
 }
 
 /** Stores a periodic observation without changing connection or load-progress state. */

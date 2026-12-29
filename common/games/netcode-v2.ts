@@ -446,6 +446,8 @@ export interface NetcodeV2SlotConnectedNotification {
   resumed: boolean
   /** Unix ms when the relay activated this slot's link. */
   connectedAtMs: number
+  /** The IP address the slot's link comes from, if the relay reported one. */
+  clientAddr?: string
   evidence?: NetcodeV2EvidenceObservation
 }
 

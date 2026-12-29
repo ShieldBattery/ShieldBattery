@@ -344,6 +344,25 @@ describe('netcode-v2/GAME_EVENT_BODY_SCHEMA', () => {
     expect(value.event).toBe('slotConnected')
   })
 
+  test.each([
+    ['192.0.2.7', true],
+    ['2001:db8::7', true],
+    ['192.0.2.0/24', false],
+    ['not an address', false],
+  ])('checks the address of a slotConnected event (%s)', (clientAddr, valid) => {
+    const { error } = GAME_EVENT_BODY_SCHEMA.validate({
+      event: 'slotConnected',
+      tenant: 'sb-dev',
+      session: 1,
+      slot: 0,
+      resumed: false,
+      connectedAtMs: Date.now(),
+      clientAddr,
+    })
+
+    expect(error === undefined).toBe(valid)
+  })
+
   test('rejects a slotConnected event missing a required field', () => {
     const { error } = GAME_EVENT_BODY_SCHEMA.validate({
       event: 'slotConnected',
