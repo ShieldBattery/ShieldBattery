@@ -458,6 +458,10 @@ export interface GetBatchMapInfoResponse {
   users: SbUser[]
 }
 
+export interface RemoveFromMyMapsResponse {
+  removedMapIds: SbMapId[]
+}
+
 export interface UpdateMapServerRequest {
   name?: string
   description?: string

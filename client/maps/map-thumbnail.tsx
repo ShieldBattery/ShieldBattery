@@ -629,19 +629,23 @@ function ReduxMapThumbnailContent({
         canRemoveMap
           ? mapId => {
               dispatch(
-                removeFromMyMaps(mapId, {
-                  onSuccess: () => {
-                    props.onRemove?.(mapId)
-                    snackbarController.showSnackbar(
-                      t('maps.server.removedFromMyMaps', 'Removed from Your maps'),
-                    )
+                removeFromMyMaps(
+                  mapId,
+                  { allVersions: false },
+                  {
+                    onSuccess: () => {
+                      props.onRemove?.(mapId)
+                      snackbarController.showSnackbar(
+                        t('maps.server.removedFromMyMaps', 'Removed from Your maps'),
+                      )
+                    },
+                    onError: () => {
+                      snackbarController.showSnackbar(
+                        t('maps.server.removeFromMyMapsError', "Couldn't remove from Your maps"),
+                      )
+                    },
                   },
-                  onError: () => {
-                    snackbarController.showSnackbar(
-                      t('maps.server.removeFromMyMapsError', "Couldn't remove from Your maps"),
-                    )
-                  },
-                }),
+                ),
               )
             }
           : undefined

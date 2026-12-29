@@ -1351,19 +1351,26 @@ function MapActions({
   if (map.inLibrary) {
     removeItems.push({
       icon: 'delete',
-      text: t('maps.thumbnail.removeFromMyMaps', 'Remove from Your maps'),
+      text:
+        family.fileCount > 1
+          ? t('maps.page.removeVersionFromMyMaps', 'Remove this version from Your maps')
+          : t('maps.thumbnail.removeFromMyMaps', 'Remove from Your maps'),
       onClick: () =>
         dispatch(
-          removeFromMyMaps(map.id, {
-            onSuccess: () => {
-              snackbarController.showSnackbar(
-                t('maps.server.removedFromMyMaps', 'Removed from Your maps'),
-              )
-              onChanged()
+          removeFromMyMaps(
+            map.id,
+            { allVersions: false },
+            {
+              onSuccess: () => {
+                snackbarController.showSnackbar(
+                  t('maps.server.removedFromMyMaps', 'Removed from Your maps'),
+                )
+                onChanged()
+              },
+              onError: () =>
+                showError(t('maps.server.removeFromMyMapsError', "Couldn't remove from Your maps")),
             },
-            onError: () =>
-              showError(t('maps.server.removeFromMyMapsError', "Couldn't remove from Your maps")),
-          }),
+          ),
         ),
     })
   }

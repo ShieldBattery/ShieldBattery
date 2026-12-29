@@ -8,6 +8,7 @@ import {
   GetBatchMapInfoResponse,
   MapServiceErrorCode,
   MAX_MAP_FILE_SIZE_BYTES,
+  RemoveFromMyMapsResponse,
   SbMapId,
   UpdateMapResponse,
   UpdateMapServerRequest,
@@ -130,17 +131,25 @@ export function loadMapAddedToLibrary(
   })
 }
 
-/** Removes a map from the current user's own maps. The map itself stays available to others. */
-export function removeFromMyMaps(mapId: SbMapId, spec: RequestHandlingSpec<void>): ThunkAction {
+/**
+ * Removes a map file from the current user's own maps, or with `allVersions`, every file of the map
+ * it's in. The files themselves stay available to others.
+ */
+export function removeFromMyMaps(
+  mapId: SbMapId,
+  { allVersions }: { allVersions: boolean },
+  spec: RequestHandlingSpec<void>,
+): ThunkAction {
   return abortableThunk(spec, async dispatch => {
-    await fetchJson<void>(apiUrl`maps/${mapId}`, {
+    const params = new URLSearchParams({ allVersions: String(allVersions) })
+    const result = await fetchJson<RemoveFromMyMapsResponse>(apiUrl`maps/${mapId}` + '?' + params, {
       method: 'DELETE',
       signal: spec.signal,
     })
 
     dispatch({
       type: '@maps/removeFromMyMaps',
-      payload: mapId,
+      payload: result,
     })
   })
 }

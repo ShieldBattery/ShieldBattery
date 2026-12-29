@@ -525,17 +525,30 @@ export async function updateMap(
   }
 }
 
-/** Removes a map from a user's own maps. Returns whether it was in them. */
-export async function removeMapFromLibrary(mapId: SbMapId, userId: SbUserId): Promise<boolean> {
+/**
+ * Removes a map file from a user's own maps, or with `allVersions`, every file of the map (family)
+ * it's in. Returns the files that were removed.
+ */
+export async function removeMapFromLibrary(
+  mapId: SbMapId,
+  userId: SbUserId,
+  { allVersions }: { allVersions: boolean },
+): Promise<SbMapId[]> {
+  const removedMaps = allVersions
+    ? sql`map_id IN (
+        SELECT id FROM maps WHERE family_id = (SELECT family_id FROM maps WHERE id = ${mapId})
+      )`
+    : sql`map_id = ${mapId}`
   const query = sql`
     DELETE FROM map_library
-    WHERE map_id = ${mapId} AND user_id = ${userId};
+    WHERE user_id = ${userId} AND ${removedMaps}
+    RETURNING map_id
   `
 
   const { client, done } = await db()
   try {
-    const result = await client.query(query)
-    return (result.rowCount ?? 0) > 0
+    const result = await client.query<{ map_id: SbMapId }>(query)
+    return result.rows.map(row => row.map_id)
   } finally {
     done()
   }

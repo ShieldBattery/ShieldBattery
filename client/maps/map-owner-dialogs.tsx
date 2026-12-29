@@ -506,14 +506,14 @@ export function MapOwnerEditDialog({ familyId, onCancel }: MapOwnerEditDialogPro
 }
 
 /**
- * The viewer's library, newest first. A file's map is selected with what deciding how the file can
+ * Every file in the viewer's library, newest first. A file's map is selected with what deciding how the file can
  * join another map needs (see {@link planAddFile}).
  */
 const AddFileLibraryQuery = graphql(/* GraphQL */ `
   query MapOwnerAddFileLibrary($after: String, $first: Int, $canManageMaps: Boolean!) {
     currentUser {
       id
-      mapLibrary(sort: NEWEST, after: $after, first: $first) {
+      mapLibrary(everyFile: true, sort: NEWEST, after: $after, first: $first) {
         pageInfo {
           hasNextPage
           endCursor

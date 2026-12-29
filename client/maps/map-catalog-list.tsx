@@ -615,6 +615,7 @@ const MapCatalogLibraryQuery = graphql(/* GraphQL */ `
         edges {
           cursor
           addedAt
+          fileCount
           node {
             id
             family {
@@ -720,6 +721,7 @@ type CatalogConnection = {
   edges: ReadonlyArray<{
     cursor: string
     addedAt?: string | null
+    fileCount?: number
     node: { id: string; family: { id: string } } & React.ComponentProps<typeof MapTile>['map']
   }>
 }
@@ -913,6 +915,7 @@ function MapCatalogChunk({
             map={edge.node}
             signal={signal}
             addedAt={edge.addedAt ?? undefined}
+            libraryVersionCount={edge.fileCount}
             onRemovedFromLibrary={!pick && listing === MapListing.Yours ? bumpLibrary : undefined}
             imageSize={imageSize}
             pick={pick ? tilePick(pick, mapId, edge.node.family.id) : undefined}

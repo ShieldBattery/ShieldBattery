@@ -125,10 +125,13 @@ type CurrentUser {
 	canChangeDisplayName: Boolean!
 	nextDisplayNameChangeAllowedAt: DateTime
 	"""
-	The maps in this user's library (the maps they uploaded), listed or not. Takes the same
-	arguments as `maps`; `NEWEST` sorts by when each map was added.
+	The maps in this user's library (the maps they uploaded), listed or not, one per family. A
+	map is found by any of its files in the library, and shown as the one of them that was added
+	last; with a filter or search, as the last added one that matches. With `everyFile`, each
+	file is listed on its own instead. Takes the same arguments as `maps`; `NEWEST` sorts by when
+	the file shown was added.
 	"""
-	mapLibrary(filter: MapFilter, sort: MapSort, after: String, first: Int): MapLibraryConnection!
+	mapLibrary(everyFile: Boolean! = false, filter: MapFilter, sort: MapSort, after: String, first: Int): MapLibraryConnection!
 	"""
 	The maps this user has favorited, listed or not. Takes the same arguments as `maps`;
 	`NEWEST` sorts by when each map was favorited.
@@ -1823,9 +1826,13 @@ type MapLibraryEdge {
 	"""
 	node: SbMap!
 	"""
-	When the map was added to the library.
+	When the file was added to the library.
 	"""
 	addedAt: DateTime!
+	"""
+	How many of the map's files are in the library, whether or not they match the filter.
+	"""
+	fileCount: Int!
 	"""
 	A cursor for use in pagination
 	"""

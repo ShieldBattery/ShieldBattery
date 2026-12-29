@@ -368,8 +368,13 @@ export interface MapTileProps {
   /** When the map was added to the viewer's maps, for {@link MapTileSignal.Added}. */
   addedAt?: string
   /**
+   * How many of the map's versions are among the viewer's own maps, for a tile with
+   * `onRemovedFromLibrary`.
+   */
+  libraryVersionCount?: number
+  /**
    * Whether the tile has a menu with actions for one of the viewer's own maps. Called with the
-   * map's id once it has been removed from them.
+   * map's id once all of the map's versions have been removed from them.
    */
   onRemovedFromLibrary?: (id: SbMapId) => void
   /** The width the tile's image is expected to be drawn at, in CSS pixels. */
@@ -406,6 +411,7 @@ export function MapTile({
   map: mapRef,
   signal,
   addedAt,
+  libraryVersionCount = 1,
   onRemovedFromLibrary,
   imageSize,
   pick,
@@ -506,7 +512,11 @@ export function MapTile({
       {onRemovedFromLibrary ? (
         <LibraryFooter>
           {map.listed ? null : <UnlistedChip>{t('maps.page.unlisted', 'Unlisted')}</UnlistedChip>}
-          <LibraryMapMenu map={map} onRemoved={onRemovedFromLibrary} />
+          <LibraryMapMenu
+            map={map}
+            versionCount={libraryVersionCount}
+            onRemoved={onRemovedFromLibrary}
+          />
         </LibraryFooter>
       ) : (
         <CornerActions>
@@ -678,9 +688,11 @@ function MapTileSignalLine({
 
 function LibraryMapMenu({
   map,
+  versionCount,
   onRemoved,
 }: {
   map: Pick<TileMap, 'id' | 'name' | 'listed' | 'publisher'>
+  versionCount: number
   onRemoved: (id: SbMapId) => void
 }) {
   const { t } = useTranslation()
@@ -692,21 +704,26 @@ function LibraryMapMenu({
   const canUnpublish = map.listed && !!selfUser && map.publisher?.id === selfUser.id
   const [anchorRef, anchorX, anchorY, refreshAnchorPos] = useRefAnchorPosition('right', 'bottom')
   const [open, openMenu, closeMenu] = usePopoverController({ refreshAnchorPos })
+  const hasMoreVersions = versionCount > 1
 
   const onRemove = () => {
     dispatch(
-      removeFromMyMaps(mapId, {
-        onSuccess: () => {
-          snackbarController.showSnackbar(
-            t('maps.server.removedFromMyMaps', 'Removed from Your maps'),
-          )
-          onRemoved(mapId)
+      removeFromMyMaps(
+        mapId,
+        { allVersions: hasMoreVersions },
+        {
+          onSuccess: () => {
+            snackbarController.showSnackbar(
+              t('maps.server.removedFromMyMaps', 'Removed from Your maps'),
+            )
+            onRemoved(mapId)
+          },
+          onError: () =>
+            snackbarController.showSnackbar(
+              t('maps.server.removeFromMyMapsError', "Couldn't remove from Your maps"),
+            ),
         },
-        onError: () =>
-          snackbarController.showSnackbar(
-            t('maps.server.removeFromMyMapsError', "Couldn't remove from Your maps"),
-          ),
-      }),
+      ),
     )
   }
 
@@ -763,7 +780,11 @@ function LibraryMapMenu({
             />
           ) : null}
           <DestructiveMenuItem
-            text={t('maps.thumbnail.removeFromMyMaps', 'Remove from Your maps')}
+            text={
+              hasMoreVersions
+                ? t('maps.catalog.removeAllVersions', 'Remove all versions from Your maps')
+                : t('maps.thumbnail.removeFromMyMaps', 'Remove from Your maps')
+            }
             icon={<MaterialIcon icon='delete' />}
             onClick={() => {
               closeMenu()

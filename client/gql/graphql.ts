@@ -1661,6 +1661,7 @@ export type MapCatalogLibraryQuery = {
       edges: Array<{
         cursor: string
         addedAt: string
+        fileCount: number
         node: { id: Types.SbMapId; family: { id: string } } & {
           ' $fragmentRefs'?: { MapTile_SbMapFragmentFragment: MapTile_SbMapFragmentFragment }
         }
@@ -13263,6 +13264,7 @@ export const MapCatalogLibraryDocument = {
                           selections: [
                             { kind: 'Field', name: { kind: 'Name', value: 'cursor' } },
                             { kind: 'Field', name: { kind: 'Name', value: 'addedAt' } },
+                            { kind: 'Field', name: { kind: 'Name', value: 'fileCount' } },
                             {
                               kind: 'Field',
                               name: { kind: 'Name', value: 'node' },
@@ -19708,6 +19710,11 @@ export const MapOwnerAddFileLibraryDocument = {
                   kind: 'Field',
                   name: { kind: 'Name', value: 'mapLibrary' },
                   arguments: [
+                    {
+                      kind: 'Argument',
+                      name: { kind: 'Name', value: 'everyFile' },
+                      value: { kind: 'BooleanValue', value: true },
+                    },
                     {
                       kind: 'Argument',
                       name: { kind: 'Name', value: 'sort' },

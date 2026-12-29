@@ -3,6 +3,7 @@ import { MapPageId } from '../../common/map-url'
 import {
   GetBatchMapInfoResponse,
   MapInfoJson,
+  RemoveFromMyMapsResponse,
   SbMapId,
   UpdateMapResponse,
   UpdateMapServerRequest,
@@ -83,10 +84,10 @@ export interface RemoveFromFavorites {
   payload: SbMapId
 }
 
-/** The map has been removed from the current user's own maps. */
+/** Map files have been removed from the current user's own maps. */
 export interface RemoveFromMyMaps {
   type: '@maps/removeFromMyMaps'
-  payload: SbMapId
+  payload: RemoveFromMyMapsResponse
 }
 
 /**

@@ -27,6 +27,9 @@ pub const MAX_SEARCH_LENGTH: usize = 200;
 const FUZZY_MIN_CHARS: usize = 4;
 /// The minimum `word_similarity` for a fuzzy match.
 const FUZZY_THRESHOLD: f64 = 0.5;
+/// The lowest rank of a map whose name holds the whole query as it was typed, rather than something
+/// close to it (see [`push_search_rank`]).
+const NAME_MATCH_RANK: i32 = 500;
 const CURSOR_VERSION: u32 = 2;
 /// The most tags one listing can filter by.
 pub const MAX_FILTER_TAGS: usize = 5;
@@ -169,8 +172,10 @@ pub enum MapScope {
     /// Every family with a listed file, each as its current file. Filters apply to the current
     /// file, except that a search matches any of the family's listed files.
     Listed,
-    /// A user's library, listed or not.
-    Library(SbUserId),
+    /// The maps (families) a user has files of in their library, listed or not. Each is shown as the
+    /// file added last, out of the ones in the library that match the filters and search. With
+    /// `every_file`, every file is listed on its own instead.
+    Library { user_id: SbUserId, every_file: bool },
     /// The families a user has favorited (the maps in their Starred collection), listed or not,
     /// each as its current file.
     Favorites(SbUserId),
@@ -183,7 +188,15 @@ impl MapScope {
     fn cursor_tag(self) -> String {
         match self {
             MapScope::Listed => "listed".to_string(),
-            MapScope::Library(user_id) => format!("library:{user_id}"),
+            MapScope::Library {
+                user_id,
+                every_file,
+            } => {
+                format!(
+                    "library:{user_id}:{}",
+                    if every_file { "files" } else { "maps" }
+                )
+            }
             MapScope::Favorites(user_id) => format!("favorites:{user_id}"),
             MapScope::Collection { id, listed_only } => {
                 format!(
@@ -652,6 +665,8 @@ pub struct MapListingRow {
     /// When the map was added to the library, favorites or collection being listed (for listed
     /// maps, when the file shown was published). `None` if that isn't known.
     pub added_at: Option<DateTime<Utc>>,
+    /// How many of the family's files are in the library being listed. 0 in any other listing.
+    pub library_files: i64,
     pub cursor: MapCursor,
 }
 
@@ -816,13 +831,33 @@ fn push_sort_keys(qb: &mut QueryBuilder<Postgres>, keys: &[SortKey], after: Opti
     qb.push(&aliases);
 }
 
-/// Emits the listing's rows, before sorting: the candidates that match the search.
+/// Emits the listing's rows, before sorting: the candidates that match the search, and out of the
+/// files a library holds of one map, only the one it's shown as.
 fn push_rows(qb: &mut QueryBuilder<Postgres>, scope: MapScope, filter: &NormalizedFilter) {
+    let one_file_per_map = matches!(
+        scope,
+        MapScope::Library {
+            every_file: false,
+            ..
+        }
+    );
     qb.push("SELECT c.* FROM (");
+    if one_file_per_map {
+        // A file named what was searched for goes before a newer one that only comes close to it, so
+        // searching for a version finds that version
+        qb.push(format_args!(
+            "SELECT c.*, row_number() OVER (PARTITION BY c.family_id \
+             ORDER BY (c.rank >= {NAME_MATCH_RANK}) DESC, c.added_at DESC NULLS LAST, c.id) \
+             AS file_order FROM ("
+        ));
+    }
     push_candidates(qb, scope, filter);
     qb.push(") c");
     if filter.search.is_some() {
         qb.push(" WHERE c.rank > 0");
+    }
+    if one_file_per_map {
+        qb.push(") c WHERE c.file_order = 1");
     }
 }
 
@@ -856,8 +891,8 @@ macro_rules! family_joins {
     };
 }
 
-/// The columns sort keys read for a family shown as its current file (see [`family_stat`]). Reads
-/// [`FAMILY_JOINS`] and the file's stats `s`.
+/// The columns sort keys read for a family shown as one of its files (see [`family_stat`]). Reads
+/// [`FAMILY_JOINS`] or [`FAMILY_FILE_JOINS`], and the file's stats `s`.
 const FAMILY_SORT_COLUMNS: &str = concat!(
     family_stat!("games_7d"),
     " AS sort_games_7d, ",
@@ -877,6 +912,10 @@ const FAMILY_SORT_COLUMNS: &str = concat!(
 /// See [`family_joins`].
 const FAMILY_JOINS: &str = family_joins!();
 
+/// The join of a listing of families that each show one of their files `m`, which needn't be the
+/// current one: the family's stats `fs`.
+const FAMILY_FILE_JOINS: &str = " LEFT JOIN map_family_stats fs ON fs.family_id = m.family_id";
+
 /// The joins [`family_stat`] reads, after `FROM maps m`: every family shown as its current file `m`,
 /// with the family `fam`, its stats `fs` and the file's stats `s`.
 pub(crate) const FAMILY_STATS_JOINS: &str =
@@ -892,16 +931,19 @@ pub(crate) const COLLECTION_JOINS: &str = " JOIN maps m ON m.id = COALESCE(cm.ma
     LEFT JOIN map_family_stats fs ON fs.family_id = fam.id AND cm.family_id IS NOT NULL";
 
 /// Emits the candidate rows: every map in `scope` that passes `filter`, with the columns of
-/// [`DbSbMap`] plus `sort_name`, `rank`, `added_at`, `sort_position` and the popularity columns
-/// sort keys read (`sort_*`).
+/// [`DbSbMap`] plus `sort_name`, `rank`, `added_at`, `library_files`, `sort_position` and the
+/// popularity columns sort keys read (`sort_*`).
 fn push_candidates(qb: &mut QueryBuilder<Postgres>, scope: MapScope, filter: &NormalizedFilter) {
-    let families = matches!(
+    let families = !matches!(
         scope,
-        MapScope::Listed | MapScope::Favorites(_) | MapScope::Collection { .. }
+        MapScope::Library {
+            every_file: true,
+            ..
+        }
     );
     let added_at = match scope {
         MapScope::Listed => "m.published_at",
-        MapScope::Library(_) => "l.added_at",
+        MapScope::Library { .. } => "l.added_at",
         MapScope::Favorites(_) => "fm.added_at",
         MapScope::Collection { .. } => "cm.added_at",
     };
@@ -921,6 +963,16 @@ fn push_candidates(qb: &mut QueryBuilder<Postgres>, scope: MapScope, filter: &No
         MapScope::Collection { .. } => "cm.position AS sort_position, ",
         _ => "0 AS sort_position, ",
     });
+    if let MapScope::Library { user_id, .. } = scope {
+        qb.push(
+            "(SELECT count(*) FROM map_library fl JOIN maps flm ON flm.id = fl.map_id \
+             WHERE flm.family_id = m.family_id AND fl.user_id = ",
+        );
+        qb.push_bind(user_id.0);
+        qb.push(") AS library_files, ");
+    } else {
+        qb.push("0::bigint AS library_files, ");
+    }
     match (&filter.search, scope) {
         (Some(search), MapScope::Listed) => {
             // A family matches as well as its best matching listed file.
@@ -941,10 +993,13 @@ fn push_candidates(qb: &mut QueryBuilder<Postgres>, scope: MapScope, filter: &No
             qb.push(DB_SB_MAP_JOINS);
             qb.push(FAMILY_JOINS);
         }
-        MapScope::Library(user_id) => {
+        MapScope::Library { user_id, .. } => {
             qb.push(" FROM maps m JOIN map_library l ON l.map_id = m.id AND l.user_id = ");
             qb.push_bind(user_id.0);
             qb.push(DB_SB_MAP_JOINS);
+            if families {
+                qb.push(FAMILY_FILE_JOINS);
+            }
         }
         MapScope::Favorites(user_id) => {
             qb.push(
@@ -970,7 +1025,7 @@ fn push_candidates(qb: &mut QueryBuilder<Postgres>, scope: MapScope, filter: &No
         MapScope::Listed => {
             qb.push("fam.listed AND m.listed");
         }
-        MapScope::Library(_) | MapScope::Favorites(_) => {
+        MapScope::Library { .. } | MapScope::Favorites(_) => {
             qb.push("TRUE");
         }
         MapScope::Collection { id, listed_only } => {
@@ -1210,6 +1265,7 @@ impl MapSearchRepo {
                 Ok(MapListingRow {
                     map: DbSbMap::from_row(row)?,
                     added_at: row.try_get("added_at")?,
+                    library_files: row.try_get("library_files")?,
                     cursor: request.cursor_for(row)?,
                 })
             })
@@ -1256,6 +1312,14 @@ mod tests {
     const COLLECTION: MapScope = MapScope::Collection {
         id: Uuid::from_u128(7),
         listed_only: false,
+    };
+    const LIBRARY: MapScope = MapScope::Library {
+        user_id: SbUserId(1),
+        every_file: false,
+    };
+    const LIBRARY_FILES: MapScope = MapScope::Library {
+        user_id: SbUserId(1),
+        every_file: true,
     };
 
     #[test]
@@ -1371,9 +1435,13 @@ mod tests {
             a.listing_hash(MapScope::Favorites(SbUserId(1)))
         );
         assert_ne!(
-            a.listing_hash(MapScope::Library(SbUserId(1))),
-            a.listing_hash(MapScope::Library(SbUserId(2)))
+            a.listing_hash(LIBRARY),
+            a.listing_hash(MapScope::Library {
+                user_id: SbUserId(2),
+                every_file: false,
+            })
         );
+        assert_ne!(a.listing_hash(LIBRARY), a.listing_hash(LIBRARY_FILES));
     }
 
     fn sample_cursor(sort: MapSort, filter: &NormalizedFilter, scope: MapScope) -> MapCursor {
@@ -1625,8 +1693,7 @@ mod tests {
             );
         }
 
-        let request =
-            MapListingRequest::new(MapScope::Library(SbUserId(1)), None, None, None, None).unwrap();
+        let request = MapListingRequest::new(LIBRARY, None, None, None, None).unwrap();
         let sql = request.build_query().sql();
         assert!(sql.as_str().contains(" WHERE TRUE"), "{}", sql.as_str());
         assert!(
@@ -1697,7 +1764,8 @@ mod tests {
         };
         for scope in [
             MapScope::Listed,
-            MapScope::Library(SbUserId(1)),
+            LIBRARY,
+            LIBRARY_FILES,
             MapScope::Favorites(SbUserId(1)),
             COLLECTION,
         ] {
@@ -1788,7 +1856,8 @@ mod tests {
         };
         for scope in [
             MapScope::Listed,
-            MapScope::Library(SbUserId(1)),
+            LIBRARY,
+            LIBRARY_FILES,
             MapScope::Favorites(SbUserId(1)),
             COLLECTION,
         ] {
@@ -1834,9 +1903,9 @@ mod tests {
                 "{families}"
             );
         }
-        let library = sql(MapScope::Library(SbUserId(1)), None);
-        assert!(!library.contains("map_families"), "{library}");
-        assert!(!library.contains("map_family_stats"), "{library}");
+        let files = sql(LIBRARY_FILES, None);
+        assert!(!files.contains("map_families"), "{files}");
+        assert!(!files.contains("map_family_stats"), "{files}");
 
         // A search ranks a listed family by its best matching listed file
         let searched = sql(MapScope::Listed, Some("fighting spirit"));
@@ -1846,6 +1915,36 @@ mod tests {
         );
         let searched = sql(MapScope::Favorites(SbUserId(1)), Some("fighting spirit"));
         assert!(!searched.contains("FROM maps sm"), "{searched}");
+    }
+
+    #[test]
+    fn library_lists_one_file_per_map_unless_asked_for_every_file() {
+        let filter = MapFilter {
+            search: Some("fighting spirit".into()),
+            lens: MapLens::Melee,
+            ..Default::default()
+        };
+        let sql = |scope| {
+            let request =
+                MapListingRequest::new(scope, Some(filter.clone()), None, None, None).unwrap();
+            [
+                request.build_query().sql().as_str().to_string(),
+                request.build_count_query().sql().as_str().to_string(),
+            ]
+        };
+        for maps in sql(LIBRARY) {
+            // The file is picked after the filters and the search have dropped the ones that don't
+            // match, so a map is found by any of its files
+            let filtered = maps.find("m.kind = 'melee'").unwrap();
+            let searched = maps.find("WHERE c.rank > 0").unwrap();
+            let picked = maps.find("WHERE c.file_order = 1").unwrap();
+            assert!(filtered < searched && searched < picked, "{maps}");
+            assert!(maps.contains("PARTITION BY c.family_id"), "{maps}");
+            assert!(maps.contains("LEFT JOIN map_family_stats fs"), "{maps}");
+        }
+        for files in sql(LIBRARY_FILES) {
+            assert!(!files.contains("file_order"), "{files}");
+        }
     }
 
     #[test]
@@ -1864,7 +1963,8 @@ mod tests {
         };
         for scope in [
             MapScope::Listed,
-            MapScope::Library(SbUserId(1)),
+            LIBRARY,
+            LIBRARY_FILES,
             MapScope::Favorites(SbUserId(1)),
             COLLECTION,
         ] {
@@ -1899,7 +1999,8 @@ mod tests {
         assert_eq!(sort(COLLECTION, None, Some(MapSort::Name)), MapSort::Name);
         for scope in [
             MapScope::Listed,
-            MapScope::Library(SbUserId(1)),
+            LIBRARY,
+            LIBRARY_FILES,
             MapScope::Favorites(SbUserId(1)),
         ] {
             assert_eq!(
@@ -1981,7 +2082,8 @@ mod tests {
         };
         for scope in [
             MapScope::Listed,
-            MapScope::Library(SbUserId(1)),
+            LIBRARY,
+            LIBRARY_FILES,
             MapScope::Favorites(SbUserId(1)),
             COLLECTION,
         ] {

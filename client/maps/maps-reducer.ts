@@ -100,7 +100,9 @@ export default immerKeyedReducer(DEFAULT_STATE, {
   },
 
   ['@maps/removeFromMyMaps'](state, action) {
-    state.libraryMapIds.delete(action.payload)
+    for (const mapId of action.payload.removedMapIds) {
+      state.libraryMapIds.delete(mapId)
+    }
   },
 
   ['@maps/updateMap'](state, action) {
