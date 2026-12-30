@@ -187,6 +187,8 @@ type Documents = {
   '\n  mutation MapUnpublish($fileId: SbMapId!) {\n    mapUnpublish(fileId: $fileId) {\n      id\n      listed\n      publishedAt\n      publisher {\n        id\n        name\n      }\n    }\n  }\n': typeof types.MapUnpublishDocument
   '\n  query MapUploadKnownMap($hashes: [String!]!) {\n    mapsByHash(hashes: $hashes) {\n      id\n    }\n  }\n': typeof types.MapUploadKnownMapDocument
   '\n  mutation MapUploadAddToLibrary($id: SbMapId!) {\n    mapAddToLibrary(id: $id) {\n      id\n      inLibrary\n    }\n  }\n': typeof types.MapUploadAddToLibraryDocument
+  '\n  query MapVersionSuggestion($fileId: SbMapId!) {\n    mapVersionSuggestion(fileId: $fileId) {\n      id\n      similarity\n      triggerSimilarity\n      sameResources\n      family {\n        id\n        name\n      }\n      file {\n        id\n        file {\n          id\n          ...MapFileImage_FileFragment\n        }\n      }\n    }\n  }\n': typeof types.MapVersionSuggestionDocument
+  '\n  mutation MapVersionSuggestionLink($fileId: SbMapId!, $familyId: UUID!) {\n    mapFileLink(fileId: $fileId, familyId: $familyId) {\n      id\n      file {\n        id\n        family {\n          id\n          name\n        }\n      }\n      family {\n        id\n        name\n        current {\n          id\n        }\n      }\n      previousFamily {\n        id\n      }\n    }\n  }\n': typeof types.MapVersionSuggestionLinkDocument
   '\n  query PlayersCollections(\n    $owner: SbUserId\n    $search: String\n    $after: String\n    $first: Int!\n    $withCount: Boolean!\n  ) {\n    mapCollections(section: PLAYERS, owner: $owner, search: $search, after: $after, first: $first) {\n      totalCount @include(if: $withCount)\n      pageInfo {\n        hasNextPage\n        endCursor\n      }\n      edges {\n        node {\n          id\n          ...MapCollectionCard_CollectionFragment\n        }\n      }\n    }\n  }\n': typeof types.PlayersCollectionsDocument
   '\n  query AdminMapPoolRow($id: SbMapId!) {\n    map(id: $id) {\n      id\n      listed\n      ...MapTile_SbMapFragment\n      family {\n        id\n        name\n        current {\n          id\n        }\n        files {\n          id\n          name\n          listed\n          firstSeenAt\n          stats {\n            id\n            gamesTotal\n          }\n        }\n      }\n    }\n  }\n': typeof types.AdminMapPoolRowDocument
   '\n  query AdminMapPoolCollection($id: SbMapId!) {\n    map(id: $id) {\n      id\n      family {\n        id\n        ladderPools(first: 100) {\n          id\n          pool {\n            id\n          }\n        }\n      }\n    }\n  }\n': typeof types.AdminMapPoolCollectionDocument
@@ -574,6 +576,10 @@ const documents: Documents = {
     types.MapUploadKnownMapDocument,
   '\n  mutation MapUploadAddToLibrary($id: SbMapId!) {\n    mapAddToLibrary(id: $id) {\n      id\n      inLibrary\n    }\n  }\n':
     types.MapUploadAddToLibraryDocument,
+  '\n  query MapVersionSuggestion($fileId: SbMapId!) {\n    mapVersionSuggestion(fileId: $fileId) {\n      id\n      similarity\n      triggerSimilarity\n      sameResources\n      family {\n        id\n        name\n      }\n      file {\n        id\n        file {\n          id\n          ...MapFileImage_FileFragment\n        }\n      }\n    }\n  }\n':
+    types.MapVersionSuggestionDocument,
+  '\n  mutation MapVersionSuggestionLink($fileId: SbMapId!, $familyId: UUID!) {\n    mapFileLink(fileId: $fileId, familyId: $familyId) {\n      id\n      file {\n        id\n        family {\n          id\n          name\n        }\n      }\n      family {\n        id\n        name\n        current {\n          id\n        }\n      }\n      previousFamily {\n        id\n      }\n    }\n  }\n':
+    types.MapVersionSuggestionLinkDocument,
   '\n  query PlayersCollections(\n    $owner: SbUserId\n    $search: String\n    $after: String\n    $first: Int!\n    $withCount: Boolean!\n  ) {\n    mapCollections(section: PLAYERS, owner: $owner, search: $search, after: $after, first: $first) {\n      totalCount @include(if: $withCount)\n      pageInfo {\n        hasNextPage\n        endCursor\n      }\n      edges {\n        node {\n          id\n          ...MapCollectionCard_CollectionFragment\n        }\n      }\n    }\n  }\n':
     types.PlayersCollectionsDocument,
   '\n  query AdminMapPoolRow($id: SbMapId!) {\n    map(id: $id) {\n      id\n      listed\n      ...MapTile_SbMapFragment\n      family {\n        id\n        name\n        current {\n          id\n        }\n        files {\n          id\n          name\n          listed\n          firstSeenAt\n          stats {\n            id\n            gamesTotal\n          }\n        }\n      }\n    }\n  }\n':
@@ -1705,6 +1711,18 @@ export function graphql(
 export function graphql(
   source: '\n  mutation MapUploadAddToLibrary($id: SbMapId!) {\n    mapAddToLibrary(id: $id) {\n      id\n      inLibrary\n    }\n  }\n',
 ): (typeof documents)['\n  mutation MapUploadAddToLibrary($id: SbMapId!) {\n    mapAddToLibrary(id: $id) {\n      id\n      inLibrary\n    }\n  }\n']
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(
+  source: '\n  query MapVersionSuggestion($fileId: SbMapId!) {\n    mapVersionSuggestion(fileId: $fileId) {\n      id\n      similarity\n      triggerSimilarity\n      sameResources\n      family {\n        id\n        name\n      }\n      file {\n        id\n        file {\n          id\n          ...MapFileImage_FileFragment\n        }\n      }\n    }\n  }\n',
+): (typeof documents)['\n  query MapVersionSuggestion($fileId: SbMapId!) {\n    mapVersionSuggestion(fileId: $fileId) {\n      id\n      similarity\n      triggerSimilarity\n      sameResources\n      family {\n        id\n        name\n      }\n      file {\n        id\n        file {\n          id\n          ...MapFileImage_FileFragment\n        }\n      }\n    }\n  }\n']
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(
+  source: '\n  mutation MapVersionSuggestionLink($fileId: SbMapId!, $familyId: UUID!) {\n    mapFileLink(fileId: $fileId, familyId: $familyId) {\n      id\n      file {\n        id\n        family {\n          id\n          name\n        }\n      }\n      family {\n        id\n        name\n        current {\n          id\n        }\n      }\n      previousFamily {\n        id\n      }\n    }\n  }\n',
+): (typeof documents)['\n  mutation MapVersionSuggestionLink($fileId: SbMapId!, $familyId: UUID!) {\n    mapFileLink(fileId: $fileId, familyId: $familyId) {\n      id\n      file {\n        id\n        family {\n          id\n          name\n        }\n      }\n      family {\n        id\n        name\n        current {\n          id\n        }\n      }\n      previousFamily {\n        id\n      }\n    }\n  }\n']
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */

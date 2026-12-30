@@ -122,7 +122,7 @@ impl MapPublishSuggestion {
         load_family(ctx, self.suggestion.family_id).await
     }
 
-    /// The suggested map's listed file most similar to the file.
+    /// The suggested map's file most similar to the file, among the ones it was suggested for.
     async fn file(&self, ctx: &Context<'_>) -> Result<SbMap> {
         load_sb_map(ctx, self.suggestion.file_id).await
     }
@@ -333,6 +333,26 @@ impl MapPublishingQuery {
             Some(id) => load_family(ctx, id).await.map(Some),
             None => Ok(None),
         }
+    }
+
+    /// The map that an unlisted file looks like a new version of, which the current user can add it
+    /// to with `mapFileLink`. Only for a file they were the first to upload and that's the only one
+    /// of its map, and only going by files they uploaded earlier, listed or not. A map they took the
+    /// file out of isn't suggested again. Null for everyone else.
+    #[graphql(complexity = "UNBATCHED_COMPLEXITY + child_complexity")]
+    async fn map_version_suggestion(
+        &self,
+        ctx: &Context<'_>,
+        file_id: SbMapId,
+    ) -> Result<Option<MapPublishSuggestion>> {
+        let user = require_current_user(ctx)?;
+        let db = ctx.data::<MapSearchRepo>()?.db();
+        let file_id = resolve_existing_map_id(db, file_id).await?;
+        let suggestion = saves::suggested_map(db, file_id, user.id).await?;
+        Ok(suggestion.map(|suggestion| MapPublishSuggestion {
+            file_id,
+            suggestion,
+        }))
     }
 }
 

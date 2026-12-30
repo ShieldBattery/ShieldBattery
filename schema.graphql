@@ -2193,7 +2193,7 @@ type MapPublishSuggestion {
 	"""
 	family: MapFamily!
 	"""
-	The suggested map's listed file most similar to the file.
+	The suggested map's file most similar to the file, among the ones it was suggested for.
 	"""
 	file: SbMap!
 	"""
@@ -3273,6 +3273,13 @@ type Query {
 	start a map of its own.
 	"""
 	mapForNewSave(earlierSave: String!, newSave: MapSaveInput!): MapFamily
+	"""
+	The map that an unlisted file looks like a new version of, which the current user can add it
+	to with `mapFileLink`. Only for a file they were the first to upload and that's the only one
+	of its map, and only going by files they uploaded earlier, listed or not. A map they took the
+	file out of isn't suggested again. Null for everyone else.
+	"""
+	mapVersionSuggestion(fileId: SbMapId!): MapPublishSuggestion
 	"""
 	What claiming a map would do for the current user: whether they can, whether it would make
 	them the owner at once, and their claim on it that's waiting for staff. Changes nothing.

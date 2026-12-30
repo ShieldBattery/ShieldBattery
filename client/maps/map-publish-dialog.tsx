@@ -46,6 +46,12 @@ import { MakeRecommendedCheckBox, useMakeRecommended } from './map-make-recommen
 import { pickOrOnlyChoice } from './map-owner'
 import { claimErrorText, errorCode, ownerErrorText, useClaimMapOwner } from './map-owner-actions'
 import { publishBlockedReasonText, publishErrorText, publishEvidenceText } from './map-publish'
+import {
+  SuggestionImage,
+  SuggestionMeta,
+  SuggestionRow,
+  SuggestionText,
+} from './map-suggestion-parts'
 import { MapTagNames, publishTagsToSend, useMapTagList } from './map-tags'
 import { MapTagToggleChips } from './map-tags-dialog'
 
@@ -355,43 +361,8 @@ const CompareLink = styled(Link)`
   z-index: 1;
 `
 
-const SuggestionRow = styled.div`
-  width: 100%;
-  min-width: 0;
-  padding-block: 4px;
-
-  display: flex;
-  align-items: center;
-  gap: 12px;
-`
-
-const SuggestionImage = styled.div`
-  width: 64px;
-  height: 64px;
-  flex-shrink: 0;
-  overflow: hidden;
-
-  border-radius: 4px;
-  background-color: var(--theme-container-low);
-`
-
-const SuggestionText = styled.div`
-  flex: 1 1 auto;
-  min-width: 0;
-
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-`
-
 const SuggestionName = styled(EllipsizedText)`
   ${titleSmall};
-`
-
-const SuggestionMeta = styled.div`
-  ${bodySmall};
-  ${singleLine};
-  color: var(--theme-on-surface-variant);
 `
 
 /** Why a map is suggested, and a link comparing its file with the file being published. */

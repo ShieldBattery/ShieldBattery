@@ -2737,6 +2737,7 @@
       "uploadFile": "Загрузить файл"
     },
     "page": {
+      "addToSuggestedMap": "Добавить к этой карте",
       "allGames": "Все игры",
       "allSeasons": "Все сезоны",
       "bases": "Базы",
@@ -2812,6 +2813,7 @@
       "useInMyLobby": "Выбрать для лобби",
       "verified": "Подтверждён",
       "verifiedTooltip": "Администрация подтвердила, что этот пользователь — автор карты",
+      "versionSuggestion": "Похоже на новую версию карты <2>{{mapName}}</2>",
       "weekGames_one": "Неделя с {{week}}: {{count}} игра",
       "weekGames_few": "Неделя с {{week}}: {{count}} игры",
       "weekGames_many": "Неделя с {{week}}: {{count}} игр",

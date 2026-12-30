@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, test } from 'vitest'
 import { makeSbUserId } from '../../common/users/sb-user-id'
 import {
-  forgetKnownSave,
   getKnownSave,
+  isNextSaveSeparate,
+  keepNextSaveSeparate,
   MAX_REMEMBERED_FILES,
   rememberKnownSave,
 } from './known-map-saves'
@@ -38,16 +39,19 @@ describe('maps/known-map-saves', () => {
     expect(getKnownSave(makeSbUserId(2), PATH)).toBeUndefined()
   })
 
-  test('a forgotten file has no save until the next one is noted', () => {
+  test('a file kept separate has no save until the next one is noted', () => {
     rememberKnownSave(USER, PATH, 'one')
     rememberKnownSave(USER, 'C:\\Maps\\Other.scx', 'other')
-    forgetKnownSave(USER, PATH)
+    expect(isNextSaveSeparate(USER, PATH)).toBe(false)
+    keepNextSaveSeparate(USER, PATH)
 
     expect(getKnownSave(USER, PATH)).toBeUndefined()
+    expect(isNextSaveSeparate(USER, PATH)).toBe(true)
     expect(getKnownSave(USER, 'C:\\Maps\\Other.scx')).toBe('other')
 
     rememberKnownSave(USER, PATH, 'two')
     expect(getKnownSave(USER, PATH)).toBe('two')
+    expect(isNextSaveSeparate(USER, PATH)).toBe(false)
   })
 
   test('drops the files whose save was noted longest ago', () => {

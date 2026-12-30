@@ -76,7 +76,7 @@ pub(crate) async fn all_fit(
 /// Whether `file_ids` can all join `family_id`: each is of the kind of the family's current file, or
 /// can take the kind picked for that file.
 pub(crate) async fn can_join(
-    tx: &mut Transaction<'_, Postgres>,
+    conn: &mut PgConnection,
     file_ids: &[SbMapId],
     family_id: Uuid,
 ) -> eyre::Result<bool> {
@@ -89,7 +89,7 @@ pub(crate) async fn can_join(
         "#,
         &file_ids,
     )
-    .fetch_all(&mut **tx)
+    .fetch_all(&mut *conn)
     .await
     .wrap_err("Failed to load the kinds of map files")?
     .into_iter()
@@ -102,7 +102,7 @@ pub(crate) async fn can_join(
         )
     })
     .collect();
-    all_fit(tx, &files, family_id).await
+    all_fit(conn, &files, family_id).await
 }
 
 /// Gives `file_ids`, which are about to join `family_id`, the kind picked for that family if they're

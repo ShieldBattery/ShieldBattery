@@ -2569,6 +2569,7 @@
       "uploadFile": "上传文件"
     },
     "page": {
+      "addToSuggestedMap": "添加到该地图",
       "allGames": "所有游戏",
       "allSeasons": "所有赛季",
       "bases": "基地",
@@ -2632,6 +2633,7 @@
       "useInMyLobby": "用于房间",
       "verified": "已确认",
       "verifiedTooltip": "工作人员已确认该用户是此地图的作者",
+      "versionSuggestion": "看起来是 <2>{{mapName}}</2> 的新版本",
       "weekGames_other": "{{week}} 当周：{{count}} 场游戏",
       "weeklyGamesCaption_other": "每周游戏场数，最近 {{count}} 周"
     },

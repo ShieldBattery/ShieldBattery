@@ -1,6 +1,7 @@
 //! Keeps the saves of a map file together: a newer save of a file that a player uploaded earlier
 //! joins the earlier save's map as an unlisted version when they upload it, instead of starting a
-//! map of its own. Only the app knows that two files are saves of one, so it names the earlier one.
+//! map of its own. Only the app knows that two files are saves of one, so it names the earlier one. A
+//! version saved as another file can't be told that way, so its map is only suggested to the player.
 
 use color_eyre::eyre::{self, WrapErr};
 use sqlx::{PgConnection, PgPool};
@@ -11,6 +12,7 @@ use crate::maps::families::kind::{self, FileKind};
 use crate::maps::families::lock_families;
 use crate::maps::families::publish::is_publishing_restricted;
 use crate::maps::families::uploads::family_uploads;
+use crate::maps::similarity::{PublishSuggestion, own_map_suggestions};
 use crate::maps::{MapHash, SbMapId};
 use crate::users::SbUserId;
 
@@ -117,4 +119,47 @@ pub async fn join_earlier_save(
         .await
         .wrap_err("Failed to commit joining a new save")?;
     Ok(true)
+}
+
+/// The map to suggest to `user` as the one that `file_id` is a new version of, going by their earlier
+/// uploads (see [`own_map_suggestions`]). Only for a file they were the first to upload and could add
+/// to that map: it's unlisted and alone in a map without a maker, and they aren't restricted from
+/// publishing.
+pub async fn suggested_map(
+    db: &PgPool,
+    file_id: SbMapId,
+    user: SbUserId,
+) -> eyre::Result<Option<PublishSuggestion>> {
+    let mut conn = db
+        .acquire()
+        .await
+        .wrap_err("Failed to acquire connection")?;
+    let addable = sqlx::query_scalar!(
+        r#"
+            SELECT EXISTS (
+                SELECT 1
+                FROM maps m
+                INNER JOIN map_families f ON f.id = m.family_id
+                WHERE m.id = $1 AND m.uploaded_by = $2 AND NOT m.listed
+                    AND f.owner_id IS NULL AND f.credit IS NULL
+                    AND NOT EXISTS (
+                        SELECT 1 FROM maps o WHERE o.family_id = m.family_id AND o.id <> m.id
+                    )
+            ) as "addable!"
+        "#,
+        file_id as _,
+        user as _,
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .wrap_err("Failed to check whether a file could be added to another map")?;
+    if !addable || is_publishing_restricted(&mut conn, user).await? {
+        return Ok(None);
+    }
+    for suggestion in own_map_suggestions(&mut conn, file_id, user).await? {
+        if kind::can_join(&mut conn, &[file_id], suggestion.family_id).await? {
+            return Ok(Some(suggestion));
+        }
+    }
+    Ok(None)
 }

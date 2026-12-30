@@ -2681,6 +2681,7 @@
       "uploadFile": "Subir archivo"
     },
     "page": {
+      "addToSuggestedMap": "Añadir a ese mapa",
       "allGames": "Todas las partidas",
       "allSeasons": "Todas las temporadas",
       "bases": "Bases",
@@ -2752,6 +2753,7 @@
       "useInMyLobby": "Usar en el lobby",
       "verified": "Verificado",
       "verifiedTooltip": "El staff confirmó que este usuario creó este mapa",
+      "versionSuggestion": "Parece una nueva versión de <2>{{mapName}}</2>",
       "weekGames_one": "Semana del {{week}}: {{count}} partida",
       "weekGames_many": "Semana del {{week}}: {{count}} de partidas",
       "weekGames_other": "Semana del {{week}}: {{count}} partidas",

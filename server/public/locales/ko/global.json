@@ -2569,6 +2569,7 @@
       "uploadFile": "파일 업로드"
     },
     "page": {
+      "addToSuggestedMap": "그 맵에 추가",
       "allGames": "모든 게임",
       "allSeasons": "모든 시즌",
       "bases": "기지",
@@ -2632,6 +2633,7 @@
       "useInMyLobby": "로비에서 사용",
       "verified": "확인됨",
       "verifiedTooltip": "운영진이 이 사용자가 만든 맵임을 확인했습니다",
+      "versionSuggestion": "<2>{{mapName}}</2>의 새 버전인 것 같습니다",
       "weekGames_other": "{{week}} 주간: {{count}}게임",
       "weeklyGamesCaption_other": "주간 게임 수, 최근 {{count}}주"
     },

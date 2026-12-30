@@ -20,7 +20,12 @@ import {
   uploadMapFile,
 } from './action-creators'
 import { UploadedMap } from './actions'
-import { getKnownSave, rememberKnownSave } from './known-map-saves'
+import {
+  getKnownSave,
+  isNextSaveSeparate,
+  rememberKnownSave,
+  rememberSeparateMap,
+} from './known-map-saves'
 import { CatalogSort } from './map-catalog-params'
 import { hashMapFile } from './map-file-hash'
 
@@ -136,6 +141,9 @@ export function useAddMapFileToLibrary(): (
       )
     })
     if (path && selfUserId) {
+      if (!startsOwnMap && isNextSaveSeparate(selfUserId, path)) {
+        rememberSeparateMap(selfUserId, uploaded.map.id)
+      }
       rememberKnownSave(selfUserId, path, uploaded.map.hash)
     }
     setLibraryVersion(v => v + 1)

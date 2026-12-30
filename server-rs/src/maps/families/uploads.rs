@@ -72,7 +72,8 @@ impl FamilyUploads {
     }
 }
 
-async fn load_uploads(
+/// Reads who uploaded the files of each of `family_ids`.
+pub(crate) async fn load_uploads(
     db: impl PgExecutor<'_>,
     family_ids: &[Uuid],
 ) -> eyre::Result<HashMap<Uuid, FamilyUploads>> {

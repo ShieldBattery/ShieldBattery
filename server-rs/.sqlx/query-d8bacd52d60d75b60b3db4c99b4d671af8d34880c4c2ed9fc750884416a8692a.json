@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT EXISTS (\n                SELECT 1\n                FROM maps m\n                INNER JOIN map_families f ON f.id = m.family_id\n                WHERE m.id = $1 AND m.uploaded_by = $2 AND NOT m.listed\n                    AND f.owner_id IS NULL AND f.credit IS NULL\n                    AND NOT EXISTS (\n                        SELECT 1 FROM maps o WHERE o.family_id = m.family_id AND o.id <> m.id\n                    )\n            ) as \"addable!\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "addable!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d8bacd52d60d75b60b3db4c99b4d671af8d34880c4c2ed9fc750884416a8692a"
+}

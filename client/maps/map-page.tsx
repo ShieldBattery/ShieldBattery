@@ -120,6 +120,7 @@ import { MapReportBar } from './map-report-bar'
 import { TagChip, TagLink } from './map-tag-chip'
 import { mapTagLabel } from './map-tags'
 import { useUnpublishMap } from './map-unpublish'
+import { MapVersionSuggestion } from './map-version-suggestion'
 
 const MapPageFamilyQuery = graphql(/* GraphQL */ `
   query MapPageFamily($id: UUID!, $canManageMaps: Boolean!) {
@@ -1048,6 +1049,14 @@ function MapHeaderAndActions({
   onChanged: () => void
 }) {
   const [editing, setEditing] = useState<'name' | 'description'>()
+  const map = useFragment(MapPage_ActionsFragment, actions)
+  // A lone file of the viewer's, which they could add to another of their maps
+  const mayBeNewVersion =
+    !map.listed &&
+    family.fileCount === 1 &&
+    family.viewerVersionIds.includes(map.id) &&
+    !family.owner &&
+    !family.credit
   return (
     <>
       <MapHeader
@@ -1059,7 +1068,10 @@ function MapHeaderAndActions({
         onEditDone={field => setEditing(prev => (prev === field ? undefined : prev))}
         onChanged={onChanged}
         actions={
-          <MapActions map={actions} family={family} onEdit={setEditing} onChanged={onChanged} />
+          <>
+            <MapActions map={actions} family={family} onEdit={setEditing} onChanged={onChanged} />
+            {mayBeNewVersion ? <MapVersionSuggestion key={map.id} fileId={map.id} /> : null}
+          </>
         }
       />
     </>

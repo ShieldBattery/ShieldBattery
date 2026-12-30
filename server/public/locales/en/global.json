@@ -2625,6 +2625,7 @@
       "uploadFile": "Upload file"
     },
     "page": {
+      "addToSuggestedMap": "Add to that map",
       "allGames": "All games",
       "allSeasons": "All seasons",
       "bases": "Bases",
@@ -2692,6 +2693,7 @@
       "useInMyLobby": "Use in lobby",
       "verified": "Verified",
       "verifiedTooltip": "Staff confirmed this user made this map",
+      "versionSuggestion": "Looks like a new version of <2>{{mapName}}</2>",
       "weekGames_one": "Week of {{week}}: {{count}} game",
       "weekGames_other": "Week of {{week}}: {{count}} games",
       "weeklyGamesCaption_one": "games per week · last {{count}} week",

@@ -49,7 +49,7 @@ import {
   openLocalMapPreviewDialog,
   openMapPublishDialog,
 } from './action-creators'
-import { forgetKnownSave, rememberKnownSave, useKnownSave } from './known-map-saves'
+import { keepNextSaveSeparate, rememberKnownSave, useKnownSave } from './known-map-saves'
 import { findMapToOpen, useLocalMapFile, useUploadLocalMap } from './local-maps'
 import { urlForMapFile } from './map-family-files'
 import { useLocalMapHostAction, useMapHostAction } from './map-host-action'
@@ -326,7 +326,7 @@ function LocalFileNotice({ file }: { file: LocalMapFileDetails }) {
 
   const mapName = filterColorCodes(map.name)
   const onKeepSeparate = () => {
-    forgetKnownSave(selfUserId, file.path)
+    keepNextSaveSeparate(selfUserId, file.path)
     snackbarController.showSnackbar(
       t('maps.local.keptSeparate', 'Kept separate from {{mapName}}', { mapName }),
       DURATION_LONG,
