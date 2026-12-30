@@ -415,8 +415,8 @@ export function MapPage({ pageId, subPage, correctUrl = true }: MapPageProps) {
 
   return (
     <CenteredContentContainer ref={setScroller}>
-      {/* The games page has a link up to the map's page instead */}
-      {subPage === MapPageSubPage.Games ? null : <MapBrowserLink />}
+      {/* The sub-pages have a link up to the map's page instead */}
+      {subPage ? null : <MapBrowserLink />}
       {content}
     </CenteredContentContainer>
   )
