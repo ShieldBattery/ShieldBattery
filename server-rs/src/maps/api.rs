@@ -19,10 +19,10 @@ use tower_http::timeout::TimeoutLayer;
 use tracing::error;
 use typeshare::typeshare;
 
-use crate::maps::SbMapId;
 use crate::maps::collections::download::list_download_files;
 use crate::maps::ingest::MapIngestError;
 use crate::maps::parse::{MAX_MAP_FILE_BYTES, MapExtension};
+use crate::maps::{MapHash, SbMapId};
 use crate::state::AppState;
 use crate::users::{CurrentUser, SbUserId};
 
@@ -212,12 +212,15 @@ impl UploadThrottle {
 struct MapUpload {
     extension: MapExtension,
     bytes: Vec<u8>,
+    earlier_save: Option<MapHash>,
 }
 
-/// Reads the `extension` and `file` fields of an upload.
+/// Reads the fields of an upload: `extension`, `file` and, if the file is a newer save of one that
+/// was uploaded before, `earlierSave` with that one's hash in hex.
 async fn read_upload(mut multipart: Multipart) -> Result<MapUpload, MapApiError> {
     let mut extension = None;
     let mut bytes = None;
+    let mut earlier_save = None;
     while let Some(field) = multipart.next_field().await? {
         match field.name() {
             Some("extension") => {
@@ -239,6 +242,13 @@ async fn read_upload(mut multipart: Multipart) -> Result<MapUpload, MapApiError>
                 }
                 bytes = Some(Vec::from(data));
             }
+            Some("earlierSave") => {
+                let value = field.text().await?;
+                earlier_save = Some(
+                    MapHash::from_hex(value.trim())
+                        .ok_or(MapApiError::BadRequest("Invalid hash of the earlier save"))?,
+                );
+            }
             _ => {}
         }
     }
@@ -247,6 +257,7 @@ async fn read_upload(mut multipart: Multipart) -> Result<MapUpload, MapApiError>
         bytes: bytes.ok_or(MapApiError::BadRequest(
             "A single map file must be provided",
         ))?,
+        earlier_save,
     })
 }
 
@@ -273,7 +284,12 @@ async fn upload_map(
         let _memory = memory;
         state
             .map_ingester
-            .upload(upload.bytes, upload.extension, current_user.id)
+            .upload(
+                upload.bytes,
+                upload.extension,
+                upload.earlier_save,
+                current_user.id,
+            )
             .await
     })
     .await

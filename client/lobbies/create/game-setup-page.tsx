@@ -8,6 +8,7 @@ import { GameType, gameTypeToLabel, isTeamType } from '../../../common/games/gam
 import { LobbyVisibility } from '../../../common/lobbies'
 import { LocalMapFileDetails } from '../../../common/map-library'
 import { SbMapId } from '../../../common/maps'
+import { useSelfUser } from '../../auth/auth-utils'
 import { FileDropZone } from '../../file-browser/file-drop-zone'
 import { MaterialIcon } from '../../icons/material/material-icon'
 import { getMapInfo, mapUploadErrorMessage } from '../../maps/action-creators'
@@ -310,6 +311,7 @@ function usePickChosenFile(): (files: Iterable<File>, onPicked: (map: MapChoice)
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
   const client = useClient()
+  const selfUserId = useSelfUser()?.id
   const snackbarController = useSnackbarController()
 
   return (files, onPicked) => {
@@ -335,7 +337,7 @@ function usePickChosenFile(): (files: Iterable<File>, onPicked: (map: MapChoice)
     const onError = (err: unknown) => {
       snackbarController.showSnackbar(mapUploadErrorMessage(err))
     }
-    chooseLocalMap(client, path)
+    chooseLocalMap(client, path, selfUserId)
       .then(map => {
         if (!isServerMap(map)) {
           onPicked(map)

@@ -1,9 +1,10 @@
 import prettyBytes from 'pretty-bytes'
 import * as React from 'react'
 import { useEffect, useRef, useState } from 'react'
-import { useTranslation } from 'react-i18next'
+import { Trans, useTranslation } from 'react-i18next'
 import styled from 'styled-components'
-import { useClient } from 'urql'
+import { useClient, useQuery } from 'urql'
+import { Link } from 'wouter'
 import { GameType, gameTypeToLabel } from '../../common/games/game-type'
 import {
   LocalMapFileDetails,
@@ -19,19 +20,27 @@ import {
 } from '../../common/map-url'
 import {
   filterColorCodes,
+  makeMapFamilyId,
   MAX_MAP_FILE_SIZE_BYTES,
   SbMapId,
   Tileset,
   tilesetToName,
 } from '../../common/maps'
+import { useSelfUser } from '../auth/auth-utils'
+import { graphql } from '../gql'
+import { MapKind } from '../gql/graphql'
+import { TransInterpolation } from '../i18n/i18next'
 import { dateTimeFormat, useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { SectionLabel } from '../lobbies/room/room-parts'
 import { FilledButton, OutlinedButton } from '../material/button'
+import { buttonReset } from '../material/button-reset'
+import { Tooltip } from '../material/tooltip'
 import { useLocationSearchParam } from '../navigation/router-hooks'
 import { replace } from '../navigation/routing'
 import { LoadingDotsArea } from '../progress/dots'
 import { useAppDispatch } from '../redux-hooks'
+import { DURATION_LONG } from '../snackbars/snackbar-durations'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import { CenteredContentContainer } from '../styles/centered-container'
 import { bodyMedium } from '../styles/typography'
@@ -40,7 +49,9 @@ import {
   openLocalMapPreviewDialog,
   openMapPublishDialog,
 } from './action-creators'
+import { forgetKnownSave, rememberKnownSave, useKnownSave } from './known-map-saves'
 import { findMapToOpen, useLocalMapFile, useUploadLocalMap } from './local-maps'
+import { urlForMapFile } from './map-family-files'
 import { useLocalMapHostAction, useMapHostAction } from './map-host-action'
 import { MapNoImage } from './map-image'
 import { useCopyMapLink } from './map-link'
@@ -64,6 +75,36 @@ import {
 } from './map-page-layout'
 import { uploadStatusText } from './map-uploads'
 
+const LocalMapForNewSaveQuery = graphql(/* GraphQL */ `
+  query LocalMapForNewSave($earlierSave: String!, $newSave: MapSaveInput!) {
+    mapForNewSave(earlierSave: $earlierSave, newSave: $newSave) {
+      id
+      name
+    }
+  }
+`)
+
+const LocalUploadedMapQuery = graphql(/* GraphQL */ `
+  query LocalUploadedMap($id: SbMapId!) {
+    map(id: $id) {
+      id
+      family {
+        id
+        name
+        current {
+          id
+        }
+      }
+    }
+  }
+`)
+
+/**
+ * Requests results without suspending: the page is shown without them until they're in. Module-level
+ * so the query sees the same context every render.
+ */
+const NO_SUSPENSE_CONTEXT = { suspense: false }
+
 /** The route for the page of a map file on this PC: `/maps/local/file?path=…`. */
 export function LocalMapFilePageRoute() {
   const [path] = useLocationSearchParam(MAP_LOCAL_FILE_PATH_PARAM)
@@ -86,6 +127,7 @@ export function LocalMapFilePageRoute() {
 function LocalMapFilePage({ path }: { path: string }) {
   const { t } = useTranslation()
   const client = useClient()
+  const selfUserId = useSelfUser()?.id
   const read = useLocalMapFile(path)
   const uploadFile = useUploadLocalFile()
   // Whether the server didn't have the first save this page read. Later saves are shown right away,
@@ -98,7 +140,7 @@ function LocalMapFilePage({ path }: { path: string }) {
       return undefined
     }
     let canceled = false
-    findMapToOpen(client, hash)
+    findMapToOpen(client, { path, hash }, selfUserId)
       .then(known => {
         if (canceled) {
           return
@@ -113,7 +155,7 @@ function LocalMapFilePage({ path }: { path: string }) {
     return () => {
       canceled = true
     }
-  }, [client, hash])
+  }, [client, path, hash, selfUserId])
 
   let content: React.ReactNode
   if (read?.status === 'missing') {
@@ -171,6 +213,7 @@ function useUploadLocalFile(): LocalFileUpload & {
   start: (action: LocalFileAction, file: LocalMapFileDetails) => void
 } {
   const dispatch = useAppDispatch()
+  const client = useClient()
   const snackbarController = useSnackbarController()
   const uploadLocalMap = useUploadLocalMap()
   const { play } = useMapHostAction()
@@ -202,10 +245,18 @@ function useUploadLocalFile(): LocalFileUpload & {
     }
   }
 
+  /** The URL of an uploaded file's page: the page of the map it joined, or of its own. */
+  const uploadedMapUrl = async ({ id, name }: { id: SbMapId; name: string }) => {
+    const { data } = await client
+      .query(LocalUploadedMapQuery, { id }, { requestPolicy: 'network-only' })
+      .toPromise()
+    return data?.map ? urlForMapFile(data.map.family, id) : urlForMap(id, name)
+  }
+
   const start = (action: LocalFileAction, file: LocalMapFileDetails) => {
     setUpload({ action })
     uploadLocalMap(file.path, progress => setUpload({ action, progress }))
-      .then(({ map }) => finish(action, map.id, urlForMap(map.id, map.name)))
+      .then(async ({ map }) => finish(action, map.id, await uploadedMapUrl(map)))
       .catch((err: unknown) => {
         const error = mapUploadErrorMessage(err)
         setUpload({ error })
@@ -222,6 +273,99 @@ const UploadError = styled.div`
   ${bodyMedium};
   color: var(--theme-error);
 `
+
+/** An action in a line of text, which looks like the links there. */
+const TextAction = styled.button`
+  ${buttonReset};
+  ${bodyMedium};
+  padding: 0;
+  color: var(--color-amber70);
+
+  &:hover,
+  &:active {
+    color: var(--color-amber80);
+    text-decoration: underline;
+  }
+`
+
+/**
+ * Says that the file is only on this PC, and which map it's a new save of, if uploading it adds it
+ * to one. The viewer can keep it out of that map.
+ */
+function LocalFileNotice({ file }: { file: LocalMapFileDetails }) {
+  const { t } = useTranslation()
+  const snackbarController = useSnackbarController()
+  const selfUserId = useSelfUser()?.id
+  const earlierSave = useKnownSave(file.path)
+  const { kind, slots, umsSlots, isEud } = file.map
+  const [{ data }] = useQuery({
+    query: LocalMapForNewSaveQuery,
+    variables: {
+      earlierSave: earlierSave ?? '',
+      newSave: {
+        kind: kind === LocalMapKind.Ums ? MapKind.Ums : MapKind.Melee,
+        playersMelee: slots,
+        playersUms: umsSlots,
+        isEud,
+      },
+    },
+    pause: !selfUserId || !earlierSave,
+    requestPolicy: 'cache-and-network',
+    context: NO_SUSPENSE_CONTEXT,
+  })
+  const map = earlierSave ? (data?.mapForNewSave ?? undefined) : undefined
+
+  if (!selfUserId || !earlierSave || !map) {
+    return (
+      <Notice>
+        <MaterialIcon icon='computer' size={20} />
+        {t('maps.local.onlyOnThisPc', 'This map is only on this PC.')}
+      </Notice>
+    )
+  }
+
+  const mapName = filterColorCodes(map.name)
+  const onKeepSeparate = () => {
+    forgetKnownSave(selfUserId, file.path)
+    snackbarController.showSnackbar(
+      t('maps.local.keptSeparate', 'Kept separate from {{mapName}}', { mapName }),
+      DURATION_LONG,
+      {
+        action: {
+          label: t('common.actions.undo', 'Undo'),
+          onClick: () => rememberKnownSave(selfUserId, file.path, earlierSave),
+        },
+      },
+    )
+  }
+
+  return (
+    <Notice>
+      <MaterialIcon icon='computer' size={20} />
+      <div>
+        {/* The inline parent keeps the tooltip's element inline, so that it all wraps as one text */}
+        <span>
+          <Trans t={t} i18nKey='maps.local.newSaveOnlyOnThisPc'>
+            This new save of{' '}
+            <Link href={urlForMap(makeMapFamilyId(map.id), map.name)}>
+              {{ mapName } as TransInterpolation}
+            </Link>{' '}
+            is only on this PC.
+          </Trans>
+          {' · '}
+          <Tooltip
+            text={t('maps.local.keepSeparateTooltip', 'Upload it as a map of its own')}
+            position='bottom'
+            tabIndex={-1}>
+            <TextAction type='button' onClick={onKeepSeparate}>
+              {t('maps.local.keepSeparate', 'Keep separate')}
+            </TextAction>
+          </Tooltip>
+        </span>
+      </div>
+    </Notice>
+  )
+}
 
 const PathText = styled.span`
   overflow-wrap: anywhere;
@@ -298,10 +442,7 @@ function LocalMapFileContent({
           <Header>
             <Title>{name}</Title>
             {description && !isUms ? <Description>{description}</Description> : null}
-            <Notice>
-              <MaterialIcon icon='computer' size={20} />
-              {t('maps.local.onlyOnThisPc', 'This map is only on this PC.')}
-            </Notice>
+            <LocalFileNotice file={file} />
           </Header>
           <ActionRow>
             {isLobbyHost ? (

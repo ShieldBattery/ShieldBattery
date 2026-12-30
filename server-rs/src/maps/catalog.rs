@@ -9,7 +9,6 @@ use async_graphql::{
 };
 use chrono::{DateTime, Utc};
 use color_eyre::eyre::{self, WrapErr};
-use data_encoding::HEXLOWER_PERMISSIVE;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -696,12 +695,7 @@ const MAX_HASH_LOOKUPS: usize = 500;
 fn decode_map_hashes(hashes: &[String]) -> Option<Vec<Vec<u8>>> {
     hashes
         .iter()
-        .map(|hash| {
-            HEXLOWER_PERMISSIVE
-                .decode(hash.as_bytes())
-                .ok()
-                .filter(|bytes| bytes.len() == 32)
-        })
+        .map(|hash| MapHash::from_hex(hash).map(|hash| hash.0.to_vec()))
         .collect()
 }
 

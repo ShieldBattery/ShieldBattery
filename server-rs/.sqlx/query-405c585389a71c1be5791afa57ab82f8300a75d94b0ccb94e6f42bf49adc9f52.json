@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT EXISTS (\n                SELECT 1\n                FROM maps m\n                INNER JOIN map_families f ON f.id = m.family_id\n                WHERE m.id = $1 AND m.uploaded_by = $2 AND NOT m.listed AND m.family_id <> $3\n                    AND f.owner_id IS NULL AND f.credit IS NULL\n                    AND NOT EXISTS (\n                        SELECT 1 FROM maps o WHERE o.family_id = m.family_id AND o.id <> m.id\n                    )\n            ) as \"movable!\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "movable!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "405c585389a71c1be5791afa57ab82f8300a75d94b0ccb94e6f42bf49adc9f52"
+}

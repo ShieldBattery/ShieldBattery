@@ -7,7 +7,7 @@
 //! new files take the pick rather than being refused.
 
 use color_eyre::eyre::{self, WrapErr};
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::maps::SbMapId;
@@ -20,6 +20,59 @@ use crate::maps::families::history::{
 use crate::maps::families::lock_families;
 use crate::users::SbUserId;
 
+/// Which kinds a file can be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileKind {
+    kind: MapKind,
+    can_be_melee: bool,
+    can_be_ums: bool,
+}
+
+impl FileKind {
+    /// Which kinds a file can be that's of the kind `kind`, going by its player slots for either one
+    /// and whether it's an EUD map.
+    pub fn new(kind: MapKind, players_melee: i32, players_ums: i32, is_eud: bool) -> Self {
+        Self {
+            kind,
+            can_be_melee: players_melee >= 2 && !is_eud,
+            can_be_ums: players_ums > 0,
+        }
+    }
+
+    /// Whether the file can join a family whose current file is of the kind `current`: it's of that
+    /// kind too, or can take it because it was picked for the family.
+    fn fits(self, current: MapKind, picked: bool) -> bool {
+        self.kind == current
+            || (picked
+                && match current {
+                    MapKind::Melee => self.can_be_melee,
+                    MapKind::Ums => self.can_be_ums,
+                })
+    }
+}
+
+/// Whether files of these kinds can all join `family_id`.
+pub(crate) async fn all_fit(
+    conn: &mut PgConnection,
+    files: &[FileKind],
+    family_id: Uuid,
+) -> eyre::Result<bool> {
+    let current = sqlx::query!(
+        r#"
+            SELECT cur.kind as "kind!", cur.kind_override IS NOT NULL as "picked!"
+            FROM map_families f
+            INNER JOIN maps cur ON cur.id = f.current_map_id
+            WHERE f.id = $1
+        "#,
+        family_id,
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .wrap_err("Failed to load the family's kind")?;
+    let kind = MapKind::from_db(&current.kind);
+    Ok(files.iter().all(|file| file.fits(kind, current.picked)))
+}
+
 /// Whether `file_ids` can all join `family_id`: each is of the kind of the family's current file, or
 /// can take the kind picked for that file.
 pub(crate) async fn can_join(
@@ -28,28 +81,28 @@ pub(crate) async fn can_join(
     family_id: Uuid,
 ) -> eyre::Result<bool> {
     let file_ids: Vec<Uuid> = file_ids.iter().map(|id| id.0).collect();
-    sqlx::query_scalar!(
+    let files: Vec<FileKind> = sqlx::query!(
         r#"
-            SELECT NOT EXISTS (
-                SELECT 1
-                FROM map_families f
-                INNER JOIN maps cur ON cur.id = f.current_map_id
-                INNER JOIN maps m ON m.id = ANY($1)
-                WHERE f.id = $2 AND m.kind <> cur.kind AND NOT COALESCE(
-                    cur.kind_override = cur.kind AND CASE cur.kind
-                        WHEN 'melee' THEN m.players_melee >= 2 AND NOT m.is_eud
-                        ELSE m.players_ums > 0
-                    END,
-                    false
-                )
-            ) as "can_join!"
+            SELECT kind as "kind!", players_melee, players_ums, is_eud
+            FROM maps
+            WHERE id = ANY($1)
         "#,
         &file_ids,
-        family_id,
     )
-    .fetch_one(&mut **tx)
+    .fetch_all(&mut **tx)
     .await
-    .wrap_err("Failed to compare the kinds of map files")
+    .wrap_err("Failed to load the kinds of map files")?
+    .into_iter()
+    .map(|row| {
+        FileKind::new(
+            MapKind::from_db(&row.kind),
+            row.players_melee,
+            row.players_ums,
+            row.is_eud,
+        )
+    })
+    .collect();
+    all_fit(tx, &files, family_id).await
 }
 
 /// Gives `file_ids`, which are about to join `family_id`, the kind picked for that family if they're
@@ -199,4 +252,27 @@ pub async fn set_kind(
     .await?;
     tx.commit().await.wrap_err("Failed to commit the kind")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_join_maps_of_their_own_kind() {
+        let melee = FileKind::new(MapKind::Melee, 4, 4, false);
+        assert!(melee.fits(MapKind::Melee, false));
+        assert!(!melee.fits(MapKind::Ums, false));
+    }
+
+    #[test]
+    fn files_take_the_kind_picked_for_a_map_if_they_can_be_played_that_way() {
+        let ums = FileKind::new(MapKind::Ums, 4, 4, false);
+        assert!(ums.fits(MapKind::Melee, true));
+        assert!(!FileKind::new(MapKind::Ums, 1, 4, false).fits(MapKind::Melee, true));
+        assert!(!FileKind::new(MapKind::Ums, 4, 4, true).fits(MapKind::Melee, true));
+        let melee = FileKind::new(MapKind::Melee, 4, 4, false);
+        assert!(melee.fits(MapKind::Ums, true));
+        assert!(!FileKind::new(MapKind::Melee, 4, 0, false).fits(MapKind::Ums, true));
+    }
 }

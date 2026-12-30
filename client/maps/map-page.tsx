@@ -1107,23 +1107,30 @@ function MapActions({
 
   const showError = (message: string) => snackbarController.showSnackbar(message)
 
-  const onUnlink = () => {
+  /** Takes the shown file out of its map, `separating` one of the viewer's own private versions. */
+  const onUnlink = (separating: boolean) => {
     unlinkFile({ fileId: map.id })
       .then(result => {
         if (result.error || !result.data) {
           showError(
             fileChangeErrorText(
               result.error ? errorCode(result.error) : undefined,
-              t('maps.publish.unlinkError', "Couldn't remove this version from the map"),
+              separating
+                ? t('maps.publish.separateError', "Couldn't make this version a separate map")
+                : t('maps.publish.unlinkError', "Couldn't remove this version from the map"),
               t,
             ),
           )
           return
         }
         snackbarController.showSnackbar(
-          t('maps.publish.unlinked', 'Removed from {{mapName}}', {
-            mapName: filterColorCodes(family.name),
-          }),
+          separating
+            ? t('maps.publish.separated', '{{fileName}} is now a separate map', {
+                fileName: filterColorCodes(map.name),
+              })
+            : t('maps.publish.unlinked', 'Removed from {{mapName}}', {
+                mapName: filterColorCodes(family.name),
+              }),
         )
         // The page follows the file into its new map
         push(urlForMapFile(result.data.mapFileUnlink.family, map.id))
@@ -1343,7 +1350,13 @@ function MapActions({
       })
     }
     // The map's maker does this from the versions card
-    if ((isPublisher || isUnlistedUploader) && family.fileCount > 1 && !isOwner) {
+    if (family.fileCount > 1 && !isOwner && isUnlistedUploader) {
+      editItems.push({
+        icon: 'call_split',
+        text: t('maps.publish.separateMenuItem', 'Make this a separate map'),
+        onClick: () => onUnlink(true),
+      })
+    } else if (family.fileCount > 1 && !isOwner && isPublisher) {
       removeItems.push({
         icon: 'call_split',
         text: t('maps.publish.unlinkMenuItem', 'Remove from this map'),
@@ -1352,7 +1365,7 @@ function MapActions({
             openMapFileUnlinkDialog({
               fileName: map.name,
               mapName: family.name,
-              onConfirm: onUnlink,
+              onConfirm: () => onUnlink(false),
             }),
           ),
       })

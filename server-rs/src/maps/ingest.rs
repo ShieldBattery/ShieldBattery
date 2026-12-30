@@ -20,6 +20,7 @@ use crate::configuration::Settings;
 use crate::file_store::{FileStore, WriteOptions};
 use crate::maps::catalog::resolve_map_id;
 use crate::maps::families::join_identical_files_now;
+use crate::maps::families::saves::join_earlier_save;
 use crate::maps::parse::{
     AnalysisTables, FINGERPRINT_VERSION, MAP_PARSER_VERSION, MapAnalysis, MapExtension,
     MapParseError, ParsedMap, ParsedMapFile, is_mojibake_of, map_file_hash, parse_map,
@@ -240,11 +241,13 @@ impl MapIngester {
     }
 
     /// Stores an uploaded map and adds it to the uploader's library. A file that's already stored
-    /// isn't parsed again.
+    /// isn't parsed again. A new file joins the map of the same file's `earlier_save`, if the
+    /// uploader has one and it can (see [`join_earlier_save`]).
     pub async fn upload(
         &self,
         bytes: Vec<u8>,
         extension: MapExtension,
+        earlier_save: Option<MapHash>,
         uploaded_by: SbUserId,
     ) -> Result<SbMapId, MapIngestError> {
         let hash = MapHash(map_file_hash(extension, &bytes));
@@ -266,6 +269,12 @@ impl MapIngester {
                 // upload.
                 if let Err(e) = join_identical_files_now(&self.db, Some(&[map_id])).await {
                     error!("Joining a new map to a family with the same scenario failed: {e:?}");
+                }
+                if let Some(earlier_save) = earlier_save
+                    && let Err(e) =
+                        join_earlier_save(&self.db, map_id, &earlier_save, uploaded_by).await
+                {
+                    error!("Joining a new save to its earlier save's family failed: {e:?}");
                 }
                 map_id
             }

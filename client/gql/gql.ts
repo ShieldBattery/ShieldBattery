@@ -129,6 +129,8 @@ type Documents = {
   '\n  mutation MapFeatureRemove($week: DateTime!, $kind: MapKind!) {\n    mapFeatureRemove(week: $week, kind: $kind)\n  }\n': typeof types.MapFeatureRemoveDocument
   '\n  query MapFeatureDialogWeeks($first: Int!) {\n    mapFeatures(first: $first) {\n      edges {\n        node {\n          id\n          ...MapFeaturePick_FeatureFragment\n        }\n      }\n    }\n  }\n': typeof types.MapFeatureDialogWeeksDocument
   '\n  fragment MapFileImage_FileFragment on MapFile {\n    id\n    image256Url\n    image512Url\n    image1024Url\n    image2048Url\n    imageSpawnsBaked\n    width\n    height\n    startLocations {\n      id\n      slot\n      x\n      y\n    }\n    umsContent\n  }\n': typeof types.MapFileImage_FileFragmentFragmentDoc
+  '\n  query LocalMapForNewSave($earlierSave: String!, $newSave: MapSaveInput!) {\n    mapForNewSave(earlierSave: $earlierSave, newSave: $newSave) {\n      id\n      name\n    }\n  }\n': typeof types.LocalMapForNewSaveDocument
+  '\n  query LocalUploadedMap($id: SbMapId!) {\n    map(id: $id) {\n      id\n      family {\n        id\n        name\n        current {\n          id\n        }\n      }\n    }\n  }\n': typeof types.LocalUploadedMapDocument
   '\n  mutation MapFamilySetDefault($fileId: SbMapId!, $canManageMaps: Boolean!) {\n    mapFamilySetDefault(fileId: $fileId) {\n      id\n      name\n      current {\n        id\n        name\n      }\n      defaultMap {\n        id\n      }\n      defaultSetAt\n      defaultSetBy @include(if: $canManageMaps) {\n        id\n        name\n      }\n    }\n  }\n': typeof types.MapFamilySetDefaultDocument
   '\n  fragment MapOwner_FamilyOwnerFragment on MapFamily {\n    id\n    owner {\n      id\n      name\n    }\n    ownerKind\n    ownerSetAt\n    credit\n    filesLocked\n    canAddFiles\n  }\n': typeof types.MapOwner_FamilyOwnerFragmentFragmentDoc
   '\n  mutation MapOwnerClaim($familyId: UUID!, $note: String) {\n    mapOwnerClaim(familyId: $familyId, note: $note) {\n      id\n      granted\n      claim {\n        id\n        status\n        note\n        createdAt\n      }\n      family {\n        id\n        ...MapOwner_FamilyOwnerFragment\n      }\n    }\n  }\n': typeof types.MapOwnerClaimDocument
@@ -146,7 +148,7 @@ type Documents = {
   '\n  fragment MapPageCollections_CollectionFragment on MapCollection {\n    id\n    kind\n    title\n    public\n    mapCount\n    owner {\n      id\n      name\n    }\n    pool {\n      id\n      matchmakingType\n      startDate\n      endDate\n      isCurrent\n    }\n  }\n': typeof types.MapPageCollections_CollectionFragmentFragmentDoc
   '\n  query MapPageCollections($familyId: UUID!) {\n    mapFamily(id: $familyId) {\n      id\n      family {\n        id\n        collections {\n          id\n          ...MapPageCollections_CollectionFragment\n        }\n        ladderPools(first: 100) {\n          id\n          ...MapPageCollections_CollectionFragment\n        }\n      }\n    }\n  }\n': typeof types.MapPageCollectionsDocument
   '\n  fragment MapPageFiles_FileFragment on SbMap {\n    id\n    name\n    listed\n    firstSeenAt\n    stats {\n      id\n      games28d\n      gamesTotal\n    }\n  }\n': typeof types.MapPageFiles_FileFragmentFragmentDoc
-  '\n  fragment MapPageFiles_FamilyFragment on MapFamily {\n    id\n    name\n    listed\n    current {\n      id\n      name\n    }\n    defaultMap {\n      id\n    }\n    defaultSetBy @include(if: $canManageMaps) {\n      id\n      name\n    }\n    owner {\n      id\n    }\n    canAddFiles\n    files {\n      id\n      ...MapPageFiles_FileFragment\n    }\n  }\n': typeof types.MapPageFiles_FamilyFragmentFragmentDoc
+  '\n  fragment MapPageFiles_FamilyFragment on MapFamily {\n    id\n    name\n    listed\n    current {\n      id\n      name\n    }\n    defaultMap {\n      id\n    }\n    defaultSetBy @include(if: $canManageMaps) {\n      id\n      name\n    }\n    owner {\n      id\n    }\n    canAddFiles\n    viewerVersionIds\n    files {\n      id\n      ...MapPageFiles_FileFragment\n    }\n  }\n': typeof types.MapPageFiles_FamilyFragmentFragmentDoc
   '\n  mutation MapPageFilesUnlink($fileId: SbMapId!) {\n    mapFileUnlink(fileId: $fileId) {\n      id\n      file {\n        id\n        family {\n          id\n          name\n        }\n      }\n      family {\n        id\n        name\n        current {\n          id\n        }\n      }\n      previousFamily {\n        id\n      }\n    }\n  }\n': typeof types.MapPageFilesUnlinkDocument
   '\n  fragment MapPageSettings_FamilyFragment on MapFamily {\n    id\n    filesLocked\n    current {\n      id\n      kind\n    }\n    owner {\n      id\n    }\n  }\n': typeof types.MapPageSettings_FamilyFragmentFragmentDoc
   '\n  fragment MapPageStats_FamilyFragment on MapFamily {\n    id\n    stats {\n      id\n      gamesTotal\n      players90d\n      medianLength90d\n    }\n    weeklyActivity(weeks: 26) {\n      id\n      weekStart\n      lobbyGames\n      matchmakingGames\n    }\n  }\n': typeof types.MapPageStats_FamilyFragmentFragmentDoc
@@ -456,6 +458,10 @@ const documents: Documents = {
     types.MapFeatureDialogWeeksDocument,
   '\n  fragment MapFileImage_FileFragment on MapFile {\n    id\n    image256Url\n    image512Url\n    image1024Url\n    image2048Url\n    imageSpawnsBaked\n    width\n    height\n    startLocations {\n      id\n      slot\n      x\n      y\n    }\n    umsContent\n  }\n':
     types.MapFileImage_FileFragmentFragmentDoc,
+  '\n  query LocalMapForNewSave($earlierSave: String!, $newSave: MapSaveInput!) {\n    mapForNewSave(earlierSave: $earlierSave, newSave: $newSave) {\n      id\n      name\n    }\n  }\n':
+    types.LocalMapForNewSaveDocument,
+  '\n  query LocalUploadedMap($id: SbMapId!) {\n    map(id: $id) {\n      id\n      family {\n        id\n        name\n        current {\n          id\n        }\n      }\n    }\n  }\n':
+    types.LocalUploadedMapDocument,
   '\n  mutation MapFamilySetDefault($fileId: SbMapId!, $canManageMaps: Boolean!) {\n    mapFamilySetDefault(fileId: $fileId) {\n      id\n      name\n      current {\n        id\n        name\n      }\n      defaultMap {\n        id\n      }\n      defaultSetAt\n      defaultSetBy @include(if: $canManageMaps) {\n        id\n        name\n      }\n    }\n  }\n':
     types.MapFamilySetDefaultDocument,
   '\n  fragment MapOwner_FamilyOwnerFragment on MapFamily {\n    id\n    owner {\n      id\n      name\n    }\n    ownerKind\n    ownerSetAt\n    credit\n    filesLocked\n    canAddFiles\n  }\n':
@@ -490,7 +496,7 @@ const documents: Documents = {
     types.MapPageCollectionsDocument,
   '\n  fragment MapPageFiles_FileFragment on SbMap {\n    id\n    name\n    listed\n    firstSeenAt\n    stats {\n      id\n      games28d\n      gamesTotal\n    }\n  }\n':
     types.MapPageFiles_FileFragmentFragmentDoc,
-  '\n  fragment MapPageFiles_FamilyFragment on MapFamily {\n    id\n    name\n    listed\n    current {\n      id\n      name\n    }\n    defaultMap {\n      id\n    }\n    defaultSetBy @include(if: $canManageMaps) {\n      id\n      name\n    }\n    owner {\n      id\n    }\n    canAddFiles\n    files {\n      id\n      ...MapPageFiles_FileFragment\n    }\n  }\n':
+  '\n  fragment MapPageFiles_FamilyFragment on MapFamily {\n    id\n    name\n    listed\n    current {\n      id\n      name\n    }\n    defaultMap {\n      id\n    }\n    defaultSetBy @include(if: $canManageMaps) {\n      id\n      name\n    }\n    owner {\n      id\n    }\n    canAddFiles\n    viewerVersionIds\n    files {\n      id\n      ...MapPageFiles_FileFragment\n    }\n  }\n':
     types.MapPageFiles_FamilyFragmentFragmentDoc,
   '\n  mutation MapPageFilesUnlink($fileId: SbMapId!) {\n    mapFileUnlink(fileId: $fileId) {\n      id\n      file {\n        id\n        family {\n          id\n          name\n        }\n      }\n      family {\n        id\n        name\n        current {\n          id\n        }\n      }\n      previousFamily {\n        id\n      }\n    }\n  }\n':
     types.MapPageFilesUnlinkDocument,
@@ -1355,6 +1361,18 @@ export function graphql(
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
 export function graphql(
+  source: '\n  query LocalMapForNewSave($earlierSave: String!, $newSave: MapSaveInput!) {\n    mapForNewSave(earlierSave: $earlierSave, newSave: $newSave) {\n      id\n      name\n    }\n  }\n',
+): (typeof documents)['\n  query LocalMapForNewSave($earlierSave: String!, $newSave: MapSaveInput!) {\n    mapForNewSave(earlierSave: $earlierSave, newSave: $newSave) {\n      id\n      name\n    }\n  }\n']
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(
+  source: '\n  query LocalUploadedMap($id: SbMapId!) {\n    map(id: $id) {\n      id\n      family {\n        id\n        name\n        current {\n          id\n        }\n      }\n    }\n  }\n',
+): (typeof documents)['\n  query LocalUploadedMap($id: SbMapId!) {\n    map(id: $id) {\n      id\n      family {\n        id\n        name\n        current {\n          id\n        }\n      }\n    }\n  }\n']
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(
   source: '\n  mutation MapFamilySetDefault($fileId: SbMapId!, $canManageMaps: Boolean!) {\n    mapFamilySetDefault(fileId: $fileId) {\n      id\n      name\n      current {\n        id\n        name\n      }\n      defaultMap {\n        id\n      }\n      defaultSetAt\n      defaultSetBy @include(if: $canManageMaps) {\n        id\n        name\n      }\n    }\n  }\n',
 ): (typeof documents)['\n  mutation MapFamilySetDefault($fileId: SbMapId!, $canManageMaps: Boolean!) {\n    mapFamilySetDefault(fileId: $fileId) {\n      id\n      name\n      current {\n        id\n        name\n      }\n      defaultMap {\n        id\n      }\n      defaultSetAt\n      defaultSetBy @include(if: $canManageMaps) {\n        id\n        name\n      }\n    }\n  }\n']
 /**
@@ -1457,8 +1475,8 @@ export function graphql(
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
 export function graphql(
-  source: '\n  fragment MapPageFiles_FamilyFragment on MapFamily {\n    id\n    name\n    listed\n    current {\n      id\n      name\n    }\n    defaultMap {\n      id\n    }\n    defaultSetBy @include(if: $canManageMaps) {\n      id\n      name\n    }\n    owner {\n      id\n    }\n    canAddFiles\n    files {\n      id\n      ...MapPageFiles_FileFragment\n    }\n  }\n',
-): (typeof documents)['\n  fragment MapPageFiles_FamilyFragment on MapFamily {\n    id\n    name\n    listed\n    current {\n      id\n      name\n    }\n    defaultMap {\n      id\n    }\n    defaultSetBy @include(if: $canManageMaps) {\n      id\n      name\n    }\n    owner {\n      id\n    }\n    canAddFiles\n    files {\n      id\n      ...MapPageFiles_FileFragment\n    }\n  }\n']
+  source: '\n  fragment MapPageFiles_FamilyFragment on MapFamily {\n    id\n    name\n    listed\n    current {\n      id\n      name\n    }\n    defaultMap {\n      id\n    }\n    defaultSetBy @include(if: $canManageMaps) {\n      id\n      name\n    }\n    owner {\n      id\n    }\n    canAddFiles\n    viewerVersionIds\n    files {\n      id\n      ...MapPageFiles_FileFragment\n    }\n  }\n',
+): (typeof documents)['\n  fragment MapPageFiles_FamilyFragment on MapFamily {\n    id\n    name\n    listed\n    current {\n      id\n      name\n    }\n    defaultMap {\n      id\n    }\n    defaultSetBy @include(if: $canManageMaps) {\n      id\n      name\n    }\n    owner {\n      id\n    }\n    canAddFiles\n    viewerVersionIds\n    files {\n      id\n      ...MapPageFiles_FileFragment\n    }\n  }\n']
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */

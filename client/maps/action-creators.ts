@@ -44,21 +44,30 @@ export function fetchBatchMapInfo(mapIds: ReadonlyArray<SbMapId>, signal?: Abort
   return fetchJson<GetBatchMapInfoResponse>(apiUrl`maps/batch-info` + '?' + params, { signal })
 }
 
+export interface UploadMapOptions {
+  /**
+   * The hash of an earlier save of the same file. The uploaded map joins that save's map as an
+   * unlisted version, if it can (see the `mapForNewSave` query).
+   */
+  earlierSave?: string
+  /** Called with the fraction of the file sent so far. */
+  onProgress?: (fraction: number) => void
+}
+
 /**
  * Uploads a map file to the current user's own maps, returning the uploaded map along with the
- * info needed to display it. Upload progress is reported to `onProgress`.
+ * info needed to display it.
  */
 async function uploadMap(
   file: File,
-  onProgress?: (fraction: number) => void,
+  { earlierSave, onProgress }: UploadMapOptions,
 ): Promise<UploadedMap> {
   const url = makeServerRsUrl(urlPath`/maps`)
-  const { mapId } = await uploadFile<UploadMapResponse>(
-    file,
-    url,
-    MAX_MAP_FILE_SIZE_BYTES,
+  const { mapId } = await uploadFile<UploadMapResponse>(file, url, {
+    maxFileSize: MAX_MAP_FILE_SIZE_BYTES,
+    fields: earlierSave ? { earlierSave } : undefined,
     onProgress,
-  )
+  })
   return loadUploadedMap(mapId)
 }
 
@@ -100,17 +109,16 @@ export function mapUploadErrorMessage(err: unknown): string {
 }
 
 /**
- * Uploads a map file the user picked or dropped to their own maps, reporting the fraction of it
- * sent so far to `onProgress`. Callers show failures themselves, with
+ * Uploads a map file to the current user's own maps. Callers show failures themselves, with
  * {@link mapUploadErrorMessage}.
  */
 export function uploadMapFile(
   file: File,
   spec: RequestHandlingSpec<UploadedMap>,
-  onProgress?: (fraction: number) => void,
+  options: UploadMapOptions = {},
 ): ThunkAction {
   return abortableThunk(spec, async dispatch => {
-    const result = await uploadMap(file, onProgress)
+    const result = await uploadMap(file, options)
     dispatch({ type: '@maps/uploadMap', payload: result })
     return result
   })

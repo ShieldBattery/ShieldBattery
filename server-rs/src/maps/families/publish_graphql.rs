@@ -8,22 +8,24 @@ use typeshare::typeshare;
 use uuid::Uuid;
 
 use crate::graphql::errors::graphql_error;
-use crate::maps::SbMapId;
 use crate::maps::catalog::{
-    SbMap, UNBATCHED_COMPLEXITY, is_staff, load_sb_map, require_current_user,
+    MapKind, SbMap, UNBATCHED_COMPLEXITY, is_staff, load_sb_map, require_current_user,
     resolve_existing_map_id,
 };
 use crate::maps::families::graphql::{
     MapFamily, MapFamilyFileMove, MapFamilyReport, PublishedMapFamilyReportMessage, edit_error,
     load_family, load_report, publish_report_message, resolve_existing_family_id,
 };
+use crate::maps::families::kind::FileKind;
 use crate::maps::families::owners_graphql::{notify_file_added, notify_file_move};
 use crate::maps::families::publish::{
     self, PublishAnswer, PublishBlock, PublishError, PublishPreview,
 };
+use crate::maps::families::saves;
 use crate::maps::families::tags_graphql::tag_error;
 use crate::maps::search::MapSearchRepo;
 use crate::maps::similarity::PublishSuggestion;
+use crate::maps::{MapHash, SbMapId};
 use crate::redis::RedisPool;
 use crate::users::SbUserId;
 use crate::users::names::NameChecker;
@@ -250,6 +252,17 @@ impl MapPublishResult {
     }
 }
 
+/// What a map file says about how it can be played.
+#[derive(InputObject)]
+pub struct MapSaveInput {
+    kind: MapKind,
+    /// The number of player slots in every game type but Use Map Settings.
+    players_melee: i32,
+    /// The number of player slots with Use Map Settings.
+    players_ums: i32,
+    is_eud: bool,
+}
+
 #[derive(Default)]
 pub struct MapPublishingQuery;
 
@@ -292,6 +305,34 @@ impl MapPublishingQuery {
             .await
             .map_err(publish_error)?;
         Ok(suggestion_objects(file_id, suggestions))
+    }
+
+    /// The map that a new save of a map file joins, as an unlisted version, when the current user
+    /// uploads it along with the hash of the file's earlier save (`earlierSave`, see `mapsByHash`).
+    /// It's the earlier save's map, if the current user was the first to upload that save, nobody
+    /// else is the map's maker, and the new save is of the map's kind. Null if the new save would
+    /// start a map of its own.
+    #[graphql(complexity = "UNBATCHED_COMPLEXITY + child_complexity")]
+    async fn map_for_new_save(
+        &self,
+        ctx: &Context<'_>,
+        earlier_save: String,
+        new_save: MapSaveInput,
+    ) -> Result<Option<MapFamily>> {
+        let user = require_current_user(ctx)?;
+        let earlier_save = MapHash::from_hex(&earlier_save)
+            .ok_or_else(|| graphql_error("BAD_REQUEST", "invalid map hash"))?;
+        let kind = FileKind::new(
+            new_save.kind,
+            new_save.players_melee,
+            new_save.players_ums,
+            new_save.is_eud,
+        );
+        let db = ctx.data::<MapSearchRepo>()?.db();
+        match saves::family_for_new_save(db, &earlier_save, kind, user.id).await? {
+            Some(id) => load_family(ctx, id).await.map(Some),
+            None => Ok(None),
+        }
     }
 }
 

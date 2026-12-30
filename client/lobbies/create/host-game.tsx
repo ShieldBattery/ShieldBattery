@@ -198,6 +198,7 @@ interface FileSeed {
  */
 function useFileSeed(path: string | undefined): FileSeed | undefined {
   const client = useClient()
+  const selfUserId = useSelfUser()?.id
   const snackbarController = useSnackbarController()
   const [seed, setSeed] = useState<FileSeed>()
   const showError = useEffectEvent((err: unknown) => {
@@ -210,7 +211,7 @@ function useFileSeed(path: string | undefined): FileSeed | undefined {
     }
 
     let cancelled = false
-    chooseLocalMap(client, path)
+    chooseLocalMap(client, path, selfUserId)
       .then(map => {
         if (!cancelled) {
           setSeed({ path, map })
@@ -225,7 +226,7 @@ function useFileSeed(path: string | undefined): FileSeed | undefined {
     return () => {
       cancelled = true
     }
-  }, [client, path])
+  }, [client, path, selfUserId])
 
   return seed && seed.path === path ? seed : undefined
 }

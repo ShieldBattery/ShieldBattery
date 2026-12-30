@@ -17,15 +17,17 @@ import {
 } from '../../common/map-library'
 import { urlForMap } from '../../common/map-url'
 import { MapServiceErrorCode, SbMapId } from '../../common/maps'
+import { SbUserId } from '../../common/users/sb-user-id'
+import { useSelfUser } from '../auth/auth-utils'
 import { graphql } from '../gql'
 import { jotaiStore } from '../jotai-store'
 import { push } from '../navigation/routing'
-import { useAppDispatch } from '../redux-hooks'
-import { mapUploadErrorMessage, uploadMapFile } from './action-creators'
+import { mapUploadErrorMessage } from './action-creators'
 import { UploadedMap } from './actions'
+import { rememberKnownSave } from './known-map-saves'
 import { canReadLocalMapPath, openChosenMapFilePage } from './local-map-paths'
 import { isServerMap, MapChoice } from './map-choice'
-import { mapLibraryVersionAtom, useAddMapFileToLibrary } from './map-uploads'
+import { useAddMapFileToLibrary } from './map-uploads'
 import { ClientSideUploadError, LocalMapFileMissingError } from './upload'
 
 /**
@@ -242,16 +244,32 @@ const LocalKnownMapQuery = graphql(/* GraphQL */ `
   }
 `)
 
-/** The server's map for a file, if it has one. Failing to ask counts as not having it. */
+/** A file on this PC, as the save of it that has this hash. */
+export interface LocalMapSave {
+  path: string
+  hash: string
+}
+
+/**
+ * The server's map for a file, if it has one, which `userId`'s newer saves of the file then go by
+ * (see {@link rememberKnownSave}). Failing to ask counts as not having it.
+ */
 async function findKnownMap(
   client: Client,
-  hash: string,
+  { path, hash }: LocalMapSave,
+  userId: SbUserId | undefined,
 ): Promise<{ id: SbMapId; name: string } | undefined> {
   const result = await client
     .query(LocalKnownMapQuery, { hashes: [hash] }, { requestPolicy: 'network-only' })
     .toPromise()
   const map = result.data?.mapsByHash[0]
-  return map ? { id: map.id as SbMapId, name: map.name } : undefined
+  if (!map) {
+    return undefined
+  }
+  if (userId) {
+    rememberKnownSave(userId, path, hash)
+  }
+  return { id: map.id as SbMapId, name: map.name }
 }
 
 /**
@@ -263,10 +281,11 @@ const OPEN_CHECK_TIMEOUT_MS = 3000
 /** The server's map for a file that's being opened or chosen, if it has one and says so in time. */
 export function findMapToOpen(
   client: Client,
-  hash: string,
+  save: LocalMapSave,
+  userId: SbUserId | undefined,
 ): Promise<{ id: SbMapId; name: string } | undefined> {
   return Promise.race([
-    findKnownMap(client, hash).catch(() => undefined),
+    findKnownMap(client, save, userId).catch(() => undefined),
     timeoutPromise(OPEN_CHECK_TIMEOUT_MS)[0].then(() => undefined),
   ])
 }
@@ -318,9 +337,13 @@ export async function readPlayableMapFile(path: string): Promise<LocalMapFileDet
  * with the same contents, or else to the file itself. Rejects if the file can't be played, with an
  * error whose message {@link mapUploadErrorMessage} has.
  */
-export async function chooseLocalMap(client: Client, path: string): Promise<MapChoice> {
+export async function chooseLocalMap(
+  client: Client,
+  path: string,
+  userId: SbUserId | undefined,
+): Promise<MapChoice> {
   const file = await readPlayableMapFile(path)
-  return (await findMapToOpen(client, file.hash))?.id ?? file
+  return (await findMapToOpen(client, file, userId))?.id ?? file
 }
 
 /**
@@ -335,7 +358,7 @@ export function useUploadLocalMap(): (
   return async (path, onProgress) => {
     const { fileName } = await readPlayableMapFile(path)
     const bytes = await ipcRenderer.invoke('fsReadFile', path)
-    return addToLibrary(new File([bytes!], fileName), onProgress)
+    return addToLibrary(new File([bytes!], fileName), { path, onProgress })
   }
 }
 
@@ -360,6 +383,7 @@ function useSetLocalMapUpload(): (path: string, upload: LocalMapUpload | undefin
  */
 export function useOpenLocalMapFile(): (file: LocalMapFile) => void {
   const client = useClient()
+  const selfUserId = useSelfUser()?.id
   const update = useSetLocalMapUpload()
 
   return file => {
@@ -368,7 +392,7 @@ export function useOpenLocalMapFile(): (file: LocalMapFile) => void {
       return
     }
     update(file.path, { checking: true })
-    findMapToOpen(client, file.hash)
+    findMapToOpen(client, { path: file.path, hash: file.hash }, selfUserId)
       .then(known => {
         update(file.path, undefined)
         if (known) {
@@ -397,10 +421,10 @@ export function useChooseLocalMapFile(): (
   file: LocalMapFile,
   onChosen: (map: ChosenLocalMap) => boolean | Promise<boolean>,
 ) => void {
-  const dispatch = useAppDispatch()
   const client = useClient()
+  const selfUserId = useSelfUser()?.id
   const update = useSetLocalMapUpload()
-  const setLibraryVersion = useSetAtom(mapLibraryVersionAtom)
+  const addToLibrary = useAddMapFileToLibrary()
 
   return (file, onChosen) => {
     const finish = (map: ChosenLocalMap) => {
@@ -413,22 +437,14 @@ export function useChooseLocalMapFile(): (
     const upload = () => {
       update(file.path, {})
       Promise.resolve(ipcRenderer.invoke('fsReadFile', file.path))
-        .then(bytes => {
-          dispatch(
-            uploadMapFile(
-              new File([bytes!], file.fileName),
-              {
-                onSuccess: ({ map }) => {
-                  setLibraryVersion(v => v + 1)
-                  finish({ id: map.id, uploaded: true })
-                },
-                onError: err => update(file.path, { error: mapUploadErrorMessage(err) }),
-              },
-              progress => update(file.path, { progress }),
-            ),
-          )
-        })
-        .catch(err => update(file.path, { error: mapUploadErrorMessage(err) }))
+        .then(bytes =>
+          addToLibrary(new File([bytes!], file.fileName), {
+            path: file.path,
+            onProgress: progress => update(file.path, { progress }),
+          }),
+        )
+        .then(({ map }) => finish({ id: map.id, uploaded: true }))
+        .catch((err: unknown) => update(file.path, { error: mapUploadErrorMessage(err) }))
     }
 
     if (!file.hash) {
@@ -437,7 +453,7 @@ export function useChooseLocalMapFile(): (
     }
     update(file.path, { checking: true })
     // Failing to check is no reason not to upload, so any error here just means uploading
-    findKnownMap(client, file.hash)
+    findKnownMap(client, { path: file.path, hash: file.hash }, selfUserId)
       .catch(() => undefined)
       .then(known => (known ? finish({ id: known.id, uploaded: false }) : upload()))
       .catch(() => {})
@@ -454,11 +470,12 @@ export function usePickLocalMapFile(): (
   onPicked: (map: MapChoice) => Promise<boolean>,
 ) => void {
   const client = useClient()
+  const selfUserId = useSelfUser()?.id
   const update = useSetLocalMapUpload()
 
   return (file, onPicked) => {
     update(file.path, { checking: true })
-    chooseLocalMap(client, file.path)
+    chooseLocalMap(client, file.path, selfUserId)
       .then(map => {
         if (isServerMap(map)) {
           addPickedMapToLibrary(client, map)

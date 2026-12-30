@@ -2236,6 +2236,22 @@ type MapRecommendation {
 	maps: [SbMap!]!
 }
 
+"""
+What a map file says about how it can be played.
+"""
+input MapSaveInput {
+	kind: MapKind!
+	"""
+	The number of player slots in every game type but Use Map Settings.
+	"""
+	playersMelee: Int!
+	"""
+	The number of player slots with Use Map Settings.
+	"""
+	playersUms: Int!
+	isEud: Boolean!
+}
+
 type MapSimilarFile {
 	id: String!
 	map: SbMap!
@@ -3249,6 +3265,14 @@ type Query {
 	users who can manage maps.
 	"""
 	mapLinkSuggestions(fileId: SbMapId!): [MapPublishSuggestion!]!
+	"""
+	The map that a new save of a map file joins, as an unlisted version, when the current user
+	uploads it along with the hash of the file's earlier save (`earlierSave`, see `mapsByHash`).
+	It's the earlier save's map, if the current user was the first to upload that save, nobody
+	else is the map's maker, and the new save is of the map's kind. Null if the new save would
+	start a map of its own.
+	"""
+	mapForNewSave(earlierSave: String!, newSave: MapSaveInput!): MapFamily
 	"""
 	What claiming a map would do for the current user: whether they can, whether it would make
 	them the owner at once, and their claim on it that's waiting for staff. Changes nothing.

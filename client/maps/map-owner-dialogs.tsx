@@ -806,7 +806,10 @@ export function MapOwnerAddFileDialog({
   const onUpload = (picked: File) => {
     setErrorMessage(undefined)
     setBusy({ kind: 'uploading' })
-    addToLibrary(picked, progress => setBusy({ kind: 'uploading', progress }))
+    addToLibrary(picked, {
+      onProgress: progress => setBusy({ kind: 'uploading', progress }),
+      startsOwnMap: true,
+    })
       .then(
         async ({ map }) => {
           setBusy({ kind: 'adding' })

@@ -78,6 +78,7 @@ export const MapPageFiles_FamilyFragment = graphql(/* GraphQL */ `
       id
     }
     canAddFiles
+    viewerVersionIds
     files {
       id
       ...MapPageFiles_FileFragment
@@ -719,6 +720,9 @@ function FileMenu({
       })
   }
 
+  // One of the owner's own private versions, which may have joined the map by itself
+  const separates = !file.listed && family.viewerVersionIds.includes(file.id)
+
   const onUnlink = () => {
     unlinkFile({ fileId: file.id })
       .then(result => {
@@ -726,16 +730,22 @@ function FileMenu({
           snackbarController.showSnackbar(
             fileChangeErrorText(
               result.error ? errorCode(result.error) : undefined,
-              t('maps.publish.unlinkError', "Couldn't remove this version from the map"),
+              separates
+                ? t('maps.publish.separateError', "Couldn't make this version a separate map")
+                : t('maps.publish.unlinkError', "Couldn't remove this version from the map"),
               t,
             ),
           )
           return
         }
         snackbarController.showSnackbar(
-          t('maps.publish.unlinked', 'Removed from {{mapName}}', {
-            mapName: filterColorCodes(family.name),
-          }),
+          separates
+            ? t('maps.publish.separated', '{{fileName}} is now a separate map', {
+                fileName: filterColorCodes(file.name),
+              })
+            : t('maps.publish.unlinked', 'Removed from {{mapName}}', {
+                mapName: filterColorCodes(family.name),
+              }),
         )
         // The page follows the file it shows into its new map
         if (file.id === selectedId) {
@@ -767,15 +777,22 @@ function FileMenu({
         return { text: 'Move to another map', onClick: () => openAction('move') }
       default:
         return {
-          text: t('maps.publish.unlinkMenuItem', 'Remove from this map'),
-          onClick: () =>
+          text: separates
+            ? t('maps.publish.separateMenuItem', 'Make this a separate map')
+            : t('maps.publish.unlinkMenuItem', 'Remove from this map'),
+          onClick: () => {
+            if (separates) {
+              onUnlink()
+              return
+            }
             dispatch(
               openMapFileUnlinkDialog({
                 fileName: file.name,
                 mapName: family.name,
                 onConfirm: onUnlink,
               }),
-            ),
+            )
+          },
         }
     }
   })

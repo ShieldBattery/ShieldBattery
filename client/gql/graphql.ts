@@ -315,6 +315,16 @@ export enum MapPublishReviewAnswer {
   Unsure = 'UNSURE',
 }
 
+/** What a map file says about how it can be played. */
+export type MapSaveInput = {
+  isEud: boolean
+  kind: MapKind
+  /** The number of player slots in every game type but Use Map Settings. */
+  playersMelee: number
+  /** The number of player slots with Use Map Settings. */
+  playersUms: number
+}
+
 /** A size class, by the larger of a map's width and height (in tiles). */
 export enum MapSizeClass {
   /** Larger than 192. */
@@ -2582,6 +2592,24 @@ export type MapFileImage_FileFragmentFragment = {
   startLocations: Array<{ id: string; slot: number; x: number; y: number }>
 } & { ' $fragmentName'?: 'MapFileImage_FileFragmentFragment' }
 
+export type LocalMapForNewSaveQueryVariables = Exact<{
+  earlierSave: string
+  newSave: MapSaveInput
+}>
+
+export type LocalMapForNewSaveQuery = { mapForNewSave: { id: string; name: string } | null }
+
+export type LocalUploadedMapQueryVariables = Exact<{
+  id: Types.SbMapId
+}>
+
+export type LocalUploadedMapQuery = {
+  map: {
+    id: Types.SbMapId
+    family: { id: string; name: string; current: { id: Types.SbMapId } }
+  } | null
+}
+
 export type MapFamilySetDefaultMutationVariables = Exact<{
   fileId: Types.SbMapId
   canManageMaps: boolean
@@ -2864,6 +2892,7 @@ export type MapPageFiles_FamilyFragmentFragment = {
   name: string
   listed: boolean
   canAddFiles: boolean
+  viewerVersionIds: Array<Types.SbMapId>
   current: { id: Types.SbMapId; name: string }
   defaultMap: { id: Types.SbMapId } | null
   defaultSetBy?: { id: Types.SbUserId; name: string } | null
@@ -6635,6 +6664,7 @@ export const MapPageFiles_FamilyFragmentFragmentDoc = {
             },
           },
           { kind: 'Field', name: { kind: 'Name', value: 'canAddFiles' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'viewerVersionIds' } },
           {
             kind: 'Field',
             name: { kind: 'Name', value: 'files' },
@@ -18959,6 +18989,123 @@ export const MapFeatureDialogWeeksDocument = {
     },
   ],
 } as unknown as DocumentNode<MapFeatureDialogWeeksQuery, MapFeatureDialogWeeksQueryVariables>
+export const LocalMapForNewSaveDocument = {
+  kind: 'Document',
+  definitions: [
+    {
+      kind: 'OperationDefinition',
+      operation: 'query',
+      name: { kind: 'Name', value: 'LocalMapForNewSave' },
+      variableDefinitions: [
+        {
+          kind: 'VariableDefinition',
+          variable: { kind: 'Variable', name: { kind: 'Name', value: 'earlierSave' } },
+          type: {
+            kind: 'NonNullType',
+            type: { kind: 'NamedType', name: { kind: 'Name', value: 'String' } },
+          },
+        },
+        {
+          kind: 'VariableDefinition',
+          variable: { kind: 'Variable', name: { kind: 'Name', value: 'newSave' } },
+          type: {
+            kind: 'NonNullType',
+            type: { kind: 'NamedType', name: { kind: 'Name', value: 'MapSaveInput' } },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: 'SelectionSet',
+        selections: [
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'mapForNewSave' },
+            arguments: [
+              {
+                kind: 'Argument',
+                name: { kind: 'Name', value: 'earlierSave' },
+                value: { kind: 'Variable', name: { kind: 'Name', value: 'earlierSave' } },
+              },
+              {
+                kind: 'Argument',
+                name: { kind: 'Name', value: 'newSave' },
+                value: { kind: 'Variable', name: { kind: 'Name', value: 'newSave' } },
+              },
+            ],
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'name' } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<LocalMapForNewSaveQuery, LocalMapForNewSaveQueryVariables>
+export const LocalUploadedMapDocument = {
+  kind: 'Document',
+  definitions: [
+    {
+      kind: 'OperationDefinition',
+      operation: 'query',
+      name: { kind: 'Name', value: 'LocalUploadedMap' },
+      variableDefinitions: [
+        {
+          kind: 'VariableDefinition',
+          variable: { kind: 'Variable', name: { kind: 'Name', value: 'id' } },
+          type: {
+            kind: 'NonNullType',
+            type: { kind: 'NamedType', name: { kind: 'Name', value: 'SbMapId' } },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: 'SelectionSet',
+        selections: [
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'map' },
+            arguments: [
+              {
+                kind: 'Argument',
+                name: { kind: 'Name', value: 'id' },
+                value: { kind: 'Variable', name: { kind: 'Name', value: 'id' } },
+              },
+            ],
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'family' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'name' } },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'current' },
+                        selectionSet: {
+                          kind: 'SelectionSet',
+                          selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<LocalUploadedMapQuery, LocalUploadedMapQueryVariables>
 export const MapFamilySetDefaultDocument = {
   kind: 'Document',
   definitions: [
@@ -21019,6 +21166,7 @@ export const MapPageFamilyDocument = {
             },
           },
           { kind: 'Field', name: { kind: 'Name', value: 'canAddFiles' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'viewerVersionIds' } },
           {
             kind: 'Field',
             name: { kind: 'Name', value: 'files' },
