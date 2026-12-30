@@ -25,7 +25,7 @@ export const NotFoundText = styled.div`
 const SINGLE_COLUMN_BELOW_PX = 760
 
 export const PageContent = styled.div`
-  padding-block: 32px 48px;
+  padding-block: 12px 48px;
   container: map-page / inline-size;
 
   display: flex;

@@ -51,6 +51,7 @@ import {
 } from './action-creators'
 import { keepNextSaveSeparate, rememberKnownSave, useKnownSave } from './known-map-saves'
 import { findMapToOpen, useLocalMapFile, useUploadLocalMap } from './local-maps'
+import { MapBrowserLink } from './map-browser-link'
 import { urlForMapFile } from './map-family-files'
 import { useLocalMapHostAction, useMapHostAction } from './map-host-action'
 import { MapNoImage } from './map-image'
@@ -185,7 +186,12 @@ function LocalMapFilePage({ path }: { path: string }) {
     content = <LocalMapFileContent file={read.file} uploadFile={uploadFile} />
   }
 
-  return <CenteredContentContainer>{content}</CenteredContentContainer>
+  return (
+    <CenteredContentContainer>
+      <MapBrowserLink />
+      {content}
+    </CenteredContentContainer>
+  )
 }
 
 /** The page's actions that upload the file first. */

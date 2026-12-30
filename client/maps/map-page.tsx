@@ -70,6 +70,7 @@ import {
 } from './action-creators'
 import { useIsKnownSave } from './known-map-saves'
 import { AddToCollectionButton } from './map-add-to-collection'
+import { MapBrowserLink } from './map-browser-link'
 import { MapByline } from './map-byline'
 import { catalogSearchForTag } from './map-catalog-params'
 import { DescriptionForm, NameForm } from './map-edit-forms'
@@ -401,7 +402,13 @@ export function MapPage({ pageId, subPage, correctUrl = true }: MapPageProps) {
     )
   }
 
-  return <CenteredContentContainer ref={setScroller}>{content}</CenteredContentContainer>
+  return (
+    <CenteredContentContainer ref={setScroller}>
+      {/* The games page has a link up to the map's page instead */}
+      {subPage === MapPageSubPage.Games ? null : <MapBrowserLink />}
+      {content}
+    </CenteredContentContainer>
+  )
 }
 
 const ReportBarRow = styled.div`
