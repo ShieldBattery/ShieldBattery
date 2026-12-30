@@ -204,46 +204,83 @@ function LocalFilterRow({
   )
 }
 
+/** What the list shows: which files, and whether the folders are shown around them. */
+interface LocalListing {
+  query: Omit<LocalMapQuery, 'offset' | 'limit'>
+  inFolders: boolean
+  /** The folder shown; unset at the top level. */
+  folder?: string
+  /** Whether a search or filter narrows the files down. */
+  narrowed: boolean
+}
+
+/**
+ * Searching or filtering looks through everything beneath the current folder (or every folder, at
+ * the top level) and lists the matches instead of the folders.
+ */
+function toLocalListing({
+  params,
+  sort,
+  inFolders,
+  folder,
+}: {
+  params: CatalogParams
+  sort: CatalogSort
+  inFolders: boolean
+  folder: string | undefined
+}): LocalListing {
+  const narrowed = isNarrowed(params)
+  const folderFilter =
+    inFolders && folder !== undefined ? { path: folder, recursive: narrowed } : undefined
+  return { query: toLocalMapQuery(params, sort, folderFilter), inFolders, folder, narrowed }
+}
+
 function LocalMapListContent(props: LocalMapListProps) {
   const { t } = useTranslation()
   const { params, sort, view, onFolderChange, onClearFilters } = props
   const progress = useLocalMapsProgress()
-  const narrowed = isNarrowed(params)
-  const inFolders = view === LocalMapView.Folders
 
-  // Reads follow this and the other deferred values, so changing the filters (or the index changing)
-  // keeps the current results on screen until the new ones are ready instead of blanking the list
+  // Reads follow this and the deferred listing, so changing the filters or the folder (or the index
+  // changing) keeps the current results on screen until the new ones are ready instead of blanking
+  // the list
   const version = useDeferredValue(useLocalMapsVersion())
   const status = use(readLocalMapsStatus(version))
   const rootLabels = labelMapRoots(status.ok ? status.value.roots : [], t)
   // A folder that's no longer among the map folders leads back to the top level
-  const folder =
+  const requestedFolder =
     props.folder !== undefined && status.ok && !isInMapRoots(props.folder, rootLabels)
       ? undefined
       : props.folder
 
-  // Searching or filtering looks through everything beneath the current folder (or every folder,
-  // at the top level) and lists the matches instead of the folders
+  // Deferred as a whole: a part that changed ahead of the others would show files of the previous
+  // listing under the new one's layout until the rest caught up
+  const listingKey = useDeferredValue(
+    JSON.stringify(
+      toLocalListing({
+        params,
+        sort,
+        inFolders: view === LocalMapView.Folders,
+        folder: requestedFolder,
+      }),
+    ),
+  )
+  const { query, folder, inFolders, narrowed } = JSON.parse(listingKey) as LocalListing
+  const queryKey = JSON.stringify(query)
+
   const showFiles = !inFolders || folder !== undefined || narrowed
-  const folderFilter =
-    inFolders && folder !== undefined ? { path: folder, recursive: narrowed } : undefined
-  const query = toLocalMapQuery(params, sort, folderFilter)
-
-  const queryKey = useDeferredValue(JSON.stringify(query))
-  const deferredQuery = JSON.parse(queryKey) as Omit<LocalMapQuery, 'offset' | 'limit'>
-  const deferredFolder = useDeferredValue(folder)
-
-  const firstPage = use(readLocalMaps({ ...deferredQuery, offset: 0, limit: PAGE_SIZE }, version))
+  const firstPage = showFiles
+    ? use(readLocalMaps({ ...query, offset: 0, limit: PAGE_SIZE }, version))
+    : undefined
   const showFolderRows = inFolders && !narrowed
-  const folders = showFolderRows ? use(readLocalMapFolders(deferredFolder, version)) : undefined
+  const folders = showFolderRows ? use(readLocalMapFolders(folder, version)) : undefined
 
-  const total = firstPage.ok ? firstPage.value.total : undefined
+  const total = firstPage?.ok ? firstPage.value.total : undefined
   const crumbs = crumbsForPath(folder, t('maps.local.mapFolders', 'Map folders'), (path, name) =>
     labelMapFolder(path, name, rootLabels),
   )
 
   let files: React.ReactNode = null
-  if (showFiles) {
+  if (firstPage) {
     if (!firstPage.ok) {
       files = (
         <EmptyState>
@@ -280,7 +317,7 @@ function LocalMapListContent(props: LocalMapListProps) {
         <LocalMapGrid
           key={queryKey}
           listKey={queryKey}
-          query={deferredQuery}
+          query={query}
           version={version}
           firstPageTotal={firstPage.value.total}
           spansFolders={!inFolders || narrowed}
@@ -293,7 +330,7 @@ function LocalMapListContent(props: LocalMapListProps) {
 
   return (
     <>
-      <LocalFilterRow {...props} totalCount={showFiles ? total : undefined} />
+      <LocalFilterRow {...props} totalCount={total} />
       <IndexingLine progress={progress} />
       {status.ok && !status.value.roots.some(r => r.key === LocalMapRoot.Install) ? (
         <StatusLine>
@@ -316,7 +353,7 @@ function LocalMapListContent(props: LocalMapListProps) {
       {inFolders ? <FolderBreadcrumb crumbs={crumbs} onNavigate={onFolderChange} /> : null}
       {folders?.ok && folders.value.length > 0 ? (
         <FolderRows
-          folders={(deferredFolder === undefined
+          folders={(folder === undefined
             ? sortMapRoots(folders.value, rootLabels)
             : folders.value
           ).map(f => ({

@@ -882,7 +882,11 @@ export function LocalMapTile({
         title={file.path}
         onClick={onActivate}>
         <LocalImage ref={imageAreaRef} $selected={selected}>
-          <MaterialIcon icon={readable ? 'map' : 'block'} size={40} />
+          {readable ? (
+            <PendingImageIcon icon='map' size={40} />
+          ) : (
+            <MaterialIcon icon='block' size={40} />
+          )}
           {image.src ? (
             <LocalMapImg
               src={image.src}
@@ -952,6 +956,20 @@ const LocalImage = styled.div<{ $selected: boolean }>`
   && {
     ${props => (props.$selected ? 'outline: 2px solid var(--theme-amber);' : '')}
   }
+`
+
+const fadeIn = keyframes`
+  from {
+    opacity: 0;
+  }
+`
+
+/**
+ * Stands in for a picture that's slow to load, or that can't be. Most load within a few frames, so
+ * it waits before showing instead of flashing.
+ */
+const PendingImageIcon = styled(MaterialIcon)`
+  animation: ${fadeIn} 150ms linear 400ms backwards;
 `
 
 /** Covers the tile's icon once the app's render of the file has loaded. */
