@@ -3,6 +3,7 @@ import { Worker } from 'node:worker_threads'
 import createDeferred, { Deferred } from '../../../common/async/deferred'
 import { getErrorStack } from '../../../common/errors'
 import { LocalMapDetails, LocalMapInfo } from '../../../common/map-library'
+import { MapChanges } from '../map-changes'
 import { MapFileReader } from '../map-watcher'
 import { ReaderRequest, ReaderResponse } from './messages'
 
@@ -55,6 +56,21 @@ export class WorkerMapFileReader implements MapFileReader {
     return this.readFacts('describe', response =>
       'details' in response ? response.details : undefined,
     )
+  }
+
+  /**
+   * Compares two versions of a map file, returning `undefined` if nothing a game reads differs.
+   * Rejects if either isn't a readable map.
+   */
+  async compare(beforePath: string, afterPath: string): Promise<MapChanges | undefined> {
+    const response = await this.request(
+      { type: 'compare', id: this.nextId++, beforePath, afterPath },
+      READ_FACTS_TIMEOUT_MS,
+    )
+    if ('changes' in response) {
+      return response.changes
+    }
+    throw new Error('error' in response ? response.error : 'unexpected reader response')
   }
 
   private readFacts<T>(

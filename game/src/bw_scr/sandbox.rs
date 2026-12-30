@@ -2,12 +2,14 @@
 //! its setup, going back there and making another moment the setup ([`mode`], [`state`]), setting
 //! the cheat flags, changing what each player has and putting back what they started with
 //! ([`possessions`]), creating units for any player and for the map, removing units, changing the
-//! selected ones, upgrades of their own among it ([`unit_upgrades`]), or giving them to another player, acting as another player to command their units
-//! ([`control`]), showing the whole map ([`reveal`]), and pausing the simulation or changing its
-//! speed ([`pace`]). The game can start with some of the cheats on and with other resources than
-//! usual ([`conditions`]), with the AI of some of its computers off ([`computer_ai`]), and its
-//! players at start locations its setup picked ([`start`]). Nobody in it is ever defeated
-//! ([`defeat`]).
+//! selected ones, upgrades of their own among it ([`unit_upgrades`]), or giving them to another
+//! player, acting as another player to command their units ([`control`]), showing the whole map
+//! ([`reveal`]), and pausing the simulation or changing its speed ([`pace`]). The game can start
+//! with some of the cheats on and with other resources than usual ([`conditions`]), with the AI of
+//! some of its computers off ([`computer_ai`]), and its players at start locations its setup picked
+//! ([`start`]). Nobody in it is ever defeated ([`defeat`]). A game on a map file that is being
+//! edited follows the file: units it places change as they do there ([`map_units`]), and anything
+//! else starts the game again ([`reload`]).
 //!
 //! The overlay's sandbox controls only queue what the player asks for. Everything queued is carried
 //! out at one fixed point, the start of a logic step before it simulates its frame, so every power
@@ -34,6 +36,7 @@ use scr_analysis::{Analysis, scarf};
 
 use super::thiscall::Thiscall;
 use super::{BwScr, Value};
+use crate::app_messages::{MapUnitChanges, SandboxMapChanged};
 use crate::bw::unit::Unit;
 use crate::bw::{self, Bw};
 use crate::game_thread;
@@ -46,11 +49,13 @@ mod creep;
 #[cfg(debug_assertions)]
 pub(crate) mod debug;
 mod defeat;
+mod map_units;
 mod mode;
 mod neutral_sight;
 mod orders;
 mod pace;
 mod possessions;
+mod reload;
 mod reveal;
 mod start;
 mod state;
@@ -159,6 +164,13 @@ pub enum SandboxAction {
     SetPaused(bool),
     /// Simulates one frame while paused.
     StepFrame,
+    /// Makes the changes a save of the map file made to the units it places (see [`map_units`]).
+    ChangeMapUnits(MapUnitChanges),
+    /// Notes whether the map file, saved again, has changed in ways the running game can't take on
+    /// (see [`reload`]).
+    NoteMapChanged(bool),
+    /// Starts the game again on the changed map file.
+    Reload,
 }
 
 static PENDING: Mutex<Vec<SandboxAction>> = Mutex::new(Vec::new());
@@ -195,6 +207,18 @@ pub fn queue(action: SandboxAction) {
     PENDING.lock().push(action);
 }
 
+/// Takes on what a save of the map file changed, or notes that the running game can't.
+pub fn map_file_changed(changed: SandboxMapChanged) {
+    if !game_thread::is_sandbox() {
+        warn!("The map file of a game that is no sandbox game was said to change");
+        return;
+    }
+    queue(SandboxAction::NoteMapChanged(changed.needs_restart));
+    if let Some(units) = changed.units {
+        queue(SandboxAction::ChangeMapUnits(units));
+    }
+}
+
 /// Carries out every queued action, in the order they were queued, then writes the wanted cheat
 /// flags into the game. Does nothing outside a sandbox game.
 ///
@@ -210,6 +234,7 @@ pub(super) unsafe fn apply_pending(bw: &BwScr) {
         apply_starting_conditions(bw);
         disable_defeat_if_due(bw);
         log_starting_players(bw);
+        map_units::note_if_due(bw);
         mode::start_if_due(bw);
         let actions = mem::take(&mut *PENDING.lock());
         let acted = !actions.is_empty();
@@ -221,6 +246,7 @@ pub(super) unsafe fn apply_pending(bw: &BwScr) {
         }
         assert_cheat_flags(bw);
         reveal::keep(bw);
+        reload::ask_if_due(bw);
     }
 }
 
@@ -287,6 +313,9 @@ pub(super) fn reset_for_game_init() {
     unit_upgrades::reset_for_game_init();
     computer_ai::reset_for_game_init();
     mode::reset_for_game_init();
+    map_units::reset_for_game_init();
+    reload::reset_for_game_init();
+    start::reset_for_game_init();
     control::reset_for_game_init();
     #[cfg(debug_assertions)]
     debug::reset_for_game_init();
@@ -326,6 +355,9 @@ unsafe fn apply_starting_conditions(bw: &BwScr) {
         possessions::note_starting(bw);
         if conditions.cheats != CheatSetting::default() {
             set_cheats(bw, conditions.cheats);
+        }
+        if let Some(carried_over) = conditions::carried_over() {
+            reload::go_on_from(bw, carried_over);
         }
         debug!(
             "Sandbox: starting conditions applied: {conditions:?}; local player {:?} has {:?} \
@@ -433,6 +465,9 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
     unsafe {
         if changes_world(&action, pace::panel().1) {
             mode::note_edited();
+        }
+        if adds_or_removes(&action) {
+            map_units::note_person_changed();
         }
         match action {
             SandboxAction::SetCheatFlag { bit, on } => {
@@ -610,8 +645,21 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 mode::leave_setup(bw);
                 pace::ask_for_step(bw);
             }
+            SandboxAction::ChangeMapUnits(changes) => map_units::change(bw, changes),
+            SandboxAction::NoteMapChanged(changed) => reload::note_file_changed(changed),
+            SandboxAction::Reload => reload::press(),
         }
     }
+}
+
+/// Whether `action` has the person add units to the game or take some off the map.
+fn adds_or_removes(action: &SandboxAction) -> bool {
+    matches!(
+        action,
+        SandboxAction::SpawnUnits { .. }
+            | SandboxAction::EraseSelection
+            | SandboxAction::Erase { .. }
+    )
 }
 
 /// Whether `action` changes the world itself, rather than how it is shown or played: an order given
@@ -1021,6 +1069,9 @@ pub struct PanelState {
     pub setup_clock: u32,
     /// Whether going back to the setup would drop something the person changed since.
     pub edited: bool,
+    /// Whether the map file changed in ways that take starting the game again, which would lose
+    /// units the person added or bring back ones they removed.
+    pub map_changed: bool,
     /// The players of the game: the person, then the computers.
     pub players: Vec<PlayerPanel>,
     /// The players the person sees as, a bit each.
@@ -1068,6 +1119,7 @@ pub(super) unsafe fn panel_state(bw: &BwScr) -> Option<PanelState> {
             clock: mode::clock_at(bw.rollback_frame_count().unwrap_or(0)),
             setup_clock: mode::setup_clock(),
             edited: mode::has_edits_to_lose(),
+            map_changed: reload::waits_for_person(),
             players,
             visions: bw.local_visions.resolve(),
         })

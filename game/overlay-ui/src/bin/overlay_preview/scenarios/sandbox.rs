@@ -19,6 +19,8 @@ pub struct Knobs {
     pub run: bool,
     /// Whether something was changed since.
     pub edited: bool,
+    /// Whether the map file changed and waits to be reloaded.
+    pub map_changed: bool,
     pub paused: bool,
     pub open: OpenKnob,
     /// The units selected.
@@ -34,6 +36,7 @@ impl Default for Knobs {
         Knobs {
             run: true,
             edited: false,
+            map_changed: false,
             paused: false,
             open: OpenKnob::Nothing,
             selection: SelectionKnob::Nothing,
@@ -190,10 +193,14 @@ pub enum Preset {
     PausedEdited,
     /// Paused on a map that can't go back to its setup.
     NoReturn,
+    /// The map file changed, which takes starting the game again.
+    MapChanged,
+    /// The same, with a panel out on either side.
+    MapChangedBetweenPanels,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 19] = [
+    pub const ALL: [Preset; 21] = [
         Preset::Running,
         Preset::More,
         Preset::You,
@@ -213,6 +220,8 @@ impl Preset {
         Preset::Setup,
         Preset::PausedEdited,
         Preset::NoReturn,
+        Preset::MapChanged,
+        Preset::MapChangedBetweenPanels,
     ];
 
     pub fn label(self) -> &'static str {
@@ -236,6 +245,8 @@ impl Preset {
             Preset::Setup => "setup",
             Preset::PausedEdited => "paused-edited",
             Preset::NoReturn => "no-return",
+            Preset::MapChanged => "map-changed",
+            Preset::MapChangedBetweenPanels => "map-changed-between-panels",
         }
     }
 
@@ -304,6 +315,11 @@ impl Preset {
             Preset::NoReturn => {
                 sandbox.paused = true;
                 sandbox.eud = true;
+            }
+            Preset::MapChanged => sandbox.map_changed = true,
+            Preset::MapChangedBetweenPanels => {
+                sandbox.open = OpenKnob::Both;
+                sandbox.map_changed = true;
             }
         }
     }
@@ -421,6 +437,7 @@ pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
         clock: if knobs.run { 3254 } else { 0 },
         setup_clock: 0,
         edited: knobs.edited,
+        map_changed: knobs.map_changed,
         paused: knobs.paused,
         speed: 2,
         state_unavailable: knobs.eud.then_some(StateUnavailable::EudTriggers),
@@ -498,6 +515,9 @@ pub fn knobs_ui(knobs: &mut crate::knobs::Knobs, ui: &mut egui::Ui) -> bool {
     ui.add_space(4.0);
     changed |= ui.checkbox(&mut sandbox.run, "run on").changed();
     changed |= ui.checkbox(&mut sandbox.edited, "changed since").changed();
+    changed |= ui
+        .checkbox(&mut sandbox.map_changed, "map file changed")
+        .changed();
     changed |= ui.checkbox(&mut sandbox.paused, "paused").changed();
     changed |= ui.checkbox(&mut sandbox.eud, "EUD map").changed();
     changed |= ui

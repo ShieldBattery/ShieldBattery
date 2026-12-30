@@ -9,9 +9,10 @@
 //! as long as the game runs the way replay seeking keeps its keyframes ([`crate::replay_seek`]),
 //! together with what the layout leaves out but the simulation's own records depend on: the unit
 //! and sprite skin maps, which are kept by pool slot outside the pools, ShieldBattery's APM counts,
-//! the upgrades units have of their own ([`super::unit_upgrades`]), and the bytes the replay
-//! recorder has recorded so far. States are taken and put back only
-//! between logic steps, where the sandbox carries out everything the player asks for.
+//! the upgrades units have of their own ([`super::unit_upgrades`]), which units the map file placed
+//! ([`super::map_units`]), and the bytes the replay recorder has recorded so far. States are taken
+//! and put back only between logic steps, where the sandbox carries out everything the player asks
+//! for.
 //!
 //! Putting a state back keeps what is the player's rather than the simulation's: where the camera
 //! is and whether the game is paused. Which cheats are on afterwards is the sandbox's to decide
@@ -29,6 +30,7 @@ use std::time::Instant;
 
 use parking_lot::Mutex;
 
+use super::map_units::{self, MapUnits};
 use super::unit_upgrades::{self, UnitUpgrades};
 use crate::app_messages::GameSetupInfo;
 use crate::bw::Bw;
@@ -59,6 +61,7 @@ struct SavedState {
     skins: ReplaySkinSnapshot,
     apm: Option<ApmStats>,
     unit_upgrades: UnitUpgrades,
+    map_units: MapUnits,
     /// The replay recorder's bytes up to where the snapshot's replay cursor points. The cursor
     /// alone is enough to carry on recording from a state a few frames old, whose bytes are still
     /// in the buffer as they were; a state put back after an older one has been has had them
@@ -75,6 +78,7 @@ impl SavedState {
             + self.skins.heap_bytes()
             + self.apm.as_ref().map_or(0, ApmStats::heap_bytes)
             + self.unit_upgrades.heap_bytes()
+            + self.map_units.heap_bytes()
             + self.recorded_commands.as_ref().map_or(0, |x| x.len())
     }
 }
@@ -193,6 +197,7 @@ impl States {
                 skins,
                 apm: bw.apm_stats(),
                 unit_upgrades: unit_upgrades::all(),
+                map_units: map_units::all(),
                 recorded_commands: recorded_commands(bw),
             })
         }
@@ -256,6 +261,7 @@ impl States {
                 bw.set_apm_stats(apm.clone());
             }
             unit_upgrades::put_back(state.unit_upgrades.clone());
+            map_units::put_back(state.map_units.clone());
             if let (Some(is_paused), Some(paused)) = (&bw.is_paused, paused) {
                 is_paused.write(paused);
             }

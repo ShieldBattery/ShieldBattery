@@ -87,8 +87,14 @@ static SUPPRESS_SCR_CURSOR_MOVES: AtomicBool = AtomicBool::new(false);
 static DEBUG_CURSOR: AtomicI64 = AtomicI64::new(NO_DEBUG_CURSOR);
 #[cfg(debug_assertions)]
 const NO_DEBUG_CURSOR: i64 = i64::MIN;
-/// Set by [`BACKGROUND_ENV_VAR`]. See [`stay_in_background`].
+/// Set by [`BACKGROUND_ENV_VAR`], or by the app for a game that is to open behind the window in
+/// front. See [`stay_in_background`].
 static BACKGROUND: AtomicBool = AtomicBool::new(false);
+/// Whether a game launched in the background opens right behind the window in front, rather than
+/// behind every window.
+static BEHIND_FRONT_WINDOW: AtomicBool = AtomicBool::new(false);
+/// Whether the game has the whole display to itself. See [`takes_over_display`].
+static TAKES_OVER_DISPLAY: AtomicBool = AtomicBool::new(false);
 /// Set to `1` to launch the game in the background, for test games run on a machine someone else is
 /// using: the game window opens behind other windows without taking focus, and the game leaves the
 /// OS cursor alone until someone brings its window to the foreground.
@@ -563,6 +569,12 @@ pub fn game_window_in_front() -> bool {
     mouse_speed::in_front().0
 }
 
+/// Whether the game takes over the whole display while its window is in front, which it also does as
+/// that window opens.
+pub fn takes_over_display() -> bool {
+    TAKES_OVER_DISPLAY.load(Ordering::Acquire)
+}
+
 /// How many times the game window has come in front or left it, as [`game_window_in_front`] saw.
 /// A change shows the window was away from the front even when every look found it there.
 pub fn game_window_front_changes() -> u32 {
@@ -637,13 +649,36 @@ fn clip_cursor(rect: *const RECT, orig: unsafe extern "C" fn(*const RECT) -> i32
     })
 }
 
-/// The variant of a `ShowWindow` command that doesn't activate the window, if it has one.
-fn non_activating_show_command(show: i32) -> Option<i32> {
-    match show {
-        SW_SHOW => Some(SW_SHOWNA),
-        SW_SHOWNORMAL | SW_RESTORE => Some(SW_SHOWNOACTIVATE),
-        SW_SHOWMINIMIZED => Some(SW_SHOWMINNOACTIVE),
-        _ => None,
+/// Runs a `ShowWindow` command that activates the window without doing that. `None` if it is a
+/// command that doesn't, which this leaves to the caller.
+unsafe fn show_without_activation(
+    window: HWND,
+    show: i32,
+    show_window: unsafe extern "C" fn(HWND, i32) -> u32,
+) -> Option<u32> {
+    unsafe {
+        let show = match show {
+            SW_SHOW => SW_SHOWNA,
+            SW_SHOWNORMAL | SW_RESTORE => SW_SHOWNOACTIVATE,
+            SW_SHOWMINIMIZED => SW_SHOWMINNOACTIVE,
+            SW_SHOWMAXIMIZED => {
+                // Windows has no command for this one, but it restores a window without activating
+                // it, and one that was minimized while it was maximized to being that. Refusing the
+                // activation instead would be too late: the window in front has lost its place by
+                // the time this thread is asked.
+                let mut placement = WINDOWPLACEMENT {
+                    length: size_of::<WINDOWPLACEMENT>() as u32,
+                    ..mem::zeroed()
+                };
+                GetWindowPlacement(window, &mut placement);
+                placement.flags = WPF_RESTORETOMAXIMIZED;
+                placement.showCmd = SW_SHOWMINNOACTIVE as u32;
+                SetWindowPlacement(window, &placement);
+                SW_SHOWNOACTIVATE
+            }
+            _ => return None,
+        };
+        Some(show_window(window, show))
     }
 }
 
@@ -786,7 +821,26 @@ fn get_cursor_pos(point: *mut POINT, orig: unsafe extern "C" fn(*mut POINT) -> i
         }
         return 1;
     }
-    unsafe { orig(point) }
+    let ret = unsafe { orig(point) };
+    if ret != 0 && !scr_hooks_disabled() && !game_window_in_front() && game_thread::is_sandbox() {
+        unsafe { keep_off_edges(&mut *point) };
+    }
+    ret
+}
+
+/// Moves a cursor at the edge of the game window in from it, where SC:R would scroll the view.
+///
+/// It does that behind other windows too. The person plays a sandbox game to try out a map they
+/// have open in an editor, and while they move the mouse there, the view is to stay on what they
+/// are looking at.
+unsafe fn keep_off_edges(point: &mut POINT) {
+    const MARGIN: i32 = 16;
+    let Some(client) = game_window_handle().and_then(window_client_screen_rect) else {
+        return;
+    };
+    if unsafe { PtInRect(&client, *point) } != 0 {
+        (point.x, point.y) = point_inside((point.x, point.y), &client, MARGIN);
+    }
 }
 
 fn show_window(window: HWND, show: i32, orig: unsafe extern "C" fn(HWND, i32) -> u32) -> u32 {
@@ -813,14 +867,17 @@ fn show_window(window: HWND, show: i32, orig: unsafe extern "C" fn(HWND, i32) ->
         }
         if is_forge_window(window)
             && stay_in_background()
-            && let Some(background_show) = non_activating_show_command(show)
+            && let Some(ret) = show_without_activation(window, show, orig)
         {
-            debug!("Showing the window as {background_show} behind other windows");
-            let ret = orig(window, background_show);
+            debug!("Showed the window behind other windows");
+            let place = match BEHIND_FRONT_WINDOW.load(Ordering::Acquire) {
+                true => place_behind_front_window(window),
+                false => HWND_BOTTOM,
+            };
             with_scr_hooks_disabled(|| {
                 SetWindowPos(
                     window,
-                    HWND_BOTTOM,
+                    place,
                     0,
                     0,
                     0,
@@ -831,6 +888,20 @@ fn show_window(window: HWND, show: i32, orig: unsafe extern "C" fn(HWND, i32) ->
             return ret;
         }
         orig(window, show)
+    }
+}
+
+/// Where in the order of windows `window` stands right behind the one in front, as `SetWindowPos`
+/// takes it.
+fn place_behind_front_window(window: HWND) -> HWND {
+    unsafe {
+        let front = GetForegroundWindow();
+        if front.is_null() || front == window {
+            return HWND_BOTTOM;
+        }
+        // A window placed behind one that is kept on top of the others is kept on top with it.
+        let on_top = GetWindowLongW(front, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0;
+        if on_top { HWND_NOTOPMOST } else { front }
     }
 }
 
@@ -1121,10 +1192,13 @@ pub unsafe fn init_hooks_scr(patcher: &mut whack::Patcher) {
     }
 }
 
+/// Sets up the game's window from the settings the app sends. With `open_behind`, it opens right
+/// behind the window in front and leaves focus and the cursor alone until someone activates it.
 pub fn init(
     local_settings: &serde_json::Map<String, serde_json::Value>,
     scr_settings: &serde_json::Map<String, serde_json::Value>,
     monitor_bounds: Option<(i32, i32, u32, u32)>,
+    open_behind: bool,
 ) {
     let settings = Settings::from_config(local_settings, scr_settings, monitor_bounds);
     let display_mode = settings.display_mode();
@@ -1141,14 +1215,20 @@ pub fn init(
     mouse_speed::init_settings(scr_settings);
     raw_mouse::init();
 
-    let background = std::env::var(BACKGROUND_ENV_VAR).as_deref() == Ok("1");
+    let asked_by_env = std::env::var(BACKGROUND_ENV_VAR).as_deref() == Ok("1");
+    let background = asked_by_env || open_behind;
     BACKGROUND.store(background, Ordering::Release);
+    BEHIND_FRONT_WINDOW.store(open_behind && !asked_by_env, Ordering::Release);
+    TAKES_OVER_DISPLAY.store(display_mode == DisplayMode::Fullscreen, Ordering::Release);
     if background {
-        info!("Launching in the background ({BACKGROUND_ENV_VAR}=1)");
+        match asked_by_env {
+            true => info!("Launching in the background ({BACKGROUND_ENV_VAR}=1)"),
+            false => info!("Launching behind the window in front"),
+        }
         if display_mode == DisplayMode::Fullscreen {
             warn!(
-                "{BACKGROUND_ENV_VAR} can't keep fullscreen mode from taking over the display, \
-                use windowed or windowed fullscreen"
+                "Fullscreen mode takes over the display even in the background, use windowed or \
+                windowed fullscreen"
             );
         }
     }
@@ -1276,7 +1356,7 @@ pub fn end_wnd_proc() {
 
 pub fn bring_window_forward() {
     if BACKGROUND.load(Ordering::Acquire) {
-        debug!("Forge: Leaving the window where it is ({BACKGROUND_ENV_VAR}=1)");
+        debug!("Forge: Leaving the window where it is, as the game launched in the background");
         return;
     }
     let handle = with_forge(|forge| forge.window.as_ref().map(|s| s.handle));

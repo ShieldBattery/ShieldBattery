@@ -34,6 +34,7 @@ import {
 } from '../../common/games/game-status'
 import { NetcodeV2ServerSetup, NetcodeV2Setup } from '../../common/games/netcode-v2'
 import { GameClientPlayerResult } from '../../common/games/results'
+import { SandboxRestartRequest } from '../../common/games/sandbox-restart'
 import { GameBlockRequestFailure, InGameReportRequest, InGameReportResult } from '../../common/ipc'
 import { DEFAULT_LOCAL_SETTINGS } from '../../common/settings/default-settings'
 import { keepsReplaysAlongsideGames, LocalSettings } from '../../common/settings/local-settings'
@@ -49,6 +50,7 @@ import { SbUserId } from '../../common/users/sb-user-id'
 import { gameLogBaseName } from '../log-paths'
 import log from '../logger'
 import { DemoMapCopies } from '../map-library/demo-map-copies'
+import { DemoedMapFile, DemoMapChanged } from '../map-library/demo-map-follower'
 import { applyLaunchOverridesToSettings, startsInSd } from '../scr-launch-overrides'
 import { LocalSettingsManager, ScrSettingsManager } from '../settings'
 import { isRunningUnderWine } from '../wine'
@@ -256,6 +258,8 @@ export type ActiveGameManagerEvents = {
   replayDiagnosticsRequested: [request: ReplayDiagnosticsRequest]
   setUserBlocked: [gameId: string, userId: SbUserId, blocked: boolean]
   reportPlayer: [gameId: string, request: InGameReportRequest]
+  /** A sandbox game asks to be started again on its map file at `mapPath`, which has changed. */
+  sandboxRestart: [gameId: string, mapPath: string, request: SandboxRestartRequest]
 }
 
 @singleton()
@@ -797,6 +801,7 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
       monitorBounds,
       replayNameTemplate: config.replayNameTemplate,
       language: config.language,
+      openBehind: config.openBehind === true,
       // `local` only stores the active preset *names* plus the custom pools; the DLL has no
       // preset tables of its own, so the active preset is mapped to concrete colors here and the
       // DLL only ever receives resolved hex pools.
@@ -1251,6 +1256,32 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     }
 
     this.emit('setUserBlocked', gameId, userId, blocked)
+  }
+
+  /**
+   * Returns the map file on this PC the game `gameId` is played on, in the version it was launched
+   * with, or `undefined` if it isn't a sandbox game on one.
+   */
+  getLocalMapFile(gameId: string): DemoedMapFile | undefined {
+    const setup = this.gameFor(gameId)?.config?.setup
+    if (!setup?.isSandbox || !setup.isLocalMap || isReplayMapInfo(setup.map)) {
+      return undefined
+    }
+    // The id of a map the server doesn't have is its file's path
+    const { id, hash, mapData } = setup.map
+    return { path: id, hash, format: mapData.format }
+  }
+
+  /** Tells a sandbox game how the map file it's played on was changed. */
+  sendSandboxMapChanged(gameId: string, change: DemoMapChanged) {
+    this.emit('gameCommand', gameId, 'sandboxMapChanged', change)
+  }
+
+  handleSandboxRestart(gameId: string, request: SandboxRestartRequest) {
+    const file = this.getLocalMapFile(gameId)
+    if (file) {
+      this.emit('sandboxRestart', gameId, file.path, request)
+    }
   }
 
   handleReportPlayer(gameId: string, request: InGameReportRequest) {

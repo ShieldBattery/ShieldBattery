@@ -10,6 +10,7 @@ import { LocalSettingsManager, ScrSettingsManager } from '../settings'
 import { ActiveGameManager, gameDirectory } from './active-game-manager'
 import { readInGameSettingsChange } from './in-game-settings'
 import { listenWithRetry } from './listen-with-retry'
+import { readSandboxRestart } from './sandbox-restart'
 import { watchGameConnection } from './watch-game-connection'
 
 interface AuthorizeInfo {
@@ -192,6 +193,16 @@ export class GameServer {
         break
       case '/game/networkStatus':
         this.activeGameManager.handleNetworkStatus(gameId, payload)
+        break
+      case '/game/sandboxRestart':
+        {
+          const request = readSandboxRestart(payload)
+          if (request) {
+            this.activeGameManager.handleSandboxRestart(gameId, request)
+          } else {
+            log.error(`Invalid sandboxRestart payload from game ${gameId}`)
+          }
+        }
         break
       case '/game/debug/state':
         this.activeGameManager.handleDebugState(gameId, payload)

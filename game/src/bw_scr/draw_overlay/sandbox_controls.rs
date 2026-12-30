@@ -72,6 +72,7 @@ pub(super) fn build_view(
         clock: state.clock,
         setup_clock: state.setup_clock,
         edited: state.edited,
+        map_changed: state.map_changed,
         paused: state.paused,
         speed: SPEEDS
             .iter()
@@ -351,6 +352,7 @@ pub(super) fn action_for(command: SandboxCommand) -> Option<SandboxAction> {
         SandboxCommand::StartFromHere => SandboxAction::StartFromHere,
         SandboxCommand::SetPaused(paused) => SandboxAction::SetPaused(paused),
         SandboxCommand::StepFrame => SandboxAction::StepFrame,
+        SandboxCommand::ReloadMap => SandboxAction::Reload,
         SandboxCommand::SetSpeed(index) => SandboxAction::SetSpeed(*SPEEDS.get(index)?),
         SandboxCommand::SetCheat { cheat, on } => match cheat_flag(cheat) {
             Some(bit) => SandboxAction::SetCheatFlag { bit, on },
@@ -439,6 +441,7 @@ mod tests {
             clock: 0,
             setup_clock: 0,
             edited: false,
+            map_changed: false,
             players: Vec::new(),
             visions: 1,
         }

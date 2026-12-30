@@ -531,6 +531,44 @@ describe('ActiveGameManager map path', () => {
   })
 })
 
+describe('ActiveGameManager demo of a map file on this PC', () => {
+  const PATH = 'C:\\Maps\\Plain Title.scx'
+
+  function managerPlaying(setup: Partial<GameLaunchConfig['setup']>) {
+    const manager = makeManager()
+    const config = configFor('demo')
+    Object.assign(config.setup, setup)
+    Object.assign(config.setup.map!, { id: PATH })
+    manager.setGameConfig(config)
+    const restarts: unknown[][] = []
+    manager.on('sandboxRestart', (...args) => restarts.push(args))
+    return { manager, config, restarts }
+  }
+
+  const request = { slots: [], cheats: [], inFront: true, carriedOver: {} as any }
+
+  it('knows the file it is played on', () => {
+    const { manager, config, restarts } = managerPlaying({ isSandbox: true, isLocalMap: true })
+    const { hash, mapData } = config.setup.map as any
+    expect(manager.getLocalMapFile('demo')).toEqual({ path: PATH, hash, format: mapData.format })
+    expect(manager.getLocalMapFile('another game')).toBeUndefined()
+
+    manager.handleSandboxRestart('demo', request)
+    manager.handleSandboxRestart('another game', request)
+    expect(restarts).toEqual([['demo', PATH, request]])
+  })
+
+  it.each([
+    ["a demo of one of the server's maps", { isSandbox: true }],
+    ['a game that is not a demo', { isLocalMap: true }],
+  ])('has no file for %s', (_, setup) => {
+    const { manager, restarts } = managerPlaying(setup)
+    expect(manager.getLocalMapFile('demo')).toBeUndefined()
+    manager.handleSandboxRestart('demo', request)
+    expect(restarts).toEqual([])
+  })
+})
+
 describe('ActiveGameManager replacing a game', () => {
   function sandboxConfigFor(gameId: string): GameLaunchConfig {
     const config = configFor(gameId)

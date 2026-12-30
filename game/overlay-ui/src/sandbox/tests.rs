@@ -1351,3 +1351,45 @@ fn the_remover_is_a_chip_of_the_bar_and_a_right_press_lets_go_of_it() {
     }
     assert!(!ui.is_removing());
 }
+
+#[test]
+fn a_changed_map_file_is_reloaded_from_the_bar_under_the_main_one() {
+    let (mut ui, mut view) = demo();
+    let ctx = context();
+    frame(&ctx, &mut ui, &view, SCREEN);
+    assert!(ctx.read_response(map_changed::reload_id()).is_none());
+
+    view.map_changed = true;
+    let asked = click(&view, &mut ui, SCREEN, |ctx| {
+        widget(ctx, map_changed::reload_id())
+    });
+    assert_eq!(asked, [SandboxCommand::ReloadMap]);
+}
+
+#[test]
+fn the_bar_of_a_changed_map_file_stands_clear_of_the_panels() {
+    for pixels in [
+        vec2(1024.0, 640.0),
+        vec2(1280.0, 720.0),
+        vec2(1920.0, 1080.0),
+    ] {
+        let size = pixels / pixels_per_point(pixels.x, pixels.y, 100);
+        let (mut ui, mut view) = busiest();
+        view.map_changed = true;
+        ui.set_palette_out(true);
+        ui.show_cheats(true);
+        let ctx = context();
+        frame(&ctx, &mut ui, &view, size);
+        let rects = frame(&ctx, &mut ui, &view, size).hit_rects;
+        let changed = ctx
+            .memory(|memory| memory.area_rect(Id::new("sb_sandbox_map_changed")))
+            .unwrap();
+        assert!(rects.contains(&changed), "it takes the pointer");
+        for other in rects.iter().filter(|&&rect| rect != changed) {
+            assert!(
+                !other.intersects(changed),
+                "{changed:?} runs into {other:?} at {pixels:?}"
+            );
+        }
+    }
+}

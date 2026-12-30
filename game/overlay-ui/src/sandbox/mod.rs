@@ -14,6 +14,9 @@
 //! Restarting goes back to the setup: the game as it stood at 0:00, or the moment the player made
 //! the restart point since, at the time the clock said then. What was changed after it is dropped.
 //!
+//! While the map file has changed in a way the running game can't take on, a second bar under the
+//! first says so and starts the game again on it.
+//!
 //! Everything the player asks for goes out as a [`SandboxCommand`]; what the game makes of it comes
 //! back on a later frame's [`SandboxView`]. The shell owns a [`SandboxUi`], which keeps what is the
 //! controls' own: what is in hand, which panels are open and what they are on, the menu that hangs
@@ -25,6 +28,7 @@ mod controls;
 pub(crate) mod icons;
 pub mod loading;
 mod map;
+mod map_changed;
 mod palette;
 mod placement;
 mod removal;
@@ -243,6 +247,8 @@ pub enum SandboxCommand {
     GiveSelection {
         to: u8,
     },
+    /// Start the game again on its map file, which changed (see [`SandboxView::map_changed`]).
+    ReloadMap,
     /// Close the game.
     Leave,
 }
@@ -347,6 +353,9 @@ pub struct SandboxView {
     pub setup_clock: u32,
     /// Whether going back to the setup would drop something changed since.
     pub edited: bool,
+    /// Whether the map file changed in a way the running game can't take on, and it is on the
+    /// person to start the game again on it.
+    pub map_changed: bool,
     pub paused: bool,
     /// Where on [`SPEED_LABELS`] the game runs.
     pub speed: usize,
@@ -383,6 +392,7 @@ impl Default for SandboxView {
             clock: 0,
             setup_clock: 0,
             edited: false,
+            map_changed: false,
             paused: true,
             speed: 2,
             can_change_speed: true,
@@ -762,8 +772,14 @@ impl SandboxUi {
                 self.let_go();
             }
         }
-        let toast_left = palette.map_or(bar.bar.left(), |x| x.right() + UNDER_BAR_GAP);
-        self.draw_toast(ctx, pos2(toast_left, top));
+        let under_bar_left = palette.map_or(bar.bar.left(), |x| x.right() + UNDER_BAR_GAP);
+        let mut toast_top = top;
+        if view.map_changed {
+            let changed = map_changed::draw(ctx, pos2(under_bar_left, top), &mut asked);
+            out.hit_rects.push(changed);
+            toast_top = changed.bottom() + UNDER_BAR_GAP;
+        }
+        self.draw_toast(ctx, pos2(under_bar_left, toast_top));
         self.pending.append(&mut asked);
         out.commands = std::mem::take(&mut self.pending);
         out

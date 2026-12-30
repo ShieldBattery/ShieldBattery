@@ -42,10 +42,74 @@
 use std::fmt::Write;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use crate::app_messages::{GameSetupInfo, PlayerInfo, SandboxStartLocation};
+use parking_lot::Mutex;
+
+use crate::app_messages::{GameSetupInfo, PlayedSlot, PlayerInfo, SandboxStartLocation};
+use crate::bw::players::AssignedRace;
 use crate::bw::{self, Bw};
 use crate::bw_scr::BwScr;
 use crate::game_thread;
+
+/// Who plays as each of the setup's slots, and the player slot the map placed the start location
+/// they started at for. Empty in a game under the map's own settings.
+static STARTED: Mutex<Vec<(Option<u8>, Option<u32>)>> = Mutex::new(Vec::new());
+
+/// Forgets the players of the game before, as a game starts.
+pub(super) fn reset_for_game_init() {
+    STARTED.lock().clear();
+}
+
+/// The race and start location each player of the setup's slots is played with, for those the game
+/// has. Under the map's own settings, where its slots are player ids and their places the map's to
+/// give, no start locations.
+pub(super) unsafe fn played_slots(bw: &BwScr) -> Vec<PlayedSlot> {
+    unsafe {
+        let Some(setup) = game_thread::setup_info() else {
+            return Vec::new();
+        };
+        let started = match game_thread::is_ums() {
+            true => setup.slots.iter().map(|x| (x.player_id, None)).collect(),
+            false => STARTED.lock().clone(),
+        };
+        let players = std::slice::from_raw_parts(bw.players(), 8);
+        (0u32..)
+            .zip(started)
+            .filter_map(|(slot, (player, start_location))| {
+                let race = match players.get(usize::from(player?))?.race {
+                    bw::RACE_ZERG => AssignedRace::Zerg,
+                    bw::RACE_TERRAN => AssignedRace::Terran,
+                    bw::RACE_PROTOSS => AssignedRace::Protoss,
+                    _ => return None,
+                };
+                Some(PlayedSlot {
+                    slot,
+                    race,
+                    start_location,
+                })
+            })
+            .collect()
+    }
+}
+
+/// Which of the start locations `original` has, by the player slot the map placed them for, each
+/// player of `slot_players` starts at with the players at `positions`.
+fn started_at(
+    positions: &[[u16; 2]; 8],
+    original: &[[u16; 2]; 8],
+    slot_players: &[Option<u8>],
+) -> Vec<(Option<u8>, Option<u32>)> {
+    slot_players
+        .iter()
+        .map(|&player| {
+            let location = player
+                .and_then(|player| positions.get(usize::from(player)))
+                // Where a player slot without a start location is left.
+                .filter(|&&position| position != [0, 0])
+                .and_then(|position| original.iter().position(|x| x == position));
+            (player, location.map(|x| x as u32))
+        })
+        .collect()
+}
 
 /// Makes the players' starting units through `create_starting_units`, having first moved the
 /// players to the start locations the sandbox game's setup picked for them, then turns the AI off
@@ -62,10 +126,15 @@ pub(in crate::bw_scr) unsafe fn create_starting_units(
     unsafe {
         let setup = sandbox_melee_setup();
         let slot_players = setup.and_then(|setup| slot_players(bw, setup));
+        let original = (!bw.game().is_null()).then(|| (*bw.game()).start_position);
         let moved = match (setup, &slot_players) {
             (Some(setup), Some(slot_players)) => move_to_picked_starts(bw, setup, slot_players),
             _ => None,
         };
+        if let (Some(slot_players), Some(original)) = (&slot_players, original) {
+            *STARTED.lock() =
+                started_at(&(*bw.game()).start_position, &original, &slot_players.ids);
+        }
         create_starting_units();
         if let (Some(setup), Some(slot_players)) = (setup, &slot_players) {
             let players = ai_off_players(&setup.sandbox_options.computers_without_ai, slot_players);

@@ -17,7 +17,7 @@
 
 use parking_lot::Mutex;
 
-use super::{keep_wanted_cheat_flags, pace, reveal, state};
+use super::{conditions, keep_wanted_cheat_flags, map_units, pace, reveal, state};
 use crate::bw_scr::BwScr;
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -127,7 +127,12 @@ pub(super) unsafe fn start_if_due(bw: &BwScr) {
     unsafe {
         match started {
             Started::No => state::prepare(bw),
-            Started::FirstStep => run_from_setup(bw),
+            Started::FirstStep => {
+                run_from_setup(bw);
+                if conditions::carried_over().is_some_and(|x| x.paused) {
+                    pace::set_paused(bw, true);
+                }
+            }
             Started::Yes => (),
         }
     }
@@ -176,6 +181,7 @@ pub(super) unsafe fn back_to_setup(bw: &BwScr) {
         if restored {
             keep_wanted_cheat_flags(bw);
             reveal::after_restore(bw);
+            map_units::catch_up(bw);
         }
         set(Mode::Setup);
         let mut state = MODE.lock();

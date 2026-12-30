@@ -4,6 +4,7 @@ import { isAbortError, raceAbort } from '../../common/async/abort-signals'
 import swallowNonBuiltins from '../../common/async/swallow-non-builtins'
 import { GameSetup, PlayerInfo, SandboxOptions } from '../../common/games/game-launch-config'
 import { GameType } from '../../common/games/game-type'
+import { SandboxRestartRequest } from '../../common/games/sandbox-restart'
 import { TypedIpcRenderer } from '../../common/ipc'
 import { SlotType } from '../../common/lobbies/slot'
 import { MapForce, MapInfoJson } from '../../common/maps'
@@ -332,10 +333,21 @@ export function startLocalSandboxGame(
   })
 }
 
-function launchSandboxGame(
+/** The sandbox game last launched on a map file on this PC: how it was set up, and its players. */
+let lastLocalGame: { gameId: string; sandbox: SandboxSetup; slots: PlayerInfo[] } | undefined
+
+export function getLastLocalSandboxGame() {
+  return lastLocalGame
+}
+
+/**
+ * Launches a sandbox game on `map` right away, replacing the one that's running. With `restart`, it
+ * goes on from the game that asked for that. Settles as {@link startSandboxGame} does.
+ */
+export function launchSandboxGame(
   map: ReadonlyDeep<MapInfoJson>,
   sandbox: SandboxSetup,
-  { isLocalMap }: { isLocalMap: boolean },
+  { isLocalMap, restart }: { isLocalMap: boolean; restart?: SandboxRestartRequest },
   spec: RequestHandlingSpec<void>,
 ): ThunkAction {
   return abortableThunk(spec, async (dispatch, getState) => {
@@ -378,8 +390,9 @@ function launchSandboxGame(
       users: [localUser],
       seed: Math.floor(Math.random() * 0x7fffffff),
       isSandbox: true,
-      sandboxOptions: sandboxOptionsFor(sandbox),
+      sandboxOptions: { ...sandboxOptionsFor(sandbox), carriedOver: restart?.carriedOver },
     }
+    lastLocalGame = isLocalMap ? { gameId: setup.gameId, sandbox, slots } : undefined
 
     const forgetGame = () => {
       if (jotaiStore.get(participatingGameAtom)?.gameId === setup.gameId) {
@@ -409,6 +422,7 @@ function launchSandboxGame(
         serverConfig: { serverUrl: makeServerUrl('') },
         setup,
         language: i18n.language,
+        openBehind: restart ? !restart.inFront : undefined,
       })
     } catch (err) {
       forgetGame()

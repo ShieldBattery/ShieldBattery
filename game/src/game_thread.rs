@@ -178,6 +178,8 @@ pub enum GameThreadMessage {
     SettingsChanged(crate::app_messages::SettingsChanged),
     /// The game lost its graphics device, so it can't go on.
     GraphicsDeviceLost(crate::app_messages::GraphicsDeviceLost),
+    /// A sandbox game asks the app to start it again on its map file, which has changed.
+    SandboxRestart(Box<crate::app_messages::SandboxRestart>),
 }
 
 /// Sends a message from game thread to the async system.

@@ -122,34 +122,41 @@ pub(super) fn can_act_as(player: u8) -> bool {
     player < 8 || player == NEUTRAL_PLAYER
 }
 
-/// Whether selecting `unit`, one of `owner`'s, makes the person act as `owner`. The map's minerals
-/// and geysers don't: they take no orders, and clicking one only looks at what it holds.
-fn takes_orders(unit: UnitId, owner: u8) -> bool {
+/// Whether `unit` is one of the map's minerals or geysers.
+pub(super) fn is_resource(unit: UnitId) -> bool {
     use bw_dat::unit;
-    let is_resource = matches!(
+    matches!(
         unit,
         unit::MINERAL_FIELD_1
             | unit::MINERAL_FIELD_2
             | unit::MINERAL_FIELD_3
             | unit::VESPENE_GEYSER
-    );
-    can_act_as(owner) && !(owner == NEUTRAL_PLAYER && is_resource)
+    )
 }
 
-/// Whether `unit` can be selected with others: what the game would select together, and neutral
-/// critters, which it only ever selects one at a time but shows as a group like any other unit.
-unsafe fn selected_with_others(unit: Unit) -> bool {
+pub(super) fn is_critter(unit: UnitId) -> bool {
     use bw_dat::unit;
-    let is_critter = matches!(
-        unit.id(),
+    matches!(
+        unit,
         unit::RHYNADON
             | unit::BENGALAAS
             | unit::SCANTID
             | unit::KAKARU
             | unit::RAGNASAUR
             | unit::URSADON
-    );
-    let neutral_critter = unit.player() >= 8 && is_critter;
+    )
+}
+
+/// Whether selecting `unit`, one of `owner`'s, makes the person act as `owner`. The map's minerals
+/// and geysers don't: they take no orders, and clicking one only looks at what it holds.
+fn takes_orders(unit: UnitId, owner: u8) -> bool {
+    can_act_as(owner) && !(owner == NEUTRAL_PLAYER && is_resource(unit))
+}
+
+/// Whether `unit` can be selected with others: what the game would select together, and neutral
+/// critters, which it only ever selects one at a time but shows as a group like any other unit.
+unsafe fn selected_with_others(unit: Unit) -> bool {
+    let neutral_critter = unit.player() >= 8 && is_critter(unit.id());
     neutral_critter || unsafe { crate::bw_scr::selection::can_be_group_selected(*unit) }
 }
 

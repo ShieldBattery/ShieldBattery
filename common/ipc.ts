@@ -21,6 +21,7 @@ import { GameLaunchConfig } from './games/game-launch-config'
 import { GraphicsDeviceLostInfo, ReportedGameStatus } from './games/game-status'
 import { NetcodeV2ServerSetup } from './games/netcode-v2'
 import { GameClientPlayerResult } from './games/results'
+import { SandboxRestartRequest } from './games/sandbox-restart'
 import { SbLobbyId } from './lobbies/sb-lobby-id'
 import {
   LocalMapFileRead,
@@ -330,7 +331,7 @@ interface IpcInvokeables {
   /**
    * Reads the map file at `path` and copies it to where a game with `GameSetup.isLocalMap` plays it
    * from. Launching with the hash that was read plays exactly what was read. Only the last copy made
-   * is kept.
+   * is kept, along with those a running game needs.
    */
   localMapsCopyForDemo: (path: string) => Promise<LocalMapFileRead>
   /**
@@ -598,6 +599,15 @@ interface IpcMainSendables {
    * `activeGameReportResult`.
    */
   activeGameReportPlayer: (gameId: string, request: InGameReportRequest) => void
+  /**
+   * The sandbox game `gameId` asks to be started again on the map file at `mapPath`, which has
+   * changed. It keeps running until another game is launched.
+   */
+  activeGameSandboxRestart: (
+    gameId: string,
+    mapPath: string,
+    request: SandboxRestartRequest,
+  ) => void
   activeGameStatus: (status: ReportedGameStatus) => void
 
   /** Sent after each region latency sweep completes, with the full region -> latency table. */

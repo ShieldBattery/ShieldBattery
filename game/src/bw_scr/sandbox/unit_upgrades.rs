@@ -52,14 +52,14 @@ struct OwnLevel {
 }
 
 /// What tells a unit from any other, one made later in the same slot included.
-#[derive(Copy, Clone, PartialEq, Eq)]
-struct UnitKey {
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(super) struct UnitKey {
     address: usize,
     generation: u8,
 }
 
 impl UnitKey {
-    fn of(unit: Unit) -> UnitKey {
+    pub(super) fn of(unit: Unit) -> UnitKey {
         UnitKey {
             address: *unit as usize,
             generation: unsafe { (**unit).minor_unique_index },
@@ -67,10 +67,19 @@ impl UnitKey {
     }
 
     /// The unit, unless its slot has been freed or has another one in it.
-    unsafe fn unit(self) -> Option<Unit> {
+    pub(super) unsafe fn unit(self) -> Option<Unit> {
         unsafe {
             Unit::from_ptr(self.address as *mut bw::Unit)
                 .filter(|&unit| UnitKey::of(unit) == self && unit.sprite().is_some())
+        }
+    }
+
+    /// A key that tells itself from those of other addresses, for units no test has.
+    #[cfg(test)]
+    pub(super) fn for_test(address: usize) -> UnitKey {
+        UnitKey {
+            address,
+            generation: 0,
         }
     }
 }

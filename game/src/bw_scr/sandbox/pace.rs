@@ -78,6 +78,11 @@ impl Speed {
         }
     }
 
+    /// The speed that is this many quarters of 1x.
+    pub fn of_quarters(quarters: u32) -> Option<Speed> {
+        SPEEDS.into_iter().find(|x| x.quarters() == quarters)
+    }
+
     /// The speed as the log shows it.
     pub fn label(self) -> &'static str {
         match self {

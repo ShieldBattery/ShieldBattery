@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use overlay_ui::sandbox::Cheat;
 
 use super::cheat_flag;
-use crate::app_messages::SandboxOptions;
+use crate::app_messages::{CarriedOver, SandboxOptions};
 use crate::game_thread;
 
 /// Whether this game's starting conditions have been applied.
@@ -82,6 +82,28 @@ pub fn cheat_named(name: &str) -> Option<Cheat> {
     })
 }
 
+/// What a sandbox game's setup names `cheat`.
+fn cheat_name(cheat: Cheat) -> &'static str {
+    match cheat {
+        Cheat::RevealMap => "revealMap",
+        Cheat::Invincible => "invincible",
+        Cheat::FastBuild => "fastBuild",
+        Cheat::NoSupplyLimit => "noSupplyLimit",
+        Cheat::NoTechRequirements => "noTechRequirements",
+        Cheat::UnlimitedEnergy => "unlimitedEnergy",
+    }
+}
+
+/// The names of the cheats that are on with the cheat flags `flags` wanted and the map revealed or
+/// not, as a setup that starts a game with them names them.
+pub(super) fn cheats_on(flags: u32, reveal_map: bool) -> Vec<&'static str> {
+    Cheat::ALL
+        .into_iter()
+        .filter(|&cheat| cheat_flag(cheat).map_or(reveal_map, |bit| flags & bit != 0))
+        .map(cheat_name)
+        .collect()
+}
+
 /// The conditions this game's setup asks for, warning of each cheat named that this build doesn't
 /// know when `warn_unknown` is set.
 fn of_this_game(warn_unknown: bool) -> StartingConditions {
@@ -95,6 +117,14 @@ fn of_this_game(warn_unknown: bool) -> StartingConditions {
         }
     }
     conditions
+}
+
+/// What this game goes on from, if it takes the place of another.
+pub(super) fn carried_over() -> Option<&'static CarriedOver> {
+    game_thread::setup_info()?
+        .sandbox_options
+        .carried_over
+        .as_ref()
 }
 
 /// The cheats that were on as the game started.
@@ -141,6 +171,7 @@ mod test {
         ];
         for (name, cheat) in names {
             assert_eq!(cheat_named(name), Some(cheat), "{name}");
+            assert_eq!(cheat_name(cheat), name);
         }
         assert_eq!(names.len(), Cheat::ALL.len());
         assert_eq!(cheat_named("RevealMap"), None);
@@ -168,6 +199,21 @@ mod test {
             conditions.cheats.flags,
             cheat_flag(Cheat::FastBuild).unwrap() | cheat_flag(Cheat::NoSupplyLimit).unwrap()
         );
+    }
+
+    #[test]
+    fn the_cheats_that_are_on_start_another_game_with_them() {
+        let on = CheatSetting::default()
+            .with(Cheat::RevealMap)
+            .with(Cheat::NoSupplyLimit);
+        let names = cheats_on(on.flags, on.reveal_map);
+        assert_eq!(names, ["revealMap", "noSupplyLimit"]);
+        let options = SandboxOptions {
+            cheats: names.into_iter().map(Into::into).collect(),
+            ..SandboxOptions::default()
+        };
+        assert_eq!(StartingConditions::of(&options).0.cheats, on);
+        assert!(cheats_on(0, false).is_empty());
     }
 
     #[test]

@@ -65,6 +65,8 @@ import { appLogBaseName, gameLogBaseName } from './log-paths'
 import logger from './logger'
 import { LocalMapLibraryService, setupLocalMapLibrary } from './map-library'
 import { DemoMapCopies } from './map-library/demo-map-copies'
+import { DemoMapFollower } from './map-library/demo-map-follower'
+import { watchFile } from './map-library/file-watch'
 import { LocalMapFiles } from './map-library/local-map-files'
 import { resolveMapRoots, starcraftMapRoots } from './map-library/map-folders'
 import { LOCAL_MAP_JPEG_QUALITY, LocalMapImages } from './map-library/map-images'
@@ -1072,6 +1074,14 @@ function setupIpc(localSettings: LocalSettingsManager, scrSettings: ScrSettingsM
     .on('reportPlayer', (gameId, request) => {
       TypedIpcSender.from(mainWindow?.webContents).send('activeGameReportPlayer', gameId, request)
     })
+    .on('sandboxRestart', (gameId, mapPath, request) => {
+      TypedIpcSender.from(mainWindow?.webContents).send(
+        'activeGameSandboxRestart',
+        gameId,
+        mapPath,
+        request,
+      )
+    })
 
   app.on('will-quit', () => activeGameManager.quitWatchOnlyGamesOnAppExit())
 
@@ -1876,6 +1886,34 @@ app.on('ready', () => {
           demoMapCopies.copy(filePath, p => localMapFiles.read(p)),
         )
         ipcMain.on('localMapsFollowFiles', (_, filePaths) => localMapFiles.follow(filePaths))
+
+        const activeGameManager = container.resolve(ActiveGameManager)
+        const demoMapFollower = new DemoMapFollower({
+          copy: filePath => demoMapCopies.copy(filePath, p => localMapFiles.read(p)),
+          keepCopies: hashes => demoMapCopies.keep(hashes),
+          compare: async (before, after) => {
+            const reader = new WorkerMapFileReader()
+            try {
+              return await reader.compare(
+                demoMapCopies.getPath(before.hash, before.format),
+                demoMapCopies.getPath(after.hash, after.format),
+              )
+            } finally {
+              await reader.close()
+            }
+          },
+          watch: (filePath, onChanged) => watchFile(filePath, onChanged, logger),
+          onChanged: (gameId, change) => activeGameManager.sendSandboxMapChanged(gameId, change),
+          logger,
+        })
+        activeGameManager.on('gameStatus', ({ id, state }) => {
+          const mapFile = state === 'playing' ? activeGameManager.getLocalMapFile(id) : undefined
+          if (mapFile) {
+            demoMapFollower.start(id, mapFile)
+          } else {
+            demoMapFollower.stop(id)
+          }
+        })
         // Files in the indexed folders, or ones read from anywhere else on this PC
         const findPathByHash = async (hash: string) =>
           (await library.findPathByHash(hash)) ?? localMapFiles.findPathByHash(hash)

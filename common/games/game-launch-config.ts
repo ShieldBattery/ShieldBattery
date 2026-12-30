@@ -7,6 +7,7 @@ import { SandboxCheat } from '../sandbox/sandbox-cheats'
 import { SbUser } from '../users/sb-user'
 import { SbUserId } from '../users/sb-user-id'
 import { GameType } from './game-type'
+import { SandboxCarriedOver } from './sandbox-restart'
 
 /** A matchmaking player's standing in the match's mode, as shown on the game's loading screen. */
 export interface GamePlayerRank {
@@ -96,6 +97,8 @@ export interface SandboxOptions {
    * A computer left out plays with its AI.
    */
   computersWithoutAi?: number[]
+  /** What the sandbox game this one takes the place of handed over. */
+  carriedOver?: SandboxCarriedOver
 }
 
 export interface GameSetup {
@@ -217,4 +220,9 @@ export interface GameLaunchConfig {
    * `zh-Hans`), so the game client renders its own UI in the same language.
    */
   language: string
+  /**
+   * Whether the game's window opens behind the one in front, without taking focus, the keyboard or
+   * the mouse from it. It can't in exclusive fullscreen.
+   */
+  openBehind?: boolean
 }

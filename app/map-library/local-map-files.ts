@@ -1,14 +1,12 @@
-import { FSWatcher, watch } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import path from 'node:path'
 import { timeoutPromise } from '../../common/async/timeout-promise'
 import { getErrorStack } from '../../common/errors'
 import { LocalMapDetails, LocalMapFileRead } from '../../common/map-library'
 import { MapExtension, MAX_MAP_FILE_SIZE_BYTES } from '../../common/maps'
+import { watchFile } from './file-watch'
 import { isMapFilename } from './map-folders'
 
-/** How long a followed file has to be left alone after a change before it's reported. */
-const CHANGE_DEBOUNCE_MS = 500
 /** How often a file that couldn't be opened is tried again (an editor may still be saving it). */
 const READ_ATTEMPTS = 3
 const READ_RETRY_DELAY_MS = 300
@@ -69,7 +67,14 @@ export class LocalMapFiles {
     }
     for (const filePath of filePaths) {
       if (!this.followed.has(filePath)) {
-        this.followed.set(filePath, this.watchFile(filePath))
+        this.followed.set(
+          filePath,
+          watchFile(
+            filePath,
+            () => this.options.onFollowedFileChanged(filePath),
+            this.options.logger,
+          ),
+        )
       }
     }
   }
@@ -125,52 +130,6 @@ export class LocalMapFiles {
       }
     } finally {
       await reader.close()
-    }
-  }
-
-  /**
-   * Watches the file's folder rather than the file, since editors may save by writing a new file and
-   * renaming it over the old one. Returns a function that stops watching.
-   */
-  private watchFile(filePath: string): () => void {
-    const fileName = path.basename(filePath).toLowerCase()
-    let timer: NodeJS.Timeout | undefined
-    let watcher: FSWatcher | undefined
-
-    const onChange = () => {
-      clearTimeout(timer)
-      timer = setTimeout(() => this.options.onFollowedFileChanged(filePath), CHANGE_DEBOUNCE_MS)
-    }
-    const stopWatching = () => {
-      watcher?.close()
-      watcher = undefined
-    }
-
-    try {
-      watcher = watch(path.dirname(filePath), (_event, changed) => {
-        if (!watcher) {
-          return
-        }
-        if (!changed || path.isAbsolute(changed)) {
-          // The folder itself was deleted or replaced. Windows would keep reporting that endlessly.
-          stopWatching()
-          onChange()
-        } else if (changed.toLowerCase() === fileName) {
-          onChange()
-        }
-      })
-      watcher.on('error', err => {
-        this.options.logger.warning(`Error watching '${filePath}': ${getErrorStack(err)}`)
-        stopWatching()
-        onChange()
-      })
-    } catch (err) {
-      this.options.logger.warning(`Couldn't watch '${filePath}': ${getErrorStack(err)}`)
-    }
-
-    return () => {
-      clearTimeout(timer)
-      stopWatching()
     }
   }
 }

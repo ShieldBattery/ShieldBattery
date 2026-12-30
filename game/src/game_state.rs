@@ -123,6 +123,8 @@ pub enum GameStateMessage {
     GameThread(GameThreadMessage),
     CleanupQuit,
     QuitIfNotStarted,
+    /// The map file a sandbox game runs on was saved with changes.
+    SandboxMapChanged(crate::app_messages::SandboxMapChanged),
     /// Debug/verification control surface command (see `crate::debug_control`); absent from
     /// release builds.
     #[cfg(debug_assertions)]
@@ -183,7 +185,12 @@ quick_error! {
 impl GameState {
     fn set_settings(&mut self, settings: &Settings) {
         if let InitState::WaitingForInput(ref mut state) = self.init_state {
-            forge::init(&settings.local, &settings.scr, settings.monitor_bounds);
+            forge::init(
+                &settings.local,
+                &settings.scr,
+                settings.monitor_bounds,
+                settings.open_behind,
+            );
             crate::replay_name::set_template(settings.replay_name_template.clone());
             if let Some(target) = settings
                 .local
@@ -999,6 +1006,9 @@ impl GameState {
                 };
                 tokio::spawn(task);
             }
+            SandboxMapChanged(changed) => {
+                crate::bw_scr::sandbox_map_file_changed(changed);
+            }
             QuitIfNotStarted => {
                 if !get_bw().has_game_started() {
                     debug!("Exiting since game has not started");
@@ -1234,6 +1244,11 @@ impl GameState {
             }
             SettingsChanged(changed) => {
                 return app_socket::send_message(&self.ws_send, "/game/settingsChanged", changed)
+                    .map(|_| ())
+                    .boxed();
+            }
+            SandboxRestart(restart) => {
+                return app_socket::send_message(&self.ws_send, "/game/sandboxRestart", restart)
                     .map(|_| ())
                     .boxed();
             }

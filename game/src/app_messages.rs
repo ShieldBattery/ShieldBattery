@@ -35,6 +35,10 @@ pub struct Settings {
     /// overlay in English.
     #[serde(default)]
     pub language: Option<String>,
+    /// Whether the game's window opens behind the one in front, without taking focus, the keyboard
+    /// or the mouse from it.
+    #[serde(default)]
+    pub open_behind: bool,
 }
 
 /// Fully-resolved custom team-color scheme, as sent by the app. Colors are `#RRGGBB` strings; the
@@ -579,6 +583,81 @@ pub struct SandboxOptions {
     /// otherwise behave like an idle player's.
     #[serde(default)]
     pub computers_without_ai: Vec<u32>,
+    /// What the game goes on from, when it takes the place of one that asked to be started again
+    /// (see [`SandboxRestart`]).
+    pub carried_over: Option<CarriedOver>,
+}
+
+/// Payload of `/game/sandboxRestart`: a sandbox game asks to be started again on its map file, which
+/// changed in ways a running game can't take on, played as it is being played now.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxRestart {
+    pub slots: Vec<PlayedSlot>,
+    /// The names of the cheats that are on (see [`SandboxOptions::cheats`]).
+    pub cheats: Vec<&'static str>,
+    /// Whether the game's window is in front, as the new game's is then to be.
+    pub in_front: bool,
+    /// What the app hands to the new game as it is (see [`SandboxOptions::carried_over`]).
+    pub carried_over: CarriedOver,
+}
+
+/// How a player in one of the setup's slots is played, whatever of it was left to chance.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayedSlot {
+    /// The index into [`GameSetupInfo::slots`].
+    pub slot: u32,
+    pub race: AssignedRace,
+    /// The player slot (0-7) the map placed the start location they started at for.
+    pub start_location: Option<u32>,
+}
+
+/// What one sandbox game hands to the one started in its place.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CarriedOver {
+    /// The speed the game runs at, in quarters of the normal one.
+    pub speed: u32,
+    pub paused: bool,
+    /// The map pixel at the top left of the view.
+    pub view: [u32; 2],
+}
+
+/// What a save of the map file changed, while a sandbox game runs on it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxMapChanged {
+    /// Whether the file differs from what the game has in more than the units it places, which takes
+    /// starting the game again. `false` once a save takes that back.
+    pub needs_restart: bool,
+    /// What the running game is to change. Left out when it has to be started again, which brings
+    /// the units with it.
+    pub units: Option<MapUnitChanges>,
+}
+
+/// What a save of the map file changed about the units it places, while a sandbox game runs on it. A
+/// unit changed or moved is in both lists, as it was and as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MapUnitChanges {
+    pub removed_units: Vec<PlacedUnit>,
+    pub added_units: Vec<PlacedUnit>,
+}
+
+/// A unit a map file places. What it leaves to the game is `None`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlacedUnit {
+    pub unit_id: u16,
+    pub x: u16,
+    pub y: u16,
+    pub owner: Option<u8>,
+    pub hp_percent: Option<u8>,
+    pub shield_percent: Option<u8>,
+    pub energy_percent: Option<u8>,
+    pub resource_amount: Option<u32>,
+    pub invincible: bool,
 }
 
 /// The start location picked for one player of a sandbox game.
@@ -1053,6 +1132,7 @@ mod tests {
             "resources": 5000,
             "cheats": ["revealMap", "fastBuild", "summonDragons"],
             "computersWithoutAi": [2],
+            "carriedOver": { "speed": 8, "paused": true, "view": [640, 32] },
         }))
         .expect("valid sandbox options");
         assert_eq!(
@@ -1072,6 +1152,14 @@ mod tests {
         // A cheat this build doesn't know is kept by name, for the game to skip.
         assert_eq!(options.cheats, ["revealMap", "fastBuild", "summonDragons"]);
         assert_eq!(options.computers_without_ai, [2]);
+        assert_eq!(
+            options.carried_over,
+            Some(CarriedOver {
+                speed: 8,
+                paused: true,
+                view: [640, 32],
+            })
+        );
     }
 
     #[test]
@@ -1082,6 +1170,7 @@ mod tests {
         assert_eq!(options.resources, None);
         assert!(options.cheats.is_empty());
         assert!(options.computers_without_ai.is_empty());
+        assert_eq!(options.carried_over, None);
     }
 
     #[test]
