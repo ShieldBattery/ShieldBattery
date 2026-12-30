@@ -234,21 +234,33 @@ async fn load_family_uploads(ctx: &Context<'_>, id: Uuid) -> Result<Arc<FamilyUp
         .unwrap_or_default())
 }
 
-/// Which of `ids` (unlisted files) are in the viewer's library.
-async fn in_viewer_library(
+/// Which of `ids` (unlisted files of the family) the viewer can see for having them: their own
+/// versions, whether or not they keep them in their library, and any file in their library.
+async fn viewer_unlisted_files(
     ctx: &Context<'_>,
     viewer: &CurrentUser,
-    ids: impl Iterator<Item = SbMapId>,
+    family_id: Uuid,
+    ids: Vec<SbMapId>,
 ) -> Result<HashSet<SbMapId>> {
+    if ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let mut visible: HashSet<SbMapId> = load_family_uploads(ctx, family_id)
+        .await?
+        .versions_of(viewer.id)
+        .filter(|id| ids.contains(id))
+        .collect();
     let flags = ctx
         .data::<DataLoader<ViewerMapFlagsLoader>>()?
-        .load_many(ids.map(|id| (viewer.id, id)))
+        .load_many(ids.into_iter().map(|id| (viewer.id, id)))
         .await?;
-    Ok(flags
-        .into_iter()
-        .filter(|(_, flags)| flags.in_library)
-        .map(|((_, id), _)| id)
-        .collect())
+    visible.extend(
+        flags
+            .into_iter()
+            .filter(|(_, flags)| flags.in_library)
+            .map(|((_, id), _)| id),
+    );
+    Ok(visible)
 }
 
 pub struct MapFamily(pub MapFamilyRow);
@@ -327,7 +339,7 @@ impl MapFamily {
         let Some(viewer) = ctx.data::<Option<CurrentUser>>()? else {
             return Ok(None);
         };
-        Ok(in_viewer_library(ctx, viewer, [id].into_iter())
+        Ok(viewer_unlisted_files(ctx, viewer, self.0.id, vec![id])
             .await?
             .contains(&id)
             .then_some(map))
@@ -346,19 +358,22 @@ impl MapFamily {
 
     /// The map's files that the viewer can see, the current file first, then the most played, then
     /// the newest. Users who can manage maps see every file; everyone else sees the listed files,
-    /// the current file, and the unlisted files in their own library.
+    /// the current file, the versions they were the first to upload, and the unlisted files in their
+    /// own library.
     async fn files(&self, ctx: &Context<'_>) -> Result<Vec<SbMap>> {
         let files = load_family_files(ctx, self.0.id).await?;
         let staff = is_staff(ctx).await;
         let own: HashSet<SbMapId> = match ctx.data::<Option<CurrentUser>>()? {
             Some(viewer) if !staff => {
-                in_viewer_library(
+                viewer_unlisted_files(
                     ctx,
                     viewer,
+                    self.0.id,
                     files
                         .iter()
                         .filter(|f| !f.listed && f.id != self.0.current_map_id)
-                        .map(|f| f.id),
+                        .map(|f| f.id)
+                        .collect(),
                 )
                 .await?
             }

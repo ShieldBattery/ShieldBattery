@@ -1125,7 +1125,8 @@ type MapFamily {
 	"""
 	The map's files that the viewer can see, the current file first, then the most played, then
 	the newest. Users who can manage maps see every file; everyone else sees the listed files,
-	the current file, and the unlisted files in their own library.
+	the current file, the versions they were the first to upload, and the unlisted files in their
+	own library.
 	"""
 	files: [SbMap!]!
 	"""
