@@ -3093,6 +3093,7 @@ export type MapPage_ActionsFragmentFragment = {
   listed: boolean
   isFavorited: boolean
   inLibrary: boolean
+  file: { id: string }
   publisher: { id: Types.SbUserId } | null
   moderation?: {
     id: string
@@ -7079,6 +7080,14 @@ export const MapPage_ActionsFragmentFragmentDoc = {
           { kind: 'Field', name: { kind: 'Name', value: 'listed' } },
           { kind: 'Field', name: { kind: 'Name', value: 'isFavorited' } },
           { kind: 'Field', name: { kind: 'Name', value: 'inLibrary' } },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'file' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
+            },
+          },
           {
             kind: 'Field',
             name: { kind: 'Name', value: 'publisher' },
@@ -21475,6 +21484,14 @@ export const MapPageFileDocument = {
           { kind: 'Field', name: { kind: 'Name', value: 'listed' } },
           { kind: 'Field', name: { kind: 'Name', value: 'isFavorited' } },
           { kind: 'Field', name: { kind: 'Name', value: 'inLibrary' } },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'file' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
+            },
+          },
           {
             kind: 'Field',
             name: { kind: 'Name', value: 'publisher' },

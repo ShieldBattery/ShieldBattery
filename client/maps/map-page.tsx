@@ -68,6 +68,7 @@ import {
   removeFromMyMaps,
   updateMap,
 } from './action-creators'
+import { useIsKnownSave } from './known-map-saves'
 import { AddToCollectionButton } from './map-add-to-collection'
 import { MapByline } from './map-byline'
 import { catalogSearchForTag } from './map-catalog-params'
@@ -75,6 +76,7 @@ import { DescriptionForm, NameForm } from './map-edit-forms'
 import { correctedMapPageUrl, SelectedFileState, urlForMapFile } from './map-family-files'
 import { useToggleMapFavorite } from './map-favorites'
 import { featuredChipText } from './map-feature-weeks'
+import { mapFileIdToHash } from './map-file-hash'
 import { useMapHostAction } from './map-host-action'
 import { MapFileImage } from './map-image'
 import { useCopyMapLink } from './map-link'
@@ -120,6 +122,7 @@ import { MapReportBar } from './map-report-bar'
 import { TagChip, TagLink } from './map-tag-chip'
 import { mapTagLabel } from './map-tags'
 import { useUnpublishMap } from './map-unpublish'
+import { useAddMapToLibrary } from './map-uploads'
 import { MapVersionSuggestion } from './map-version-suggestion'
 
 const MapPageFamilyQuery = graphql(/* GraphQL */ `
@@ -927,6 +930,9 @@ const MapPage_ActionsFragment = graphql(/* GraphQL */ `
     listed
     isFavorited
     inLibrary
+    file {
+      id
+    }
     publisher {
       id
     }
@@ -1097,6 +1103,8 @@ function MapActions({
   const canManageMaps = useHasAnyPermission('manageMaps')
   const canChangeOwnMaps = useCanChangeOwnMaps()
   const { isLobbyHost, play } = useMapHostAction()
+  const isOnThisPc = useIsKnownSave(mapFileIdToHash(map.file.id))
+  const addToLibrary = useAddMapToLibrary()
 
   const [toggleFavorite, favoritePending] = useToggleMapFavorite()
   const unpublish = useUnpublishMap()
@@ -1422,6 +1430,23 @@ function MapActions({
             },
           ),
         ),
+    })
+  } else if (selfUser && (isOnThisPc || family.viewerVersionIds.includes(map.id))) {
+    // Only for the viewer's own files: they star other maps, or add them to a collection
+    editItems.push({
+      icon: 'library_add',
+      text:
+        family.fileCount > 1
+          ? t('maps.page.addVersionToMyMaps', 'Add this version to Your maps')
+          : t('maps.page.addToMyMaps', 'Add to Your maps'),
+      onClick: () => {
+        addToLibrary(map.id)
+          .then(() => {
+            snackbarController.showSnackbar(t('maps.page.addedToMyMaps', 'Added to Your maps'))
+            onChanged()
+          })
+          .catch(() => showError(t('maps.page.addToMyMapsError', "Couldn't add to Your maps")))
+      },
     })
   }
   const menuItems = [...editItems, ...removeItems, ...reportItems]

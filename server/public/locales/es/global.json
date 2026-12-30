@@ -2681,7 +2681,11 @@
       "uploadFile": "Subir archivo"
     },
     "page": {
+      "addedToMyMaps": "Añadido a Tus mapas",
+      "addToMyMaps": "Añadir a Tus mapas",
+      "addToMyMapsError": "No se pudo añadir a Tus mapas",
       "addToSuggestedMap": "Añadir a ese mapa",
+      "addVersionToMyMaps": "Añadir esta versión a Tus mapas",
       "allGames": "Todas las partidas",
       "allSeasons": "Todas las temporadas",
       "bases": "Bases",

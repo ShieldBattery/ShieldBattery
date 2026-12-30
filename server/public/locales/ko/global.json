@@ -2569,7 +2569,11 @@
       "uploadFile": "파일 업로드"
     },
     "page": {
+      "addedToMyMaps": "내 맵에 추가됨",
+      "addToMyMaps": "내 맵에 추가",
+      "addToMyMapsError": "내 맵에 추가할 수 없습니다",
       "addToSuggestedMap": "그 맵에 추가",
+      "addVersionToMyMaps": "내 맵에 이 버전 추가",
       "allGames": "모든 게임",
       "allSeasons": "모든 시즌",
       "bases": "기지",

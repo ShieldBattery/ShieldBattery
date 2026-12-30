@@ -2737,7 +2737,11 @@
       "uploadFile": "Загрузить файл"
     },
     "page": {
+      "addedToMyMaps": "Добавлено в «Мои карты»",
+      "addToMyMaps": "Добавить в «Мои карты»",
+      "addToMyMapsError": "Не удалось добавить в «Мои карты»",
       "addToSuggestedMap": "Добавить к этой карте",
+      "addVersionToMyMaps": "Добавить эту версию в «Мои карты»",
       "allGames": "Все игры",
       "allSeasons": "Все сезоны",
       "bases": "Базы",

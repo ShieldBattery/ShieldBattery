@@ -3,7 +3,7 @@ import { atom, useSetAtom, useStore } from 'jotai'
 import { nanoid } from 'nanoid'
 import { useTranslation } from 'react-i18next'
 import { ReadonlyDeep } from 'type-fest'
-import { Client, useClient } from 'urql'
+import { Client, useClient, useMutation } from 'urql'
 import { timeoutPromise } from '../../common/async/timeout-promise'
 import { MapCatalogTab, urlForMap, urlForMapCatalog } from '../../common/map-url'
 import { filterColorCodes, MapInfoJson, SbMapId } from '../../common/maps'
@@ -47,9 +47,7 @@ export interface PendingMapUpload {
 /** Uploads that haven't succeeded yet, oldest first. */
 export const pendingMapUploadsAtom = atom<ReadonlyArray<PendingMapUpload>>([])
 
-/**
- * Changes whenever an upload adds maps to the viewer's library, so lists of it know to reload.
- */
+/** Changes whenever maps are added to the viewer's library, so lists of it know to reload. */
 export const mapLibraryVersionAtom = atom(0)
 
 /** The extensions of map files that can be uploaded. */
@@ -93,6 +91,23 @@ async function addKnownMapToLibrary(client: Client, file: File): Promise<SbMapId
 
   const added = await client.mutation(MapUploadAddToLibraryMutation, { id: mapId }).toPromise()
   return added.error ? undefined : mapId
+}
+
+/**
+ * Returns a function that adds a map file the server has to the viewer's own maps. Rejects if it
+ * couldn't be added.
+ */
+export function useAddMapToLibrary(): (mapId: SbMapId) => Promise<void> {
+  const [, addToLibrary] = useMutation(MapUploadAddToLibraryMutation)
+  const setLibraryVersion = useSetAtom(mapLibraryVersionAtom)
+
+  return async mapId => {
+    const { error } = await addToLibrary({ id: mapId })
+    if (error) {
+      throw error
+    }
+    setLibraryVersion(v => v + 1)
+  }
 }
 
 export interface AddMapFileOptions {

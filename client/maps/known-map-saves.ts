@@ -56,6 +56,16 @@ export function useKnownSave(path: string): string | undefined {
   return saves?.[pathKey(path)] || undefined
 }
 
+/** Whether the save with this hash is one that a file on this PC is known by, for the current user. */
+export function useIsKnownSave(hash: string): boolean {
+  const [saves] = useUserLocalStorageValue<KnownSaves | undefined>(
+    STORAGE_KEY,
+    undefined,
+    validateKnownSaves,
+  )
+  return !!saves && Object.values(saves).includes(hash)
+}
+
 /** Notes that the server has the save of the file at `path` with this hash. */
 export function rememberKnownSave(userId: SbUserId, path: string, hash: string): void {
   const { [pathKey(path)]: previous, ...others } = loadKnownSaves(userId)

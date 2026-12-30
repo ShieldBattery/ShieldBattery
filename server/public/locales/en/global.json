@@ -2625,7 +2625,11 @@
       "uploadFile": "Upload file"
     },
     "page": {
+      "addedToMyMaps": "Added to Your maps",
+      "addToMyMaps": "Add to Your maps",
+      "addToMyMapsError": "Couldn't add to Your maps",
       "addToSuggestedMap": "Add to that map",
+      "addVersionToMyMaps": "Add this version to Your maps",
       "allGames": "All games",
       "allSeasons": "All seasons",
       "bases": "Bases",

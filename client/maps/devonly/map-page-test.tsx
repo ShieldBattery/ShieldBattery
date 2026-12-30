@@ -132,6 +132,11 @@ interface Scenario {
   maker?: ScenarioMaker
 }
 
+/** Real `MapFile` ids are base64, which the page decodes. */
+function mapFileId(mapId: string): string {
+  return btoa(`${mapId}-file`)
+}
+
 function weeklyActivity(id: SbMapId, games: (week: number) => [lobby: number, ranked: number]) {
   const monday = new Date(NOW)
   monday.setUTCHours(0, 0, 0, 0)
@@ -256,7 +261,7 @@ function makeMap({
       delistedBy: delisted ? { id: MODERATOR, name: 'modMercy' } : null,
     },
     file: {
-      id: `${id}-file`,
+      id: mapFileId(id),
       image256Url: image(256),
       image512Url: image(512),
       image1024Url: image(1024),
@@ -271,7 +276,7 @@ function makeMap({
       tileset: Tileset.Jungle,
       isEud: false,
       umsForces,
-      analysis: baseCount === null ? null : { id: `${id}-file`, baseCount },
+      analysis: baseCount === null ? null : { id: mapFileId(id), baseCount },
     },
   }
 }
@@ -655,7 +660,7 @@ function fixtureExchange(scenario: Scenario, viewer: ViewerId): Exchange {
                     games28d: 0,
                     gamesTotal: extra.gamesTotal,
                   },
-                  file: { id: `${extra.id}-file`, width: file.width, height: file.height },
+                  file: { id: mapFileId(extra.id), width: file.width, height: file.height },
                 })),
               ],
               stats,
