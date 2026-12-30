@@ -58,7 +58,7 @@ pub enum PublishBlock {
     EmailUnverified,
     /// The user published too many files recently.
     RateLimited,
-    /// The file isn't in the user's library.
+    /// The user wasn't the first to upload the file, and it isn't in their library.
     NotInLibrary,
     /// The file's name is empty once color codes are stripped.
     EmptyName,
@@ -89,7 +89,7 @@ impl PublishBlock {
             Self::Restricted => "you are currently restricted from publishing maps",
             Self::EmailUnverified => "you need to verify your email address to publish maps",
             Self::RateLimited => "you've published too many files recently, please try again later",
-            Self::NotInLibrary => "only files in your maps can be published",
+            Self::NotInLibrary => "only files you uploaded or have in your maps can be published",
             Self::EmptyName => "the file has no name",
             Self::StaffDelisted => "staff took this file out of the listings",
             Self::OthersVersion => "only the user who made this map's versions can publish them",
@@ -274,7 +274,8 @@ async fn load_file(conn: &mut PgConnection, file_id: SbMapId) -> Result<PublishF
 struct PublisherState {
     email_verified: bool,
     restricted: bool,
-    in_library: bool,
+    /// Whether the file is one of the user's versions (see [`is_own_version`]) or in their library.
+    has_file: bool,
     /// Whether the file is one of a map's versions that are someone else's to publish (see
     /// [`is_others_version`]).
     others_version: bool,
@@ -304,6 +305,7 @@ async fn load_publisher(
     file: &PublishFile,
 ) -> eyre::Result<PublisherState> {
     let others_version = is_others_version(conn, file, user).await?;
+    let own_version = is_own_version(conn, file, file_id, user).await?;
     let row = sqlx::query!(
         r#"
             SELECT
@@ -335,7 +337,7 @@ async fn load_publisher(
     Ok(PublisherState {
         email_verified: row.email_verified,
         restricted: row.restricted,
-        in_library: row.in_library,
+        has_file: own_version || row.in_library,
         others_version,
         recent_publishes: row.recent_publishes,
     })
@@ -371,7 +373,7 @@ fn block_reason(file: &PublishFile, publisher: Option<&PublisherState>) -> Optio
         Some(PublishBlock::Restricted)
     } else if !publisher.email_verified {
         Some(PublishBlock::EmailUnverified)
-    } else if !publisher.in_library {
+    } else if !publisher.has_file {
         Some(PublishBlock::NotInLibrary)
     } else if file.delisted_kind.as_deref() == Some("staff") {
         Some(PublishBlock::StaffDelisted)
@@ -1182,8 +1184,8 @@ async fn check_publisher_link(
 }
 
 /// Checks that `user` may add an unlisted `file` to `target` without publishing it. The owner of
-/// `target` may add any file in their library. While nobody owns it, a user who uploaded one of its
-/// versions may add files they were the first to upload.
+/// `target` may add their own versions and any file in their library. While nobody owns it, a user
+/// who uploaded one of its versions may add files they were the first to upload.
 ///
 /// Refused for a file of another map with listed files, or with versions that are someone else's
 /// (see [`is_others_version`]), and when the file's own map, which the move would merge away, has a
@@ -1197,7 +1199,9 @@ async fn check_unlisted_link(
 ) -> Result<(), PublishError> {
     check_not_restricted(tx, user).await?;
     if owners::owns(tx, target, user).await? {
-        if !is_in_library(tx, file_id, user).await? {
+        if !is_own_version(tx, file, file_id, user).await?
+            && !is_in_library(tx, file_id, user).await?
+        {
             return Err(PublishError::Blocked(PublishBlock::NotInLibrary));
         }
     } else if !owners::family_owners(tx, &[target]).await?.is_empty() {
@@ -1333,7 +1337,7 @@ mod tests {
     const ALLOWED: PublisherState = PublisherState {
         email_verified: true,
         restricted: false,
-        in_library: true,
+        has_file: true,
         others_version: false,
         recent_publishes: MAX_PUBLISHES_PER_DAY - 1,
     };
@@ -1362,7 +1366,7 @@ mod tests {
             ),
             (
                 PublisherState {
-                    in_library: false,
+                    has_file: false,
                     ..ALLOWED
                 },
                 PublishBlock::NotInLibrary,

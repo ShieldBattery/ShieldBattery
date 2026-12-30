@@ -75,17 +75,21 @@ const MapUploadAddToLibraryMutation = graphql(/* GraphQL */ `
   }
 `)
 
+/** The id of the map file with `hash`, or `undefined` if the server doesn't have it. */
+async function findMapWithHash(client: Client, hash: string): Promise<SbMapId | undefined> {
+  const { data } = await client
+    .query(MapUploadKnownMapQuery, { hashes: [hash] }, { requestPolicy: 'network-only' })
+    .toPromise()
+  return data?.mapsByHash[0]?.id as SbMapId | undefined
+}
+
 /**
  * Adds the map in `file` to the viewer's library without uploading the file, if the server already
  * has it. Returns the map's id, or `undefined` if the file has to be uploaded.
  */
 async function addKnownMapToLibrary(client: Client, file: File): Promise<SbMapId | undefined> {
-  const hash = await hashMapFile(file)
-  const known = await client
-    .query(MapUploadKnownMapQuery, { hashes: [hash] }, { requestPolicy: 'network-only' })
-    .toPromise()
-  const mapId = known.data?.mapsByHash[0]?.id as SbMapId | undefined
-  if (known.error || !mapId) {
+  const mapId = await findMapWithHash(client, await hashMapFile(file))
+  if (!mapId) {
     return undefined
   }
 
@@ -118,8 +122,11 @@ export interface AddMapFileOptions {
    * picked or dropped in the app knows its own.
    */
   path?: string
-  /** Whether the file starts a map of its own even if an earlier save of it has one. */
-  startsOwnMap?: boolean
+}
+
+/** The path of a file the user picked or dropped in the app, if it's on disk. */
+function pathOfFile(file: File): string | undefined {
+  return window.SHIELDBATTERY_ELECTRON_API?.webUtils.getPathForFile(file) || undefined
 }
 
 /**
@@ -137,10 +144,8 @@ export function useAddMapFileToLibrary(): (
   const selfUserId = useSelfUser()?.id
   const setLibraryVersion = useSetAtom(mapLibraryVersionAtom)
 
-  return async (file, { onProgress, path: givenPath, startsOwnMap } = {}) => {
-    // Files that aren't on disk (dragged out of an archive, for example) have no path
-    const path =
-      givenPath || window.SHIELDBATTERY_ELECTRON_API?.webUtils.getPathForFile(file) || undefined
+  return async (file, { onProgress, path: givenPath } = {}) => {
+    const path = givenPath || pathOfFile(file)
     // Failing to check is no reason not to upload, so any error here just means uploading
     const knownMapId = await addKnownMapToLibrary(client, file).catch(() => undefined)
     const uploaded = await new Promise<UploadedMap>((resolve, reject) => {
@@ -150,19 +155,71 @@ export function useAddMapFileToLibrary(): (
           ? loadMapAddedToLibrary(knownMapId, spec)
           : uploadMapFile(file, spec, {
               onProgress,
-              earlierSave:
-                path && selfUserId && !startsOwnMap ? getKnownSave(selfUserId, path) : undefined,
+              earlierSave: path && selfUserId ? getKnownSave(selfUserId, path) : undefined,
             }),
       )
     })
     if (path && selfUserId) {
-      if (!startsOwnMap && isNextSaveSeparate(selfUserId, path)) {
+      if (isNextSaveSeparate(selfUserId, path)) {
         rememberSeparateMap(selfUserId, uploaded.map.id)
       }
       rememberKnownSave(selfUserId, path, uploaded.map.hash)
     }
     setLibraryVersion(v => v + 1)
     return uploaded
+  }
+}
+
+export interface UploadMapVersionOptions {
+  /** Whether the file is put in the viewer's own maps too. */
+  addToLibrary: boolean
+  /** Called with the fraction of the file sent so far, if it's uploaded. */
+  onProgress?: (fraction: number) => void
+}
+
+/**
+ * Returns a function that gets the map in `file` onto the server, for adding it to another map as a
+ * version of it, and resolves to its id. Until it's added it's in a map of its own, even if an
+ * earlier save of the same file has one. Rejects with what went wrong, for
+ * {@link mapUploadErrorMessage}.
+ */
+export function useUploadMapVersion(): (
+  file: File,
+  options: UploadMapVersionOptions,
+) => Promise<SbMapId> {
+  const dispatch = useAppDispatch()
+  const client = useClient()
+  const selfUserId = useSelfUser()?.id
+  const addMapToLibrary = useAddMapToLibrary()
+  const setLibraryVersion = useSetAtom(mapLibraryVersionAtom)
+
+  return async (file, { addToLibrary, onProgress }) => {
+    const hash = await hashMapFile(file)
+    // Failing to check is no reason not to upload, so any error here just means uploading
+    let mapId = await findMapWithHash(client, hash).catch(() => undefined)
+    if (!mapId) {
+      const { map } = await new Promise<UploadedMap>((resolve, reject) => {
+        dispatch(
+          uploadMapFile(
+            file,
+            { onSuccess: resolve, onError: reject },
+            { onProgress, addToLibrary },
+          ),
+        )
+      })
+      mapId = map.id
+      if (addToLibrary) {
+        setLibraryVersion(v => v + 1)
+      }
+    } else if (addToLibrary) {
+      await addMapToLibrary(mapId)
+    }
+
+    const path = pathOfFile(file)
+    if (path && selfUserId) {
+      rememberKnownSave(selfUserId, path, hash)
+    }
+    return mapId
   }
 }
 

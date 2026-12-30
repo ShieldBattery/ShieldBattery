@@ -52,7 +52,12 @@ import {
   useRemoveMapOwner,
 } from './map-owner-actions'
 import { publishErrorText, publishGenericErrorText } from './map-publish'
-import { MAP_FILE_EXTENSIONS, uploadStatusText, useAddMapFileToLibrary } from './map-uploads'
+import {
+  MAP_FILE_EXTENSIONS,
+  uploadStatusText,
+  useAddMapToLibrary,
+  useUploadMapVersion,
+} from './map-uploads'
 
 /**
  * Requests results without suspending: the dialogs render their own loading states. Module-level
@@ -592,6 +597,21 @@ const AddFileUploadedQuery = graphql(/* GraphQL */ `
   }
 `)
 
+/** Which of the map's versions are in the viewer's own maps. */
+const AddFileTargetQuery = graphql(/* GraphQL */ `
+  query MapOwnerAddFileTarget($id: UUID!) {
+    mapFamily(id: $id) {
+      family {
+        id
+        files {
+          id
+          inLibrary
+        }
+      }
+    }
+  }
+`)
+
 const AddFileLinkMutation = graphql(/* GraphQL */ `
   mutation MapOwnerAddFileLink($fileId: SbMapId!, $familyId: UUID!) {
     mapFileLink(fileId: $fileId, familyId: $familyId) {
@@ -744,7 +764,8 @@ export function MapOwnerAddFileDialog({
   const canManageMaps = useHasAnyPermission('manageMaps')
   const client = useClient()
   const snackbarController = useSnackbarController()
-  const addToLibrary = useAddMapFileToLibrary()
+  const uploadVersion = useUploadMapVersion()
+  const addToLibrary = useAddMapToLibrary()
   const [, link] = useMutation(AddFileLinkMutation)
   const [pageCursors, setPageCursors] = useState<Array<string | null>>([null])
   const [busy, setBusy] = useState<AddFileBusy>()
@@ -803,21 +824,37 @@ export function MapOwnerAddFileDialog({
     addFile(file).catch(() => fail(publishGenericErrorText(t)))
   }
 
+  /** Uploads `picked`, into the viewer's own maps only if the map it's for is there already. */
+  const uploadPicked = async (picked: File): Promise<SbMapId> => {
+    const { data, error } = await client
+      .query(AddFileTargetQuery, { id: familyId }, { requestPolicy: 'network-only' })
+      .toPromise()
+    if (error) {
+      throw error
+    }
+    return uploadVersion(picked, {
+      addToLibrary: !!data?.mapFamily?.family.files.some(f => f.inLibrary),
+      onProgress: progress => setBusy({ kind: 'uploading', progress }),
+    })
+  }
+
   const onUpload = (picked: File) => {
     setErrorMessage(undefined)
     setBusy({ kind: 'uploading' })
-    addToLibrary(picked, {
-      onProgress: progress => setBusy({ kind: 'uploading', progress }),
-      startsOwnMap: true,
-    })
+    uploadPicked(picked)
       .then(
-        async ({ map }) => {
+        async mapId => {
           setBusy({ kind: 'adding' })
           try {
             const { data } = await client
-              .query(AddFileUploadedQuery, { id: map.id }, { requestPolicy: 'network-only' })
+              .query(AddFileUploadedQuery, { id: mapId }, { requestPolicy: 'network-only' })
               .toPromise()
             if (data?.map) {
+              const { listed, family } = data.map
+              // A maker can only add someone else's unpublished file by having it in their own maps
+              if (role === 'maker' && !listed && !family.viewerVersionIds.includes(mapId)) {
+                await addToLibrary(mapId)
+              }
               await addFile(data.map)
             } else {
               fail(publishGenericErrorText(t))

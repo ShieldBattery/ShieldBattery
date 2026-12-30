@@ -1111,6 +1111,7 @@ function MapActions({
   const canChangeOwnMaps = useCanChangeOwnMaps()
   const { isLobbyHost, play } = useMapHostAction()
   const isOnThisPc = useIsKnownSave(mapFileIdToHash(map.file.id))
+  const isOwnVersion = family.viewerVersionIds.includes(map.id)
   const addToLibrary = useAddMapToLibrary()
 
   const [toggleFavorite, favoritePending] = useToggleMapFavorite()
@@ -1438,7 +1439,7 @@ function MapActions({
           ),
         ),
     })
-  } else if (selfUser && (isOnThisPc || family.viewerVersionIds.includes(map.id))) {
+  } else if (selfUser && (isOnThisPc || isOwnVersion)) {
     // Only for the viewer's own files: they star other maps, or add them to a collection
     editItems.push({
       icon: 'library_add',
@@ -1479,7 +1480,7 @@ function MapActions({
           onClick={() => play(map.id)}
         />
       )}
-      {!map.listed && selfUser && (map.inLibrary || canManageMaps) ? (
+      {!map.listed && selfUser && (map.inLibrary || isOwnVersion || canManageMaps) ? (
         <OutlinedButton
           label={t('maps.publish.button', 'Publish')}
           iconStart='public'

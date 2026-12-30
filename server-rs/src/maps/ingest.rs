@@ -240,14 +240,15 @@ impl MapIngester {
         .await
     }
 
-    /// Stores an uploaded map and adds it to the uploader's library. A file that's already stored
-    /// isn't parsed again. A new file joins the map of the same file's `earlier_save`, if the
-    /// uploader has one and it can (see [`join_earlier_save`]).
+    /// Stores an uploaded map and, if `add_to_library`, adds it to the uploader's library. A file
+    /// that's already stored isn't parsed again. A new file joins the map of the same file's
+    /// `earlier_save`, if the uploader has one and it can (see [`join_earlier_save`]).
     pub async fn upload(
         &self,
         bytes: Vec<u8>,
         extension: MapExtension,
         earlier_save: Option<MapHash>,
+        add_to_library: bool,
         uploaded_by: SbUserId,
     ) -> Result<SbMapId, MapIngestError> {
         let hash = MapHash(map_file_hash(extension, &bytes));
@@ -280,18 +281,20 @@ impl MapIngester {
             }
         };
 
-        sqlx::query!(
-            r#"
+        if add_to_library {
+            sqlx::query!(
+                r#"
                 INSERT INTO map_library (user_id, map_id, added_at)
                 VALUES ($1, $2, now())
                 ON CONFLICT (user_id, map_id) DO UPDATE SET added_at = now()
             "#,
-            uploaded_by as _,
-            map_id as _,
-        )
-        .execute(&self.db)
-        .await
-        .wrap_err("Failed to add map to library")?;
+                uploaded_by as _,
+                map_id as _,
+            )
+            .execute(&self.db)
+            .await
+            .wrap_err("Failed to add map to library")?;
+        }
 
         Ok(map_id)
     }

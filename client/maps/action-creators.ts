@@ -50,22 +50,27 @@ export interface UploadMapOptions {
    * unlisted version, if it can (see the `mapForNewSave` query).
    */
   earlierSave?: string
+  /** Whether the map is put in the current user's own maps. Defaults to true. */
+  addToLibrary?: boolean
   /** Called with the fraction of the file sent so far. */
   onProgress?: (fraction: number) => void
 }
 
 /**
- * Uploads a map file to the current user's own maps, returning the uploaded map along with the
- * info needed to display it.
+ * Uploads a map file, to the current user's own maps unless `addToLibrary` is false, returning the
+ * uploaded map along with the info needed to display it.
  */
 async function uploadMap(
   file: File,
-  { earlierSave, onProgress }: UploadMapOptions,
+  { earlierSave, addToLibrary = true, onProgress }: UploadMapOptions,
 ): Promise<UploadedMap> {
   const url = makeServerRsUrl(urlPath`/maps`)
   const { mapId } = await uploadFile<UploadMapResponse>(file, url, {
     maxFileSize: MAX_MAP_FILE_SIZE_BYTES,
-    fields: earlierSave ? { earlierSave } : undefined,
+    fields: {
+      ...(earlierSave ? { earlierSave } : {}),
+      ...(addToLibrary ? {} : { addToLibrary: 'false' }),
+    },
     onProgress,
   })
   return loadUploadedMap(mapId)

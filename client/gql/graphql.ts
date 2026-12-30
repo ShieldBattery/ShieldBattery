@@ -289,7 +289,7 @@ export enum MapPublishBlockedReason {
   EmailUnverified = 'EMAIL_UNVERIFIED',
   /** The file's name is empty once color codes are stripped. */
   EmptyName = 'EMPTY_NAME',
-  /** The file isn't in the user's library. */
+  /** The user wasn't the first to upload the file, and it isn't in their library. */
   NotInLibrary = 'NOT_IN_LIBRARY',
   /**
    * The file is in a map someone else owns, or, if nobody owns it, one that someone else uploaded
@@ -2807,6 +2807,16 @@ export type MapOwnerAddFileUploadedQuery = {
     file: { id: string; width: number; height: number } & {
       ' $fragmentRefs'?: { MapFileImage_FileFragmentFragment: MapFileImage_FileFragmentFragment }
     }
+  } | null
+}
+
+export type MapOwnerAddFileTargetQueryVariables = Exact<{
+  id: string
+}>
+
+export type MapOwnerAddFileTargetQuery = {
+  mapFamily: {
+    family: { id: string; files: Array<{ id: Types.SbMapId; inLibrary: boolean }> }
   } | null
 }
 
@@ -20259,6 +20269,68 @@ export const MapOwnerAddFileUploadedDocument = {
     },
   ],
 } as unknown as DocumentNode<MapOwnerAddFileUploadedQuery, MapOwnerAddFileUploadedQueryVariables>
+export const MapOwnerAddFileTargetDocument = {
+  kind: 'Document',
+  definitions: [
+    {
+      kind: 'OperationDefinition',
+      operation: 'query',
+      name: { kind: 'Name', value: 'MapOwnerAddFileTarget' },
+      variableDefinitions: [
+        {
+          kind: 'VariableDefinition',
+          variable: { kind: 'Variable', name: { kind: 'Name', value: 'id' } },
+          type: {
+            kind: 'NonNullType',
+            type: { kind: 'NamedType', name: { kind: 'Name', value: 'UUID' } },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: 'SelectionSet',
+        selections: [
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'mapFamily' },
+            arguments: [
+              {
+                kind: 'Argument',
+                name: { kind: 'Name', value: 'id' },
+                value: { kind: 'Variable', name: { kind: 'Name', value: 'id' } },
+              },
+            ],
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'family' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'files' },
+                        selectionSet: {
+                          kind: 'SelectionSet',
+                          selections: [
+                            { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                            { kind: 'Field', name: { kind: 'Name', value: 'inLibrary' } },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<MapOwnerAddFileTargetQuery, MapOwnerAddFileTargetQueryVariables>
 export const MapOwnerAddFileLinkDocument = {
   kind: 'Document',
   definitions: [

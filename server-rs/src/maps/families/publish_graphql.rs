@@ -556,13 +556,14 @@ impl MapPublishingMutation {
     /// merged into that map, so this is refused when it has a credit or an owner other than the
     /// current user.
     ///
-    /// A listed file can be moved by the user who published it, while it's the only file of its map,
-    /// into one of the maps suggested for it (see `mapLinkSuggestions`) or a map they own. An
-    /// unlisted file can be added by the map's owner if it's in their library, or, while nobody owns
-    /// the map, by a user who was the first to upload both this file and one of the map's versions
-    /// (see `MapFamily.canAddFiles`). It's refused if it shares its map with other files and any of
-    /// them is listed, or only others can publish them. Users who can manage maps can move any file
-    /// into any other map, as `mapFamilyMoveFile` would.
+    /// A listed file can be moved by the user who published it, while it's the only file of its
+    /// map, into one of the maps suggested for it (see `mapLinkSuggestions`) or a map they own. An
+    /// unlisted file can be added by the map's owner if they were the first to upload it or it's in
+    /// their library, or, while nobody owns the map, by a user who was the first to upload both
+    /// this file and one of the map's versions (see `MapFamily.canAddFiles`). It's refused if it
+    /// shares its map with other files and any of them is listed, or only others can publish them.
+    /// Users who can manage maps can move any file into any other map, as `mapFamilyMoveFile`
+    /// would.
     async fn map_file_link(
         &self,
         ctx: &Context<'_>,

@@ -213,14 +213,17 @@ struct MapUpload {
     extension: MapExtension,
     bytes: Vec<u8>,
     earlier_save: Option<MapHash>,
+    add_to_library: bool,
 }
 
 /// Reads the fields of an upload: `extension`, `file` and, if the file is a newer save of one that
-/// was uploaded before, `earlierSave` with that one's hash in hex.
+/// was uploaded before, `earlierSave` with that one's hash in hex. The map is added to the uploader's
+/// library unless `addToLibrary` is `false`.
 async fn read_upload(mut multipart: Multipart) -> Result<MapUpload, MapApiError> {
     let mut extension = None;
     let mut bytes = None;
     let mut earlier_save = None;
+    let mut add_to_library = true;
     while let Some(field) = multipart.next_field().await? {
         match field.name() {
             Some("extension") => {
@@ -249,6 +252,13 @@ async fn read_upload(mut multipart: Multipart) -> Result<MapUpload, MapApiError>
                         .ok_or(MapApiError::BadRequest("Invalid hash of the earlier save"))?,
                 );
             }
+            Some("addToLibrary") => {
+                add_to_library = match field.text().await?.trim() {
+                    "true" => true,
+                    "false" => false,
+                    _ => return Err(MapApiError::BadRequest("Invalid addToLibrary")),
+                };
+            }
             _ => {}
         }
     }
@@ -258,6 +268,7 @@ async fn read_upload(mut multipart: Multipart) -> Result<MapUpload, MapApiError>
             "A single map file must be provided",
         ))?,
         earlier_save,
+        add_to_library,
     })
 }
 
@@ -288,6 +299,7 @@ async fn upload_map(
                 upload.bytes,
                 upload.extension,
                 upload.earlier_save,
+                upload.add_to_library,
                 current_user.id,
             )
             .await
