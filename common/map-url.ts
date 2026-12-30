@@ -57,9 +57,14 @@ export const MAP_LOCAL_FILE_SEGMENT = 'file'
 /** The query param of a local map file's page that holds the file's absolute path. */
 export const MAP_LOCAL_FILE_PATH_PARAM = 'path'
 
-/** Returns the URL of the page of the map file at `filePath` on this PC. */
-export function urlForLocalMapFile(filePath: string): string {
-  return urlPath`/maps/${MapCatalogTab.Local}/${MAP_LOCAL_FILE_SEGMENT}?${MAP_LOCAL_FILE_PATH_PARAM}=${filePath}`
+/** Returns the URL of the page of the map file at `filePath` on this PC, or of its `subPage`. */
+export function urlForLocalMapFile(filePath: string, subPage?: MapPageSubPage.Demo): string {
+  const page = urlPath`/maps/${MapCatalogTab.Local}/${MAP_LOCAL_FILE_SEGMENT}`
+  return (
+    page +
+    (subPage ? urlPath`/${subPage}` : '') +
+    urlPath`?${MAP_LOCAL_FILE_PATH_PARAM}=${filePath}`
+  )
 }
 
 /**

@@ -1,4 +1,5 @@
-import { MapExtension } from './maps'
+import { ReadonlyDeep } from 'type-fest'
+import { MapExtension, MapForce, MapStartLocation } from './maps'
 
 /**
  * Types for the app's index of the map files in the user's map folders (the "On this PC" maps),
@@ -97,6 +98,11 @@ export interface LocalMapDetails extends LocalMapInfo {
   slots: number
   /** The player slots with Use Map Settings, whatever the map's kind is. */
   umsSlots: number
+  /** How the map groups its slots into forces with Use Map Settings (see `MapData.umsForces`). */
+  umsForces: ReadonlyDeep<MapForce[]>
+  /** Whether the map has UMS content (see `MapData.umsContent`). */
+  umsContent: boolean
+  startLocations: ReadonlyDeep<MapStartLocation[]>
 }
 
 /** A map file read by its path, which can be in any folder on this PC. */

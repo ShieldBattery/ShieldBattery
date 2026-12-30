@@ -18,6 +18,8 @@ import { RacePicker, RacePickerSize, StyledRaceIcon } from '../lobbies/race-pick
 import { SectionLabel } from '../lobbies/room/room-parts'
 import logger from '../logging/logger'
 import { getMapInfo } from '../maps/action-creators'
+import { LocalMapFileProblem } from '../maps/local-map-file-problem'
+import { useLocalMapFile } from '../maps/local-maps'
 import { isInDraftAtom } from '../matchmaking/draft-atoms'
 import { isMatchmakingAtom } from '../matchmaking/matchmaking-atoms'
 import { FilledButton, IconButton, OutlinedButton } from '../material/button'
@@ -28,6 +30,7 @@ import { FilterChip } from '../material/filter-chip'
 import { SegmentedButtonGroup } from '../material/segmented-button'
 import { Tooltip } from '../material/tooltip'
 import { push } from '../navigation/routing'
+import { RequestHandlingSpec } from '../network/abortable-thunk'
 import { LoadingDotsArea } from '../progress/dots'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
 import { healthChecked } from '../starcraft/health-checked'
@@ -43,15 +46,16 @@ import {
 import {
   confirmReplacingSandbox,
   SandboxComputer,
-  SandboxSetup,
+  startLocalSandboxGame,
   startSandboxGame,
 } from './action-creators'
+import { localDemoMap } from './local-demo-map'
 import {
+  fitChoices,
   rememberChoices,
   rememberedChoicesFor,
   RESOURCE_CHOICES,
   rulesOn,
-  SandboxChoices,
   setupFromChoices,
   teamsWith,
   useRememberedSetup,
@@ -701,6 +705,36 @@ export function SandboxPage({ mapId, backUrl, scrollParent }: SandboxPageProps) 
   )
 }
 
+export interface LocalSandboxPageProps extends Omit<SandboxPageProps, 'mapId'> {
+  /** The path of the map file on this PC that the sandbox game is played on. */
+  path: string
+}
+
+/**
+ * A {@link SandboxPage} for a map file on this PC, which nothing is sent to the server about. It
+ * shows new saves of the file as they're made, keeping the choices that are still possible.
+ */
+export function LocalSandboxPage({ path, backUrl, scrollParent }: LocalSandboxPageProps) {
+  const read = useLocalMapFile(path)
+  const selfUser = useSelfUser()
+
+  if (!read || !selfUser) {
+    return <LoadingDotsArea />
+  } else if (read.status !== 'read') {
+    return <LocalMapFileProblem status={read.status} />
+  }
+  return (
+    <SandboxSetupPage
+      key={path}
+      map={localDemoMap(read.file)}
+      localPath={path}
+      selfUser={selfUser}
+      backUrl={backUrl}
+      scrollParent={scrollParent}
+    />
+  )
+}
+
 /**
  * Returns the stage size for the scroll area `scrollParent`, the hint whose one-line width
  * `hintMeasure` shows (`null` without a hint) and the status bar `statusBar`, whose summary can
@@ -761,11 +795,15 @@ function useStageSize(
 
 function SandboxSetupPage({
   map,
+  localPath,
   selfUser,
   backUrl,
   scrollParent,
 }: {
+  /** The map, whose start locations and slots can change if it's a file on this PC. */
   map: ReadonlyDeep<MapInfoJson>
+  /** The path of the map's file, if it's one on this PC rather than a map of the server's. */
+  localPath?: string
   selfUser: { id: SbUserId; name: string }
   backUrl: string
   scrollParent: HTMLElement | null
@@ -792,16 +830,28 @@ function SandboxSetupPage({
   const hasUmsContent = map.kind === 'ums' || umsContent === true
 
   const [race, setRace] = useState(initial.race)
-  const [startLocation, setStartLocation] = useState(initial.startLocation)
-  const [computers, setComputers] = useState<ComputerEntry[]>(() =>
+  const [chosenStartLocation, setStartLocation] = useState(initial.startLocation)
+  const [chosenComputers, setComputers] = useState<ComputerEntry[]>(() =>
     initial.computers.map((computer, i) => ({ ...computer, id: i + 1 })),
   )
-  const [active, setActive] = useState<typeof YOU | number>(YOU)
+  const [chosenActive, setActive] = useState<typeof YOU | number>(YOU)
   const [teams, setTeams] = useState(initial.teams)
   const [chosenRules, setChosenRules] = useState(initial.rules)
-  const [umsPlayerId, setUmsPlayerId] = useState(initial.umsPlayerId)
+  const [chosenUmsPlayerId, setUmsPlayerId] = useState(initial.umsPlayerId)
   const [resources, setResources] = useState(initial.resources)
   const [cheats, setCheats] = useState(initial.cheats)
+  const choices = fitChoices(map, {
+    race,
+    startLocation: chosenStartLocation,
+    computers: chosenComputers,
+    teams,
+    rules: chosenRules,
+    umsPlayerId: chosenUmsPlayerId,
+    resources,
+    cheats,
+  })
+  const { startLocation, computers, umsPlayerId } = choices
+  const active = computers.some(c => c.id === chosenActive) ? chosenActive : YOU
   const [phase, setPhase] = useState<Phase>({ kind: 'ready' })
 
   const mounted = useRef(false)
@@ -873,36 +923,34 @@ function SandboxSetupPage({
     setPhase(failure ? { kind: 'failed', failure } : { kind: 'ready' })
   }
 
-  const launch = (setup: SandboxSetup) => {
+  const launch = () => {
     setPhase({ kind: 'starting' })
+    const spec: RequestHandlingSpec<void> = {
+      onSuccess: () => {
+        if (mounted.current) {
+          setPhase({ kind: 'ready' })
+        }
+      },
+      onError: onStartError,
+    }
     dispatch(
-      startSandboxGame(map, setup, {
-        onSuccess: () => {
-          if (mounted.current) {
-            setPhase({ kind: 'ready' })
-          }
-        },
-        onError: onStartError,
-      }),
+      localPath !== undefined
+        ? startLocalSandboxGame(
+            localPath,
+            // The file may have been saved since `map` was read
+            savedMap => setupFromChoices(savedMap, fitChoices(savedMap, choices)),
+            spec,
+          )
+        : startSandboxGame(map, setupFromChoices(map, choices), spec),
     )
   }
 
   const onStart = () =>
     healthChecked(() => {
-      const choices: SandboxChoices = {
-        race,
-        startLocation,
-        computers,
-        teams,
-        rules: chosenRules,
-        umsPlayerId,
-        resources,
-        cheats,
-      }
       dispatch(
         confirmReplacingSandbox(() => {
           storeRemembered(rememberChoices(map, choices))
-          launch(setupFromChoices(map, choices))
+          launch()
         }),
       )
     })()

@@ -328,6 +328,12 @@ interface IpcInvokeables {
   /** Reads the map file at `path`, which doesn't have to be in an indexed folder. */
   localMapsReadFile: (path: string) => Promise<LocalMapFileRead>
   /**
+   * Reads the map file at `path` and copies it to where a game with `GameSetup.isLocalMap` plays it
+   * from. Launching with the hash that was read plays exactly what was read. Only the last copy made
+   * is kept.
+   */
+  localMapsCopyForDemo: (path: string) => Promise<LocalMapFileRead>
+  /**
    * Lists the folders inside `parent` that hold indexed replays, or the watched folders themselves
    * when `parent` is omitted. A `parent` that no longer holds any replays resolves to its nearest
    * ancestor that does (see `ReplayLibraryFolderListing.folder`).

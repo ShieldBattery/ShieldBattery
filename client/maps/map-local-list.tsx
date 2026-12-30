@@ -488,6 +488,7 @@ function LocalMapPage({
           queuePositions={file.hash ? pick?.queuePositionsByHash?.get(file.hash) : undefined}
           disabled={!!pick?.disabled}
           folderLabel={spansFolders ? labelMapFolderPath(file.folder, rootLabels) : undefined}
+          canDemo={!pick}
           onActivate={() => choose(file)}
         />
       ))}

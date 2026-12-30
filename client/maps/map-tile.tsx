@@ -510,7 +510,7 @@ export function MapTile({
       ) : (
         <>
           <TileLink href={urlForMapFile(map.family, map.id)}>{contents}</TileLink>
-          <MapTileDemoButton mapId={map.id} aboveChips={poolTypes.length > 0} />
+          <MapTileDemoButton target={{ mapId: map.id }} aboveChips={poolTypes.length > 0} />
         </>
       )}
       {onRemovedFromLibrary ? (
@@ -830,6 +830,7 @@ export function LocalMapTile({
   queuePositions,
   disabled = false,
   folderLabel,
+  canDemo = false,
   onActivate,
 }: {
   file: LocalMapFile
@@ -842,6 +843,8 @@ export function LocalMapTile({
   disabled?: boolean
   /** Where the file is, for listings that span folders. */
   folderLabel?: string
+  /** Whether the tile offers to try the map out. */
+  canDemo?: boolean
   onActivate: () => void
 }) {
   const { t } = useTranslation()
@@ -931,6 +934,9 @@ export function LocalMapTile({
           {signal}
         </Text>
       </TilePickButton>
+      {canDemo && readable ? (
+        <MapTileDemoButton target={{ path: file.path }} aboveChips={!!queuePositions?.length} />
+      ) : null}
     </Root>
   )
 }

@@ -1,8 +1,9 @@
 import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
+import { ReadonlyDeep } from 'type-fest'
 import { getErrorStack } from '../../common/errors'
-import { SbMapId } from '../../common/maps'
+import { MapInfoJson, SbMapId } from '../../common/maps'
 import { RaceChar } from '../../common/races'
 import { ALL_SANDBOX_CHEATS, SandboxCheat } from '../../common/sandbox/sandbox-cheats'
 import { RacePicker } from '../lobbies/race-picker'
@@ -64,29 +65,20 @@ function OptionRow({ label, children }: { label: string; children: React.ReactNo
  * The options most often changed about how a map is tried out. Each is stored as it's changed, so
  * the next game started without asking has it.
  */
-export function DemoOptions({ mapId, isUms }: { mapId: SbMapId; isUms: boolean }) {
+export function DemoOptions({
+  map,
+  isUms,
+}: {
+  /** The map, once it has loaded. */
+  map?: ReadonlyDeep<MapInfoJson>
+  isUms: boolean
+}) {
   const { t } = useTranslation()
-  const dispatch = useAppDispatch()
-  const map = useAppSelector(s => s.maps.byId.get(mapId))
   const [remembered, storeRemembered] = useRememberedSetup()
   // One turned off stays listed, to be turned back on
   const [listedCheats] = useState(() =>
     ALL_SANDBOX_CHEATS.filter(c => COMMON_CHEATS.includes(c) || remembered.cheats.includes(c)),
   )
-
-  useEffect(() => {
-    const controller = new AbortController()
-    dispatch(
-      getMapInfo(mapId, {
-        signal: controller.signal,
-        onSuccess: () => {},
-        onError: err => {
-          logger.error(`Error loading map [${mapId}] for its options: ${getErrorStack(err)}`)
-        },
-      }),
-    )
-    return () => controller.abort()
-  }, [mapId, dispatch])
 
   // Until the map has loaded, only its kind says whether it has settings of its own.
   const melee = map
@@ -169,4 +161,26 @@ export function DemoOptions({ mapId, isUms }: { mapId: SbMapId; isUms: boolean }
       </OptionRow>
     </Root>
   )
+}
+
+/** The {@link DemoOptions} of one of the server's maps, which they load. */
+export function ServerMapDemoOptions({ mapId, isUms }: { mapId: SbMapId; isUms: boolean }) {
+  const dispatch = useAppDispatch()
+  const map = useAppSelector(s => s.maps.byId.get(mapId))
+
+  useEffect(() => {
+    const controller = new AbortController()
+    dispatch(
+      getMapInfo(mapId, {
+        signal: controller.signal,
+        onSuccess: () => {},
+        onError: err => {
+          logger.error(`Error loading map [${mapId}] for its options: ${getErrorStack(err)}`)
+        },
+      }),
+    )
+    return () => controller.abort()
+  }, [mapId, dispatch])
+
+  return <DemoOptions map={map} isUms={isUms} />
 }

@@ -2,7 +2,7 @@ import { type MapLimitOptions, type MapSummary, summarizeMapJson } from '@shield
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { LocalMapDetails, LocalMapInfo, LocalMapKind } from '../../common/map-library'
-import { MAX_MAP_FILE_SIZE_BYTES } from '../../common/maps'
+import { MapForce, MapForcePlayerRace, MAX_MAP_FILE_SIZE_BYTES } from '../../common/maps'
 
 /**
  * Reading a local map file's facts, and ShieldBattery's rules for them (whether it's a melee or UMS
@@ -130,6 +130,43 @@ function countPlayerSlots(summary: MapSummary): { playersMelee: number; playersU
   return { playersMelee, playersUms }
 }
 
+/**
+ * The lobby race for a slot's `SIDE` value. Values that aren't a race a lobby can offer are treated
+ * as Terran, the race the game falls back to.
+ */
+function lobbyRace(race: number): MapForcePlayerRace {
+  switch (race) {
+    case 0:
+      return 'z'
+    case 2:
+      return 'p'
+    case ANY_RACE:
+      return 'any'
+    default:
+      return 't'
+  }
+}
+
+/** How the map groups its active slots into forces with Use Map Settings. */
+function umsForces(summary: MapSummary): MapForce[] {
+  return summary.forces
+    .map((force, index) => ({
+      name: filterColorCodes(force.name ?? ''),
+      teamId: index + 1,
+      players: summary.players.flatMap((slot, id) =>
+        slot.controller >= 1 && slot.controller <= 7 && slot.force === index
+          ? {
+              id,
+              race: lobbyRace(slot.race),
+              typeId: slot.controller,
+              computer: slot.controller !== HUMAN_CONTROLLER,
+            }
+          : [],
+      ),
+    }))
+    .filter(force => force.players.length > 0)
+}
+
 /** Applies ShieldBattery's rules to a map's facts. */
 export function toLocalMapInfo(summary: MapSummary): LocalMapInfo {
   const { playersMelee, playersUms } = countPlayerSlots(summary)
@@ -153,7 +190,7 @@ export function toLocalMapInfo(summary: MapSummary): LocalMapInfo {
   }
 }
 
-/** Applies ShieldBattery's rules to a map's facts, with what only showing or hosting it takes. */
+/** Applies ShieldBattery's rules to a map's facts, with what only showing or playing it takes. */
 export function toLocalMapDetails(summary: MapSummary): LocalMapDetails {
   const { playersMelee, playersUms } = countPlayerSlots(summary)
   return {
@@ -161,6 +198,9 @@ export function toLocalMapDetails(summary: MapSummary): LocalMapDetails {
     description: filterColorCodes(summary.description ?? ''),
     slots: playersMelee,
     umsSlots: playersUms,
+    umsForces: umsForces(summary),
+    umsContent: hasUmsContent(summary),
+    startLocations: summary.playerStartLocations,
   }
 }
 

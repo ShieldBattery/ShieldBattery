@@ -48,6 +48,7 @@ import {
 import { SbUserId } from '../../common/users/sb-user-id'
 import { gameLogBaseName } from '../log-paths'
 import log from '../logger'
+import { DemoMapCopies } from '../map-library/demo-map-copies'
 import { applyLaunchOverridesToSettings, startsInSd } from '../scr-launch-overrides'
 import { LocalSettingsManager, ScrSettingsManager } from '../settings'
 import { isRunningUnderWine } from '../wine'
@@ -306,6 +307,7 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
 
   constructor(
     private mapStore: MapStore,
+    private demoMapCopies: DemoMapCopies,
     private localSettings: LocalSettingsManager,
     private scrSettings: ScrSettingsManager,
   ) {
@@ -740,7 +742,10 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     const { map } = config.setup
     config.setup.mapPath = isReplayMapInfo(map)
       ? map.path
-      : this.mapStore.getPath(map.hash, map.mapData.format)
+      : (config.setup.isLocalMap ? this.demoMapCopies : this.mapStore).getPath(
+          map.hash,
+          map.mapData.format,
+        )
 
     const local = await this.localSettings.get()
     // The stored settings should already have every field populated (via the defaults/migration

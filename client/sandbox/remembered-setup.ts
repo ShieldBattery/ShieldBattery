@@ -29,6 +29,7 @@ export interface RememberedSandboxSetup {
   rules: SandboxRules
   resources?: ResourceChoice
   cheats: SandboxCheat[]
+  /** The map last set up. For a file on this PC, this is its path (see `localDemoMap`). */
   mapId?: SbMapId
   startLocation?: number
   /** Each computer's start location, in the order of `computerRaces` (`null` for none). */
@@ -115,10 +116,10 @@ export function againstComputer(
 }
 
 /** Everything chosen for a sandbox game on a map, whichever rules it ends up played under. */
-export interface SandboxChoices {
+export interface SandboxChoices<C extends SandboxComputer = SandboxComputer> {
   race: RaceChar
   startLocation?: number
-  computers: ReadonlyArray<SandboxComputer>
+  computers: ReadonlyArray<C>
   teams: SandboxTeams
   /** The rules wanted, on a map that can be played under its own settings. */
   rules: SandboxRules
@@ -147,19 +148,18 @@ export function teamsWith(computerCount: number, wanted: SandboxTeams): SandboxT
 }
 
 /**
- * Returns what `remembered` chooses on `map`: as many of its computers as the map has room for, and
- * its start locations and slot only if they were picked on this map and are still there.
+ * Returns `choices` as far as `map` allows them: as many of the computers as it has room for, and
+ * only start locations and a slot that are on it.
  */
-export function rememberedChoicesFor(
+export function fitChoices<C extends SandboxComputer>(
   map: ReadonlyDeep<MapInfoJson>,
-  remembered: ReadonlyDeep<RememberedSandboxSetup>,
-): SandboxChoices {
+  choices: SandboxChoices<C>,
+): SandboxChoices<C> {
   const { width, height, startLocations, slots } = map.mapData
   const locations = nameStartLocations(startLocations, width, height)
-  const forMap = remembered.mapId === map.id ? remembered : undefined
   const taken = new Set<number>()
-  const takeLocation = (slot: number | null | undefined) => {
-    if (typeof slot !== 'number' || taken.has(slot) || !locations.some(l => l.slot === slot)) {
+  const takeLocation = (slot: number | undefined) => {
+    if (slot === undefined || taken.has(slot) || !locations.some(l => l.slot === slot)) {
       return undefined
     }
     taken.add(slot)
@@ -168,20 +168,39 @@ export function rememberedChoicesFor(
 
   const humanIds = humanSlotIds(map)
   return {
+    ...choices,
+    startLocation: takeLocation(choices.startLocation),
+    computers: choices.computers
+      .slice(0, Math.max(1, slots) - 1)
+      .map(computer => ({ ...computer, startLocation: takeLocation(computer.startLocation) })),
+    umsPlayerId: humanIds.find(id => id === choices.umsPlayerId) ?? humanIds[0],
+  }
+}
+
+/**
+ * Returns what `remembered` chooses on `map`, as far as the map allows it. Its start locations and
+ * slot only count if they were picked on this map.
+ */
+export function rememberedChoicesFor(
+  map: ReadonlyDeep<MapInfoJson>,
+  remembered: ReadonlyDeep<RememberedSandboxSetup>,
+): SandboxChoices {
+  const forMap = remembered.mapId === map.id ? remembered : undefined
+  return fitChoices(map, {
     race: remembered.race,
-    startLocation: takeLocation(forMap?.startLocation),
-    computers: remembered.computerRaces.slice(0, Math.max(1, slots) - 1).map((race, i) => ({
+    startLocation: forMap?.startLocation,
+    computers: remembered.computerRaces.map((race, i) => ({
       race,
-      startLocation: takeLocation(forMap?.computerStartLocations?.[i]),
+      startLocation: forMap?.computerStartLocations?.[i] ?? undefined,
       aiOff: remembered.computerAiOff?.[i] === true,
       ally: remembered.computerAllies?.[i] === true,
     })),
     teams: remembered.teams,
     rules: remembered.rules,
-    umsPlayerId: humanIds.find(id => id === forMap?.umsPlayerId) ?? humanIds[0],
+    umsPlayerId: forMap?.umsPlayerId,
     resources: remembered.resources,
     cheats: remembered.cheats,
-  }
+  })
 }
 
 /** Returns what to remember of `choices` made for a sandbox game on `map`. */

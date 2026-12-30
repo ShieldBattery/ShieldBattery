@@ -173,6 +173,14 @@ describe('common/map-url', () => {
     expect(url.pathname).toBe('/maps/local/file')
     expect(url.searchParams.get(MAP_LOCAL_FILE_PATH_PARAM)).toBe(filePath)
     expect(mapPageFromUrl(url)).toBeUndefined()
+
+    const demoUrl = new URL(
+      urlForLocalMapFile(filePath, MapPageSubPage.Demo),
+      'https://example.org',
+    )
+    expect(demoUrl.pathname).toBe('/maps/local/file/demo')
+    expect(demoUrl.searchParams.get(MAP_LOCAL_FILE_PATH_PARAM)).toBe(filePath)
+    expect(mapPageFromUrl(demoUrl)).toBeUndefined()
   })
 })
 

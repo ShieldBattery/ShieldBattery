@@ -46,6 +46,7 @@ import { useScrollMemory } from '../navigation/router-hooks'
 import { push, replace } from '../navigation/routing'
 import { LoadingDotsArea } from '../progress/dots'
 import { useAppDispatch } from '../redux-hooks'
+import { ServerMapDemoOptions } from '../sandbox/demo-options'
 import { SandboxPage } from '../sandbox/sandbox-page'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import { CenteredContentContainer } from '../styles/centered-container'
@@ -1493,8 +1494,8 @@ function MapActions({
         />
       )}
       <DemoMapButton
-        mapId={map.id}
-        isUms={map.kind === MapKind.Ums}
+        target={{ mapId: map.id }}
+        options={<ServerMapDemoOptions mapId={map.id} isUms={map.kind === MapKind.Ums} />}
         setupUrl={urlForMapFile(family, map.id, MapPageSubPage.Demo)}
       />
       {!map.listed && selfUser && (map.inLibrary || isOwnVersion || canManageMaps) ? (

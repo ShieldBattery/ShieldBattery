@@ -21,6 +21,7 @@ import { jotaiStore } from '../jotai-store'
 import { abortableThunk, RequestHandlingSpec } from '../network/abortable-thunk'
 import { makeServerUrl } from '../network/server-url'
 import { ensureRelationshipsLoaded } from '../social/action-creators'
+import { copyLocalDemoMap } from './local-demo-map'
 
 const ipcRenderer = new TypedIpcRenderer()
 
@@ -115,6 +116,17 @@ export function confirmReplacingSandbox(start: () => void): ThunkAction {
         },
       }),
     )
+  }
+}
+
+/** Returns `map` without its images, which only the app can load for a map file on this PC. */
+function withoutImages(map: MapInfoJson): MapInfoJson {
+  return {
+    ...map,
+    image256Url: undefined,
+    image512Url: undefined,
+    image1024Url: undefined,
+    image2048Url: undefined,
   }
 }
 
@@ -292,6 +304,40 @@ export function startSandboxGame(
   sandbox: SandboxSetup,
   spec: RequestHandlingSpec<void>,
 ): ThunkAction {
+  return launchSandboxGame(map, sandbox, { isLocalMap: false }, spec)
+}
+
+/**
+ * Starts a game like {@link startSandboxGame} does, on the map file at `path` on this PC as it is
+ * now, set up as `chooseSetup` says for its map. Nothing about the file is sent to the server. Also
+ * fails with a `LocalDemoMapError` if the file can't be played.
+ */
+export function startLocalSandboxGame(
+  path: string,
+  chooseSetup: (map: ReadonlyDeep<MapInfoJson>) => SandboxSetup,
+  spec: RequestHandlingSpec<void>,
+): ThunkAction {
+  return abortableThunk(spec, async dispatch => {
+    const map = await copyLocalDemoMap(path)
+    await new Promise<void>((resolve, reject) => {
+      dispatch(
+        launchSandboxGame(
+          map,
+          chooseSetup(map),
+          { isLocalMap: true },
+          { signal: spec.signal, onSuccess: resolve, onError: reject },
+        ),
+      )
+    })
+  })
+}
+
+function launchSandboxGame(
+  map: ReadonlyDeep<MapInfoJson>,
+  sandbox: SandboxSetup,
+  { isLocalMap }: { isLocalMap: boolean },
+  spec: RequestHandlingSpec<void>,
+): ThunkAction {
   return abortableThunk(spec, async (dispatch, getState) => {
     // The block list resets on reconnect, so make sure it's loaded before reading it.
     await new Promise<void>(resolve => dispatch(ensureRelationshipsLoaded(resolve)))
@@ -323,7 +369,8 @@ export function startSandboxGame(
       // The game process requires game ids to be UUIDs.
       gameId: crypto.randomUUID(),
       name: map.name,
-      map: map as MapInfoJson,
+      map: isLocalMap ? withoutImages(map as MapInfoJson) : (map as MapInfoJson),
+      isLocalMap,
       gameType,
       gameSubType,
       slots,

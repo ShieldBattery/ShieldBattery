@@ -1,20 +1,20 @@
+import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
-import { SbMapId } from '../../common/maps'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { OutlinedButton } from '../material/button'
 import { Divider } from '../material/menu/divider'
 import { MenuItem } from '../material/menu/item'
 import { SplitButton } from '../material/split-button'
-import { DemoOptions } from '../sandbox/demo-options'
 import { StartingEndIcon, StartingLabel } from '../sandbox/starting-label'
+import { DemoTarget } from '../sandbox/use-start-sandbox'
 import { useMapDemoAction, useOpenSandboxSetup } from './map-host-action'
 
 /**
  * What the button that tries a map out shows and does. From when it's clicked until the game is
  * playing, it shows that it's working on it and can't be clicked.
  */
-function useDemoButtonProps(mapId: SbMapId) {
+function useDemoButtonProps(target: DemoTarget) {
   const { t } = useTranslation()
   const { start, starting } = useMapDemoAction()
 
@@ -23,7 +23,7 @@ function useDemoButtonProps(mapId: SbMapId) {
     iconEnd: <StartingEndIcon starting={starting} />,
     disabled: starting,
     testName: 'demo-map-button',
-    onClick: () => start(mapId),
+    onClick: () => start(target),
   }
   return { props, starting }
 }
@@ -39,18 +39,22 @@ const RelatedActions = styled.div`
  * how it's set up.
  */
 export function DemoMapButton({
-  mapId,
-  isUms,
+  target,
+  options,
   setupUrl,
+  disabled = false,
 }: {
-  mapId: SbMapId
-  isUms: boolean
+  target: DemoTarget
+  /** The `DemoOptions` of the map. */
+  options: React.ReactNode
   /** The URL of the page with every option of the game. */
   setupUrl: string
+  disabled?: boolean
 }) {
   const { t } = useTranslation()
   const openSetup = useOpenSandboxSetup()
-  const { props, starting } = useDemoButtonProps(mapId)
+  const { props: demoProps, starting } = useDemoButtonProps(target)
+  const props = { ...demoProps, disabled: disabled || starting }
 
   if (!IS_ELECTRON) {
     // The options are for a game that only the app can start.
@@ -61,11 +65,11 @@ export function DemoMapButton({
     <SplitButton
       {...props}
       popoverLabel={t('maps.page.demoOptions', 'Demo options')}
-      popoverDisabled={starting}
+      popoverDisabled={props.disabled}
       popoverTestName='demo-map-options-button'>
       {close => (
         <>
-          <DemoOptions mapId={mapId} isUms={isUms} />
+          {options}
           <Divider />
           <RelatedActions>
             <MenuItem
@@ -121,14 +125,14 @@ const TileButton = styled(OutlinedButton)<{ $shown: boolean }>`
  * tile's image and only shows while the tile is hovered, it is focused, or its game is starting.
  */
 export function MapTileDemoButton({
-  mapId,
+  target,
   aboveChips,
 }: {
-  mapId: SbMapId
+  target: DemoTarget
   /** Whether the bottom of the image has a line of chips, which the button then stays above. */
   aboveChips: boolean
 }) {
-  const { props, starting } = useDemoButtonProps(mapId)
+  const { props, starting } = useDemoButtonProps(target)
   return (
     <TileOverlay $raised={aboveChips}>
       <TileButton {...props} $shown={starting} />

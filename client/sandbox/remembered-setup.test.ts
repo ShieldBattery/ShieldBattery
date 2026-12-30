@@ -3,6 +3,7 @@ import { MapInfoJson, SbMapId } from '../../common/maps'
 import {
   againstComputer,
   DEFAULT_SETUP,
+  fitChoices,
   rememberChoices,
   rememberedChoicesFor,
   RememberedSandboxSetup,
@@ -129,6 +130,43 @@ test('choices remembered are chosen again on the same map', () => {
   const map = makeMap()
   const choices = rememberedChoicesFor(map, REMEMBERED)
   expect(rememberedChoicesFor(map, rememberChoices(map, choices))).toEqual(choices)
+})
+
+describe('fitChoices', () => {
+  test('keeps the choices still possible on a map that changed', () => {
+    const choices = {
+      ...rememberedChoicesFor(makeMap(), REMEMBERED),
+      umsPlayerId: 2,
+      computers: [
+        { id: 7, race: 'p' as const, startLocation: 3, aiOff: true },
+        { id: 9, race: 't' as const, startLocation: 0 },
+      ],
+    }
+
+    const smaller = makeMap({
+      slots: 3,
+      startLocations: [
+        { slot: 0, x: 200, y: 200 },
+        { slot: 1, x: 3900, y: 200 },
+      ],
+      umsForces: UMS_FORCES,
+    })
+    expect(fitChoices(smaller, choices)).toEqual({
+      ...choices,
+      computers: [
+        { id: 7, race: 'p', startLocation: undefined, aiOff: true },
+        { id: 9, race: 't', startLocation: 0 },
+      ],
+    })
+
+    const tiny = makeMap({ slots: 2, startLocations: [], umsForces: [] })
+    expect(fitChoices(tiny, choices)).toEqual({
+      ...choices,
+      startLocation: undefined,
+      umsPlayerId: undefined,
+      computers: [{ id: 7, race: 'p', startLocation: undefined, aiOff: true }],
+    })
+  })
 })
 
 describe('againstComputer', () => {

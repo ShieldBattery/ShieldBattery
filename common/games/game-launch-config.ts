@@ -111,6 +111,11 @@ export interface GameSetup {
   name: string
   map: MapInfoJson | ReplayMapInfo
   /**
+   * Whether `map` describes a file on this PC rather than a map of the server's. The game plays the
+   * copy of it that was made just before the launch (`localMapsCopyForDemo`).
+   */
+  isLocalMap?: boolean
+  /**
    * The file path of the map file. Note that this gets set during the launch process, it's not
    * provided directly by the code that triggers the launch.
    * TODO(tec27): make it provided directly instead?

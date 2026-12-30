@@ -64,6 +64,7 @@ import { classifyLaunchArgs, DeepLink } from './launch-args'
 import { appLogBaseName, gameLogBaseName } from './log-paths'
 import logger from './logger'
 import { LocalMapLibraryService, setupLocalMapLibrary } from './map-library'
+import { DemoMapCopies } from './map-library/demo-map-copies'
 import { LocalMapFiles } from './map-library/local-map-files'
 import { resolveMapRoots, starcraftMapRoots } from './map-library/map-folders'
 import { LOCAL_MAP_JPEG_QUALITY, LocalMapImages } from './map-library/map-images'
@@ -1808,6 +1809,15 @@ app.on('ready', () => {
       const mapDirPath = path.join(app.getPath('userData'), 'maps')
       const mapStore = new MapStore(mapDirPath)
       container.register(MapStore, { useValue: mapStore })
+      // Namespaced by SB_SESSION, since a dev instance removes the copies it didn't make last
+      const demoMapDirName = process.env.SB_SESSION
+        ? `demo-maps-${process.env.SB_SESSION}`
+        : 'demo-maps'
+      const demoMapCopies = new DemoMapCopies(
+        path.join(app.getPath('userData'), demoMapDirName),
+        logger,
+      )
+      container.register(DemoMapCopies, { useValue: demoMapCopies })
 
       const replayDirPath = path.join(app.getPath('userData'), 'replays')
       const replayStore = new ReplayStore(replayDirPath)
@@ -1862,6 +1872,9 @@ app.on('ready', () => {
           logger,
         })
         ipcMain.handle('localMapsReadFile', (_, filePath) => localMapFiles.read(filePath))
+        ipcMain.handle('localMapsCopyForDemo', (_, filePath) =>
+          demoMapCopies.copy(filePath, p => localMapFiles.read(p)),
+        )
         ipcMain.on('localMapsFollowFiles', (_, filePaths) => localMapFiles.follow(filePaths))
         // Files in the indexed folders, or ones read from anywhere else on this PC
         const findPathByHash = async (hash: string) =>
