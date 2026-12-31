@@ -631,40 +631,13 @@ pub struct CarriedOver {
     pub position: Option<Box<Position>>,
 }
 
-/// What a save of the map file changed, while a sandbox game runs on it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+/// Tells a sandbox game that the map file it runs on was saved, or was before the game had started.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SandboxMapChanged {
-    /// Whether the file differs from what the game has in more than the units it places, which takes
-    /// starting the game again. `false` once a save takes that back.
-    pub needs_restart: bool,
-    /// What the running game is to change. Left out when it has to be started again, which brings
-    /// the units with it.
-    pub units: Option<MapUnitChanges>,
-}
-
-/// What a save of the map file changed about the units it places, while a sandbox game runs on it. A
-/// unit changed or moved is in both lists, as it was and as it is.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MapUnitChanges {
-    pub removed_units: Vec<PlacedUnit>,
-    pub added_units: Vec<PlacedUnit>,
-}
-
-/// A unit a map file places. What it leaves to the game is `None`.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PlacedUnit {
-    pub unit_id: u16,
-    pub x: u16,
-    pub y: u16,
-    pub owner: Option<u8>,
-    pub hp_percent: Option<u8>,
-    pub shield_percent: Option<u8>,
-    pub energy_percent: Option<u8>,
-    pub resource_amount: Option<u32>,
-    pub invincible: bool,
+pub struct SandboxMapSaved {
+    /// The path of the copy made of the file as it is now. A version of the file always has the same
+    /// one, so for the version the game was started on it is [`GameSetupInfo::map_path`].
+    pub map_path: String,
 }
 
 /// The start location picked for one player of a sandbox game.

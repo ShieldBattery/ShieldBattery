@@ -1,15 +1,17 @@
-//! The units the map file of a sandbox game places, kept up with the file while the game runs.
+//! The minerals, geysers and critters the map file of a sandbox game places, kept up with the file
+//! while the game runs.
 //!
 //! A person editing a map can have a sandbox game open on it. When a save of the file changes only
-//! the units it places, the app sends the entries the file lost and gained, and the units they
-//! stand for change between two frames, the game running on.
+//! these (see [`super::map_file`]), the units the entries it lost and gained stand for change
+//! between two frames, the game running on.
 //!
-//! An entry's unit can't be looked for by the place the entry gives: a critter wanders off, a unit
-//! dies. So at the game's first logic step, before anything has moved, each unit on the map is
-//! noted with where it stands, and an entry stands for the unit of its kind and owner noted closest
-//! to its place ([`take_noted`]). An entry the file changed is one lost and one gained at the same
-//! place, whose unit is given what the file changed about it ([`pair_up`]). Everything else about
-//! the units is the person's: one they removed stays away until the file changes its entry.
+//! An entry's unit can't be looked for by the place the entry gives: a critter wanders off, a
+//! mineral field is mined out. So at the game's first logic step, before anything has moved, each
+//! neutral unit on the map is noted with where it stands, and an entry stands for the unit of its
+//! kind noted closest to its place ([`take_noted`]). An entry the file changed is one lost and one
+//! gained at the same place, whose unit is given what the file changed about it ([`pair_up`]).
+//! Everything else about the units is the person's: one they removed stays away until the file
+//! changes its entry.
 //!
 //! The setup a game goes back to is from before the changes made since it was kept. The state kept
 //! says how many of them it has ([`MapUnits::changes_made`]), and those after them are made again
@@ -22,21 +24,17 @@
 
 use parking_lot::Mutex;
 
+use broodmap::chk::placed_units::UnitState;
 use bw_dat::{UnitId, unit};
 
 use super::carry_over::Filed;
-use super::control::{is_critter, is_resource};
+use super::map_file::{PlacedUnit, UnitChanges};
 use super::unit_upgrades::UnitKey;
 use super::{energy, erase, is_dying_or_erased, percent_of, show_to_who_sees_it};
-use crate::app_messages::{MapUnitChanges, PlacedUnit};
+use crate::bw::Bw;
 use crate::bw::unit::Unit;
-use crate::bw::{self, Bw};
 use crate::bw_scr::BwScr;
-use crate::game_thread;
-use crate::sandbox_position::{Placed, PlacedNow, Values};
-
-/// The player the map's neutral units belong to, which an entry that names no owner is for.
-const NEUTRAL_PLAYER: u8 = 11;
+use crate::sandbox_position::{NEUTRAL, Placed, PlacedNow, Values};
 
 /// How far from an entry's place its unit can have been put, along either axis, in map pixels: the
 /// game moves a unit it has no room for at its place.
@@ -60,7 +58,6 @@ pub(super) struct MapUnits {
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 struct NotedUnit {
     unit_id: u16,
-    owner: u8,
     x: i32,
     y: i32,
     /// What it has as the game starts with it.
@@ -73,7 +70,7 @@ struct Current {
     /// Whether the units the game started with have been noted.
     noted: bool,
     /// Every change of the file since the game started, in order.
-    changes: Vec<MapUnitChanges>,
+    changes: Vec<UnitChanges>,
 }
 
 static CURRENT: Mutex<Current> = Mutex::new(Current {
@@ -124,8 +121,8 @@ pub(super) fn person_changed() -> bool {
 /// stands for it if there is one.
 pub(super) unsafe fn placed(bw: &BwScr) -> Vec<(Placed, Option<Unit>)> {
     let noted = CURRENT.lock().units.noted.clone();
-    let neutral = noted.iter().filter(|x| x.owner == NEUTRAL_PLAYER);
-    neutral
+    noted
+        .iter()
         .map(|entry| {
             let others: Vec<NotedUnit> = noted
                 .iter()
@@ -197,8 +194,8 @@ fn values_of(bw: &BwScr, unit: Unit) -> Values {
     }
 }
 
-/// Notes the units the game starts with, the first time it is called in a game: at its first logic
-/// step, before that simulates anything.
+/// Notes the neutral units the game starts with, the first time it is called in a game: at its first
+/// logic step, before that simulates anything.
 pub(super) unsafe fn note_if_due(bw: &BwScr) {
     unsafe {
         if CURRENT.lock().noted || bw.game().is_null() {
@@ -206,9 +203,13 @@ pub(super) unsafe fn note_if_due(bw: &BwScr) {
         }
         let noted: Vec<NotedUnit> = bw
             .active_units()
+            .filter(|unit| unit.player() == NEUTRAL)
             .map(|unit| NotedUnit::of(bw, unit))
             .collect();
-        debug!("Sandbox: noted {} units the game starts with", noted.len());
+        debug!(
+            "Sandbox: noted {} neutral units the game starts with",
+            noted.len()
+        );
         let mut current = CURRENT.lock();
         current.noted = true;
         current.units.noted = noted;
@@ -216,7 +217,7 @@ pub(super) unsafe fn note_if_due(bw: &BwScr) {
 }
 
 /// Makes `changes` of the map file to the units in the game.
-pub(super) unsafe fn change(bw: &BwScr, changes: MapUnitChanges) {
+pub(super) unsafe fn change(bw: &BwScr, changes: UnitChanges) {
     CURRENT.lock().changes.push(changes);
     unsafe { catch_up(bw) };
 }
@@ -238,17 +239,13 @@ pub(super) unsafe fn catch_up(bw: &BwScr) {
     }
 }
 
-unsafe fn make(bw: &BwScr, changes: &MapUnitChanges, noted: &mut Vec<NotedUnit>) {
+unsafe fn make(bw: &BwScr, changes: &UnitChanges, noted: &mut Vec<NotedUnit>) {
     unsafe {
         let Paired {
-            mut changed,
-            mut removed,
+            changed,
+            removed,
             added,
         } = pair_up(changes);
-        // An entry the game made nothing for can still be close to a unit of the same player and kind:
-        // a town hall the file places at a start location, where a melee game starts them with one.
-        changed.retain(|(before, _)| is_made_at_start(bw, before));
-        removed.retain(|entry| is_made_at_start(bw, entry));
         let mut erased = 0;
         for entry in &removed {
             let units = match take_noted(noted, entry) {
@@ -277,7 +274,7 @@ unsafe fn make(bw: &BwScr, changes: &MapUnitChanges, noted: &mut Vec<NotedUnit>)
             let made = match unit {
                 Some((old, unit)) => {
                     let mut start = old.start;
-                    set_values(bw, unit, after, Some(before), &mut start);
+                    set_values(unit, after, Some(before), &mut start);
                     set += 1;
                     Some((unit, start))
                 }
@@ -307,22 +304,19 @@ unsafe fn make(bw: &BwScr, changes: &MapUnitChanges, noted: &mut Vec<NotedUnit>)
 /// The changes of a map file, those to one entry put together.
 #[derive(Debug, Default, PartialEq)]
 struct Paired {
-    /// The entries that changed other than in what they are, whose or where, as they were and as
-    /// they are.
+    /// The entries that changed other than in what they are or where, as they were and as they are.
     changed: Vec<(PlacedUnit, PlacedUnit)>,
     removed: Vec<PlacedUnit>,
     added: Vec<PlacedUnit>,
 }
 
 /// Puts together each entry lost with one gained for the same unit in the same place.
-fn pair_up(changes: &MapUnitChanges) -> Paired {
-    let mut added = changes.added_units.clone();
+fn pair_up(changes: &UnitChanges) -> Paired {
+    let mut added = changes.added.clone();
     let mut paired = Paired::default();
-    for &before in &changes.removed_units {
-        let same = |after: &PlacedUnit| {
-            (after.unit_id, after.owner(), after.place())
-                == (before.unit_id, before.owner(), before.place())
-        };
+    for &before in &changes.removed {
+        let same =
+            |after: &PlacedUnit| (after.unit_id, after.place()) == (before.unit_id, before.place());
         match added.iter().position(same) {
             Some(index) => paired.changed.push((before, added.remove(index))),
             None => paired.removed.push(before),
@@ -332,14 +326,14 @@ fn pair_up(changes: &MapUnitChanges) -> Paired {
     paired
 }
 
-/// Takes the unit `entry` stands for out of `noted`: the one of its kind and owner closest to its
-/// place, if one is close to it.
+/// Takes the unit `entry` stands for out of `noted`: the one of its kind closest to its place, if one
+/// is close to it.
 fn take_noted(noted: &mut Vec<NotedUnit>, entry: &PlacedUnit) -> Option<NotedUnit> {
     let (x, y) = entry.place();
     let (index, _) = noted
         .iter()
         .enumerate()
-        .filter(|(_, unit)| (unit.unit_id, unit.owner) == (entry.unit_id, entry.owner()))
+        .filter(|(_, unit)| unit.unit_id == entry.unit_id)
         .map(|(index, unit)| (index, (unit.x - x).abs().max((unit.y - y).abs())))
         .filter(|&(_, distance)| distance <= MAX_DISTANCE)
         .min_by_key(|&(_, distance)| distance)?;
@@ -347,10 +341,6 @@ fn take_noted(noted: &mut Vec<NotedUnit>, entry: &PlacedUnit) -> Option<NotedUni
 }
 
 impl PlacedUnit {
-    fn owner(&self) -> u8 {
-        self.owner.unwrap_or(NEUTRAL_PLAYER)
-    }
-
     fn place(&self) -> (i32, i32) {
         (i32::from(self.x), i32::from(self.y))
     }
@@ -362,7 +352,6 @@ impl NotedUnit {
         let position = unit.position();
         NotedUnit {
             unit_id: unit.id().0,
-            owner: unit.player(),
             x: i32::from(position.x),
             y: i32::from(position.y),
             start: values_of(bw, unit),
@@ -375,7 +364,6 @@ impl NotedUnit {
         let (x, y) = entry.place();
         NotedUnit {
             unit_id: entry.unit_id,
-            owner: entry.owner(),
             x,
             y,
             start,
@@ -427,35 +415,14 @@ unsafe fn on_geyser_at(bw: &BwScr, place: (i32, i32)) -> Vec<Unit> {
     }
 }
 
-/// Whether the game makes the unit a map file places with `entry` as it starts. Where the map's own
-/// settings are used, it makes those of the players in the game and of the map. Anywhere else, the
-/// players start with the units of a melee game, and all it makes of the file are the minerals, the
-/// geysers and the critters.
-unsafe fn is_made_at_start(bw: &BwScr, entry: &PlacedUnit) -> bool {
-    let kind = UnitId(entry.unit_id);
-    match entry.owner() {
-        NEUTRAL_PLAYER if game_thread::is_ums() => true,
-        NEUTRAL_PLAYER => is_resource(kind) || is_critter(kind),
-        _ if !game_thread::is_ums() => false,
-        owner @ 0..8 => unsafe {
-            (*bw.players().add(owner.into())).player_type != bw::PLAYER_TYPE_NONE
-        },
-        _ => true,
-    }
-}
-
 /// Makes the unit `entry` stands for. Returns it with what a game on the file starts it with, or
-/// `None` if one starts without it, or if the game made none.
+/// `None` if the game made none.
 unsafe fn create(bw: &BwScr, entry: &PlacedUnit) -> Option<(Unit, Values)> {
     unsafe {
-        if !is_made_at_start(bw, entry) {
-            return None;
-        }
-        let owner = entry.owner();
         let creation = bw.sandbox.unit_creation.as_ref()?;
         let (x, y) = entry.place();
         let rng = super::SyncedRngEnabled::new(&bw.enable_rng);
-        let unit = creation.create(bw, UnitId(entry.unit_id), x, y, owner);
+        let unit = creation.create(bw, UnitId(entry.unit_id), x, y, NEUTRAL);
         drop(rng);
         let Some(unit) = unit else {
             warn!("Sandbox: the game made no unit for {entry:?} of the map file");
@@ -463,7 +430,7 @@ unsafe fn create(bw: &BwScr, entry: &PlacedUnit) -> Option<(Unit, Values)> {
         };
         show_to_who_sees_it(bw, unit);
         let mut start = values_of(bw, unit);
-        set_values(bw, unit, entry, None, &mut start);
+        set_values(unit, entry, None, &mut start);
         Some((unit, start))
     }
 }
@@ -471,7 +438,6 @@ unsafe fn create(bw: &BwScr, entry: &PlacedUnit) -> Option<(Unit, Values)> {
 /// Gives `unit` what `entry` says it has: with `before`, the entry as it was, only what is not the
 /// same there. What is set is set in `start` too, what a game on the file starts it with.
 unsafe fn set_values(
-    bw: &BwScr,
     unit: Unit,
     entry: &PlacedUnit,
     before: Option<&PlacedUnit>,
@@ -502,25 +468,14 @@ unsafe fn set_values(
                 start.hit_points = hit_points;
             }
         }
-        if let Some(percent) = changed(entry, before, |x| x.shield_percent, 100)
-            && kind.has_shields()
-        {
-            start.shields = percent_of(kind.shields(), percent);
-            (**unit).shields = start.shields;
-        }
-        if let Some(percent) = changed(entry, before, |x| x.energy_percent, 100)
-            && let Some((_, most)) = energy(bw_dat::Game::from_ptr(bw.game()), unit)
-        {
-            start.energy = percent_of(most as i32, percent) as u16;
-            (**unit).energy = start.energy;
-        }
         if let Some(amount) = changed(entry, before, |x| x.resource_amount, 0)
             && holds_resources
         {
             start.amount = u16::try_from(amount).unwrap_or(u16::MAX);
             (**unit).unit_specific2.resource.amount = start.amount;
         }
-        if let Some(invincible) = changed(entry, before, |x| Some(x.invincible), false) {
+        let invincible = |x: &PlacedUnit| Some(x.state.contains(UnitState::INVINCIBLE));
+        if let Some(invincible) = changed(entry, before, invincible, false) {
             match invincible {
                 true => (**unit).flags |= INVINCIBLE,
                 // What can never be hurt is made so by the game, whatever the file says.
@@ -546,19 +501,15 @@ mod test {
             unit_id,
             x,
             y,
-            owner: None,
             hp_percent: Some(100),
-            shield_percent: None,
-            energy_percent: None,
             resource_amount: Some(1500),
-            invincible: false,
+            state: UnitState::empty(),
         }
     }
 
-    fn noted(unit_id: u16, owner: u8, x: i32, y: i32, slot: usize) -> NotedUnit {
+    fn noted(unit_id: u16, x: i32, y: i32, slot: usize) -> NotedUnit {
         NotedUnit {
             unit_id,
-            owner,
             x,
             y,
             start: Values::default(),
@@ -569,9 +520,9 @@ mod test {
     #[test]
     fn a_moved_unit_is_lost_and_gained() {
         let (before, after) = (entry(MINERALS, 100, 100), entry(MINERALS, 164, 100));
-        let paired = pair_up(&MapUnitChanges {
-            removed_units: vec![before],
-            added_units: vec![after],
+        let paired = pair_up(&UnitChanges {
+            removed: vec![before],
+            added: vec![after],
         });
         assert_eq!(
             paired,
@@ -591,27 +542,13 @@ mod test {
             ..before
         };
         let other = entry(MINERALS, 300, 100);
-        let paired = pair_up(&MapUnitChanges {
-            removed_units: vec![before, other],
-            added_units: vec![after],
+        let paired = pair_up(&UnitChanges {
+            removed: vec![before, other],
+            added: vec![after],
         });
         assert_eq!(paired.changed, [(before, after)]);
         assert_eq!(paired.removed, [other]);
         assert!(paired.added.is_empty());
-    }
-
-    #[test]
-    fn naming_the_neutral_player_changes_no_unit() {
-        let before = entry(MINERALS, 100, 100);
-        let after = PlacedUnit {
-            owner: Some(NEUTRAL_PLAYER),
-            ..before
-        };
-        let paired = pair_up(&MapUnitChanges {
-            removed_units: vec![before],
-            added_units: vec![after],
-        });
-        assert_eq!(paired.changed, [(before, after)]);
     }
 
     #[test]
@@ -621,33 +558,32 @@ mod test {
             resource_amount: Some(8),
             ..patch
         };
-        let paired = pair_up(&MapUnitChanges {
-            removed_units: vec![patch, patch],
-            added_units: vec![emptier],
+        let paired = pair_up(&UnitChanges {
+            removed: vec![patch, patch],
+            added: vec![emptier],
         });
         assert_eq!(paired.changed, [(patch, emptier)]);
         assert_eq!(paired.removed, [patch]);
     }
 
     #[test]
-    fn an_entry_stands_for_the_closest_unit_of_its_kind_and_owner() {
+    fn an_entry_stands_for_the_closest_unit_of_its_kind() {
         let mut units = vec![
-            noted(MINERALS, NEUTRAL_PLAYER, 100, 100, 1),
-            noted(CRITTER, 0, 105, 100, 2),
-            noted(CRITTER, NEUTRAL_PLAYER, 160, 100, 3),
-            noted(CRITTER, NEUTRAL_PLAYER, 120, 100, 4),
+            noted(MINERALS, 100, 100, 1),
+            noted(CRITTER, 160, 100, 2),
+            noted(CRITTER, 120, 100, 3),
         ];
         let critter = entry(CRITTER, 105, 100);
         let taken = |units: &mut _| take_noted(units, &critter).map(|x| x.unit);
-        assert_eq!(taken(&mut units), Some(UnitKey::for_test(4)));
         assert_eq!(taken(&mut units), Some(UnitKey::for_test(3)));
+        assert_eq!(taken(&mut units), Some(UnitKey::for_test(2)));
         assert_eq!(taken(&mut units), None);
-        assert_eq!(units.len(), 2);
+        assert_eq!(units.len(), 1);
     }
 
     #[test]
     fn a_unit_far_from_an_entry_is_another_ones() {
-        let mut units = vec![noted(CRITTER, NEUTRAL_PLAYER, 500, 100, 1)];
+        let mut units = vec![noted(CRITTER, 500, 100, 1)];
         assert_eq!(take_noted(&mut units, &entry(CRITTER, 100, 100)), None);
         assert_eq!(units.len(), 1);
     }

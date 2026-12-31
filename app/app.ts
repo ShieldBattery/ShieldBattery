@@ -1890,20 +1890,10 @@ app.on('ready', () => {
         const activeGameManager = container.resolve(ActiveGameManager)
         const demoMapFollower = new DemoMapFollower({
           copy: filePath => demoMapCopies.copy(filePath, p => localMapFiles.read(p)),
-          keepCopies: hashes => demoMapCopies.keep(hashes),
-          compare: async (before, after) => {
-            const reader = new WorkerMapFileReader()
-            try {
-              return await reader.compare(
-                demoMapCopies.getPath(before.hash, before.format),
-                demoMapCopies.getPath(after.hash, after.format),
-              )
-            } finally {
-              await reader.close()
-            }
-          },
+          keepCopy: hash => demoMapCopies.keep(hash),
           watch: (filePath, onChanged) => watchFile(filePath, onChanged, logger),
-          onChanged: (gameId, change) => activeGameManager.sendSandboxMapChanged(gameId, change),
+          onSaved: (gameId, hash, format) =>
+            activeGameManager.sendSandboxMapSaved(gameId, demoMapCopies.getPath(hash, format)),
           logger,
         })
         activeGameManager.on('gameStatus', ({ id, state }) => {

@@ -124,7 +124,7 @@ pub enum GameStateMessage {
     CleanupQuit,
     QuitIfNotStarted,
     /// The map file a sandbox game runs on was saved with changes.
-    SandboxMapChanged(crate::app_messages::SandboxMapChanged),
+    SandboxMapSaved(crate::app_messages::SandboxMapSaved),
     /// Debug/verification control surface command (see `crate::debug_control`); absent from
     /// release builds.
     #[cfg(debug_assertions)]
@@ -1006,8 +1006,8 @@ impl GameState {
                 };
                 tokio::spawn(task);
             }
-            SandboxMapChanged(changed) => {
-                crate::bw_scr::sandbox_map_file_changed(changed);
+            SandboxMapSaved(saved) => {
+                crate::bw_scr::sandbox_map_file_saved(saved);
             }
             QuitIfNotStarted => {
                 if !get_bw().has_game_started() {

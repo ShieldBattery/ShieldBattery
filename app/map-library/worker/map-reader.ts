@@ -1,7 +1,6 @@
-import { open, readFile as readWholeFile } from 'node:fs/promises'
+import { open } from 'node:fs/promises'
 import { isMainThread, parentPort } from 'node:worker_threads'
 import { getErrorStack } from '../../../common/errors'
-import { compareMaps } from '../map-changes'
 import { hashMapBytes, readMapSummary, toLocalMapDetails, toLocalMapInfo } from '../map-summary'
 import { ReaderRequest, ReaderResponse } from './messages'
 
@@ -66,11 +65,6 @@ parentPort!.on('message', (request: ReaderRequest) => {
       } catch (err) {
         post({ id: request.id, error: getErrorStack(err) ?? String(err) })
       }
-      break
-    case 'compare':
-      Promise.all([readWholeFile(request.beforePath), readWholeFile(request.afterPath)])
-        .then(([before, after]) => post({ id: request.id, changes: compareMaps(before, after) }))
-        .catch(err => post({ id: request.id, error: getErrorStack(err) ?? String(err) }))
       break
     default:
       request satisfies never

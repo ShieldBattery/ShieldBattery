@@ -54,9 +54,9 @@ describe('app/map-library/demo-map-copies/DemoMapCopies', () => {
     expect(await readFile(await copy(), 'utf8')).toBe('save 9')
   })
 
-  test('keeps the copies a running demo needs as well, until others are needed', async () => {
+  test('keeps the copy a running demo needs as well, until another one is needed', async () => {
     const first = await copy()
-    copies.keep([path.basename(path.dirname(first))])
+    copies.keep(path.basename(path.dirname(first)))
     await writeFile(filePath, 'second save')
     await copy()
     await writeFile(filePath, 'third save')
@@ -65,7 +65,7 @@ describe('app/map-library/demo-map-copies/DemoMapCopies', () => {
     expect(await readFile(first, 'utf8')).toBe('first save')
     expect(await readFile(third, 'utf8')).toBe('third save')
 
-    copies.keep([])
+    copies.keep(path.basename(path.dirname(third)))
     await copy()
     expect(await readdir(copiesDir)).toHaveLength(1)
   })

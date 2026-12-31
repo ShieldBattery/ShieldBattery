@@ -1,5 +1,5 @@
 //! Starting a sandbox game again on its map file, which has changed in ways a running game can't
-//! take on: anything but the units it places (see [`super::map_units`]).
+//! take on (see [`super::map_file`]).
 //!
 //! The game can't start itself again. It asks the app, which copies the file and starts a new game
 //! in place of this one, and tells it how it is being played ([`SandboxRestart`]) so that the new
@@ -69,7 +69,7 @@ pub(super) fn note_file_changed(changed: bool) {
         changed,
         ..Reload::NONE
     };
-    debug!("Sandbox: the map file changed in more than its units: {changed}");
+    debug!("Sandbox: the map file was saved; has changes this game can't take on: {changed}");
 }
 
 /// Notes that the person asked for the game to start again on the changed file.

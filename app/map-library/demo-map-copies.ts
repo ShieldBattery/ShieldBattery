@@ -23,11 +23,11 @@ async function hashMapFile(filePath: string, format: MapExtension): Promise<stri
 /**
  * Copies of map files on this PC, which demos are played from. StarCraft only opens maps with short
  * file names, which the file itself may not have, and other programs can save, move or delete the
- * file while a demo loads. Only the last copy made is kept, along with those a running demo needs.
+ * file while a demo loads. Only the last copy made is kept, along with the one a running demo needs.
  */
 export class DemoMapCopies {
   private lastCopy: Promise<unknown> = Promise.resolve()
-  private kept: ReadonlyArray<string> = []
+  private kept: string | undefined
 
   constructor(
     private readonly basePath: string,
@@ -39,9 +39,9 @@ export class DemoMapCopies {
     return path.join(this.basePath, hash, `map.${format}`)
   }
 
-  /** Keeps the copies with these hashes when another one is made, instead of those kept before. */
-  keep(hashes: ReadonlyArray<string>): void {
-    this.kept = hashes
+  /** Keeps the copy with this hash when others are made, instead of the one kept before. */
+  keep(hash: string): void {
+    this.kept = hash
   }
 
   /**
@@ -68,7 +68,7 @@ export class DemoMapCopies {
       }
       const { hash, format } = read.file
       if (await this.tryCopy(filePath, hash, format)) {
-        await this.removeAllBut([hash, ...this.kept])
+        await this.removeAllBut([hash, this.kept])
         return read
       }
       if (attempt === COPY_ATTEMPTS) {
@@ -104,7 +104,7 @@ export class DemoMapCopies {
     }
   }
 
-  private async removeAllBut(hashes: ReadonlyArray<string>): Promise<void> {
+  private async removeAllBut(hashes: ReadonlyArray<string | undefined>): Promise<void> {
     for (const name of await readdir(this.basePath)) {
       if (!hashes.includes(name)) {
         // A game that's still closing can have its copy open. The next demo removes that one.

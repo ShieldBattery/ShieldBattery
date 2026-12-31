@@ -8,8 +8,9 @@
 //! with some of the cheats on and with other resources than usual ([`conditions`]), with the AI of
 //! some of its computers off ([`computer_ai`]), and its players at start locations its setup picked
 //! ([`start`]). Nobody in it is ever defeated ([`defeat`]). A game on a map file that is being
-//! edited follows the file: units it places change as they do there ([`map_units`]), and anything
-//! else starts the game again ([`reload`]), in the position it was in ([`carry_over`]).
+//! edited follows the file ([`map_file`]): minerals, geysers and critters change as they do there
+//! ([`map_units`]), and anything else starts the game again ([`reload`]), in the position it was in
+//! ([`carry_over`]).
 //!
 //! The overlay's sandbox controls only queue what the player asks for. Everything queued is carried
 //! out at one fixed point, the start of a logic step before it simulates its frame, so every power
@@ -36,7 +37,7 @@ use scr_analysis::{Analysis, scarf};
 
 use super::thiscall::Thiscall;
 use super::{BwScr, Value};
-use crate::app_messages::{MapUnitChanges, SandboxMapChanged};
+use crate::app_messages::SandboxMapSaved;
 use crate::bw::unit::Unit;
 use crate::bw::{self, Bw};
 use crate::game_thread;
@@ -50,6 +51,7 @@ mod creep;
 #[cfg(debug_assertions)]
 pub(crate) mod debug;
 mod defeat;
+mod map_file;
 mod map_units;
 mod mode;
 mod neutral_sight;
@@ -167,7 +169,7 @@ pub enum SandboxAction {
     /// Simulates one frame while paused.
     StepFrame,
     /// Makes the changes a save of the map file made to the units it places (see [`map_units`]).
-    ChangeMapUnits(MapUnitChanges),
+    ChangeMapUnits(map_file::UnitChanges),
     /// Notes whether the map file, saved again, has changed in ways the running game can't take on
     /// (see [`reload`]).
     NoteMapChanged(bool),
@@ -210,15 +212,12 @@ pub fn queue(action: SandboxAction) {
 }
 
 /// Takes on what a save of the map file changed, or notes that the running game can't.
-pub fn map_file_changed(changed: SandboxMapChanged) {
+pub fn map_file_saved(saved: SandboxMapSaved) {
     if !game_thread::is_sandbox() {
-        warn!("The map file of a game that is no sandbox game was said to change");
+        warn!("The map file of a game that is no sandbox game was said to be saved");
         return;
     }
-    queue(SandboxAction::NoteMapChanged(changed.needs_restart));
-    if let Some(units) = changed.units {
-        queue(SandboxAction::ChangeMapUnits(units));
-    }
+    map_file::note_saved(saved.map_path);
 }
 
 /// Carries out every queued action, in the order they were queued, then writes the wanted cheat
@@ -332,6 +331,7 @@ pub(super) fn reset_for_game_init() {
     computer_ai::reset_for_game_init();
     carry_over::reset_for_game_init();
     mode::reset_for_game_init();
+    map_file::reset_for_game_init();
     map_units::reset_for_game_init();
     reload::reset_for_game_init();
     start::reset_for_game_init();

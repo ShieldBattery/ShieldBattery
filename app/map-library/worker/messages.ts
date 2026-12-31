@@ -8,7 +8,6 @@ import {
   LocalMapQueryResult,
   LocalMapRootFolder,
 } from '../../../common/map-library'
-import { MapChanges } from '../map-changes'
 
 /** The data handed to the map index worker at construction time (via `workerData`). */
 export interface MapIndexWorkerData {
@@ -77,21 +76,18 @@ export interface LogMessage {
 // --- Index worker <-> map reader worker ---
 
 /**
- * Asks a map reader to read and hash a file, to read the facts of the file it last hashed
- * (`summarize` for what the index stores, `describe` for everything about a single file), or to
- * compare two versions of a file.
+ * Asks a map reader to read and hash a file, or to read the facts of the file it last hashed
+ * (`summarize` for what the index stores, `describe` for everything about a single file).
  */
 export type ReaderRequest =
   | { type: 'hash'; id: number; path: string; size: number }
   | { type: 'summarize'; id: number }
   | { type: 'describe'; id: number }
-  | { type: 'compare'; id: number; beforePath: string; afterPath: string }
 
 export type ReaderResponse = { id: number } & (
   | { hash: string }
   | { map: LocalMapInfo }
   | { details: LocalMapDetails }
-  | { changes: MapChanges | undefined }
   | { error: string }
 )
 

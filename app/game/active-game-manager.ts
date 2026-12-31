@@ -50,7 +50,7 @@ import { SbUserId } from '../../common/users/sb-user-id'
 import { gameLogBaseName } from '../log-paths'
 import log from '../logger'
 import { DemoMapCopies } from '../map-library/demo-map-copies'
-import { DemoedMapFile, DemoMapChanged } from '../map-library/demo-map-follower'
+import { DemoedMapFile } from '../map-library/demo-map-follower'
 import { applyLaunchOverridesToSettings, startsInSd } from '../scr-launch-overrides'
 import { LocalSettingsManager, ScrSettingsManager } from '../settings'
 import { isRunningUnderWine } from '../wine'
@@ -1272,9 +1272,9 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     return { path: id, hash, format: mapData.format }
   }
 
-  /** Tells a sandbox game how the map file it's played on was changed. */
-  sendSandboxMapChanged(gameId: string, change: DemoMapChanged) {
-    this.emit('gameCommand', gameId, 'sandboxMapChanged', change)
+  /** Tells a sandbox game that the map file it's played on was saved, and copied to `mapPath`. */
+  sendSandboxMapSaved(gameId: string, mapPath: string) {
+    this.emit('gameCommand', gameId, 'sandboxMapSaved', { mapPath })
   }
 
   handleSandboxRestart(gameId: string, request: SandboxRestartRequest) {
