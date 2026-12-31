@@ -905,8 +905,8 @@ fn a_restart_point_is_confirmed_once_the_game_stands_on_it() {
     let (_, view) = on_setup();
     ui.remember(&view);
     assert_eq!(
-        ui.toast.as_ref().map(|x| x.text.as_str()),
-        Some("Restart now comes back here.")
+        ui.toast.as_ref().map(|x| x.notice),
+        Some(Notice::RestartPointSet)
     );
     ui.toast = None;
     ui.remember(&view);
@@ -1364,6 +1364,75 @@ fn a_changed_map_file_is_reloaded_from_the_bar_under_the_main_one() {
         widget(ctx, map_changed::reload_id())
     });
     assert_eq!(asked, [SandboxCommand::ReloadMap]);
+}
+
+/// The notice up after a frame at `time`, with the game's window in front or not.
+fn notice_at(
+    ctx: &Context,
+    ui: &mut SandboxUi,
+    view: &SandboxView,
+    time: f64,
+    in_front: bool,
+) -> Option<Notice> {
+    let view = SandboxView {
+        in_front,
+        ..view.clone()
+    };
+    ctx.begin_pass(RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), SCREEN)),
+        time: Some(time),
+        ..Default::default()
+    });
+    ui.frame(ctx, &view, None);
+    let mut pass = ctx.end_pass();
+    let _ = ctx.tessellate(pass.shapes, ctx.pixels_per_point());
+    pass.textures_delta.clear();
+    ui.toast.as_ref().map(|x| x.notice)
+}
+
+fn save(number: u32, updated: bool) -> Option<MapSave> {
+    Some(MapSave { number, updated })
+}
+
+#[test]
+fn what_a_save_did_stays_up_until_the_player_had_time_to_read_it() {
+    let (mut ui, mut view) = demo();
+    let ctx = context();
+    let mut at =
+        |view: &SandboxView, time, in_front| notice_at(&ctx, &mut ui, view, time, in_front);
+    assert_eq!(at(&view, 0.0, true), None);
+    view.map_save = save(1, true);
+    assert_eq!(at(&view, 1.0, false), Some(Notice::MapUpdated));
+    assert_eq!(at(&view, 100.0, false), Some(Notice::MapUpdated));
+    // A look too short to read it doesn't count.
+    assert_eq!(at(&view, 101.0, true), Some(Notice::MapUpdated));
+    assert_eq!(at(&view, 102.0, false), Some(Notice::MapUpdated));
+    assert_eq!(at(&view, 200.0, true), Some(Notice::MapUpdated));
+    let read = 200.0 + TOAST_SECS;
+    assert_eq!(at(&view, read - 0.1, true), Some(Notice::MapUpdated));
+    // It fades, and is gone a moment later for good.
+    at(&view, read + 0.01, true);
+    assert_eq!(at(&view, read + 1.0, true), None);
+    assert_eq!(at(&view, read + 2.0, false), None);
+    // The next save is told of even if it did the same.
+    view.map_save = save(2, true);
+    assert_eq!(at(&view, read + 3.0, true), Some(Notice::MapUpdated));
+}
+
+#[test]
+fn a_save_with_nothing_new_doesnt_hide_that_the_game_changed() {
+    let (mut ui, mut view) = demo();
+    let ctx = context();
+    let mut after = |map_save, time| {
+        view.map_save = map_save;
+        notice_at(&ctx, &mut ui, &view, time, false)
+    };
+    assert_eq!(after(save(1, false), 1.0), Some(Notice::NothingToUpdate));
+    assert_eq!(after(save(2, true), 2.0), Some(Notice::MapUpdated));
+    assert_eq!(after(save(3, false), 3.0), Some(Notice::MapUpdated));
+    // The game has to start again on the next one, which the bar in the notice's place says.
+    assert_eq!(after(None, 4.0), None);
+    assert_eq!(after(save(4, false), 5.0), Some(Notice::NothingToUpdate));
 }
 
 #[test]

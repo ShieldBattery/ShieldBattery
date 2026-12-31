@@ -58,13 +58,19 @@ describe('app/map-library/demo-map-follower/DemoMapFollower', () => {
     expect(told).toEqual([['demo', 'v2']])
   })
 
+  test('says nothing of a file that is as it was when the demo was started', async () => {
+    await start()
+    expect(told).toEqual([])
+  })
+
   test('tells of every save, also of one that takes the last one back', async () => {
     await start()
-    told = []
+    await save('v1')
     await save('v2')
     await save('v2')
     await save('v1')
     expect(told).toEqual([
+      ['demo', 'v1'],
       ['demo', 'v2'],
       ['demo', 'v2'],
       ['demo', 'v1'],
@@ -80,7 +86,6 @@ describe('app/map-library/demo-map-follower/DemoMapFollower', () => {
 
   test('passes over a file that is still being written', async () => {
     await start()
-    told = []
     await save(undefined)
     expect(told).toEqual([])
     await save('v2')
@@ -89,7 +94,6 @@ describe('app/map-library/demo-map-follower/DemoMapFollower', () => {
 
   test('goes on after a copy that failed', async () => {
     await start()
-    told = []
     copy.mockRejectedValueOnce(new Error('disk full'))
     await save('v2')
     await save('v3')
@@ -99,7 +103,6 @@ describe('app/map-library/demo-map-follower/DemoMapFollower', () => {
   test('follows one demo at a time', async () => {
     await start('first')
     await start('second')
-    told = []
     expect(watching.size).toBe(1)
     await save('v2')
     expect(told).toEqual([['second', 'v2']])
@@ -112,7 +115,6 @@ describe('app/map-library/demo-map-follower/DemoMapFollower', () => {
 
   test('says nothing about a save read after the demo ended', async () => {
     await start()
-    told = []
     saved = 'v2'
     watching.get(PATH)!()
     follower.stop()

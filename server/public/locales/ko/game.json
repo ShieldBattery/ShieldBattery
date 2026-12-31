@@ -425,6 +425,8 @@
     "leave": "나가기",
     "leaveNote": "게임을 닫습니다.",
     "mapChanged": "맵 파일이 변경되었습니다",
+    "mapNothingToUpdate": "맵 저장됨, 업데이트할 내용 없음",
+    "mapUpdated": "맵 업데이트됨",
     "maxOutUpgrades": "모든 업그레이드 최대로",
     "maxOutUpgradesNote": "세 종족의 모든 업그레이드와 기술입니다.",
     "mineralsAndGas": "미네랄과 가스",

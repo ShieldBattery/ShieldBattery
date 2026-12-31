@@ -455,6 +455,8 @@
     "leave": "Salir",
     "leaveNote": "Cierra el juego.",
     "mapChanged": "El archivo del mapa cambió",
+    "mapNothingToUpdate": "Mapa guardado, nada que actualizar",
+    "mapUpdated": "Mapa actualizado",
     "maxOutUpgrades": "Todas las mejoras al máximo",
     "maxOutUpgradesNote": "Todas las mejoras y habilidades de las tres razas.",
     "mineralsAndGas": "Minerales y gas",

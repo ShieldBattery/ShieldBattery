@@ -15,7 +15,8 @@
 //! the restart point since, at the time the clock said then. What was changed after it is dropped.
 //!
 //! While the map file has changed in a way the running game can't take on, a second bar under the
-//! first says so and starts the game again on it.
+//! first says so and starts the game again on it. What any other save did is a notice under the bar,
+//! which waits for the player to come back from the map editor.
 //!
 //! Everything the player asks for goes out as a [`SandboxCommand`]; what the game makes of it comes
 //! back on a later frame's [`SandboxView`]. The shell owns a [`SandboxUi`], which keeps what is the
@@ -343,6 +344,15 @@ impl MapWindow {
     }
 }
 
+/// What a save of the map file did to the game.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct MapSave {
+    /// Tells this save from the ones before it.
+    pub number: u32,
+    /// Whether the game changed with the file, rather than having no use for what is new in it.
+    pub updated: bool,
+}
+
 /// What the host knows of the sandbox game this frame.
 #[derive(Clone)]
 pub struct SandboxView {
@@ -356,6 +366,10 @@ pub struct SandboxView {
     /// Whether the map file changed in a way the running game can't take on, and it is on the
     /// person to start the game again on it.
     pub map_changed: bool,
+    /// The last save of the map file, unless the game has yet to start again on it.
+    pub map_save: Option<MapSave>,
+    /// Whether the game's window is the one in front.
+    pub in_front: bool,
     pub paused: bool,
     /// Where on [`SPEED_LABELS`] the game runs.
     pub speed: usize,
@@ -393,6 +407,8 @@ impl Default for SandboxView {
             setup_clock: 0,
             edited: false,
             map_changed: false,
+            map_save: None,
+            in_front: true,
             paused: true,
             speed: 2,
             can_change_speed: true,
@@ -460,16 +476,53 @@ impl SandboxView {
     }
 }
 
+/// What a notice under the bar says.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum Notice {
+    RestartPointSet,
+    /// The game changed with its map file.
+    MapUpdated,
+    /// The map file was saved with nothing new for the game.
+    NothingToUpdate,
+}
+
+impl Notice {
+    fn text(self) -> String {
+        match self {
+            Notice::RestartPointSet => {
+                tr!("sandbox.restartPointSet", "Restart now comes back here.")
+            }
+            Notice::MapUpdated => tr!("sandbox.mapUpdated", "Map updated"),
+            Notice::NothingToUpdate => {
+                tr!("sandbox.mapNothingToUpdate", "Map saved, nothing to update")
+            }
+        }
+    }
+
+    fn is_of_map(self) -> bool {
+        matches!(self, Notice::MapUpdated | Notice::NothingToUpdate)
+    }
+}
+
 /// A notice under the bar.
 #[derive(Clone, Debug)]
 struct Toast {
-    text: String,
-    /// When it was first drawn, which is when its hold starts.
+    notice: Notice,
+    /// Since when it has been drawn with the game's window in front, which is what its hold counts.
     since: Option<f64>,
 }
 
+impl Toast {
+    fn new(notice: Notice) -> Toast {
+        Toast {
+            notice,
+            since: None,
+        }
+    }
+}
+
 /// How long a notice stays, in seconds.
-const TOAST_SECS: f64 = 2.5;
+const TOAST_SECS: f64 = 3.0;
 
 /// What a press on the map uses.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -495,6 +548,8 @@ pub struct SandboxUi {
     /// The menu that hangs open.
     menu: Option<Menu>,
     toast: Option<Toast>,
+    /// The save of the map file last told of.
+    map_save: Option<MapSave>,
     /// Commands asked for since the last frame by keys and menus, which the next frame sends.
     pub(crate) pending: Vec<SandboxCommand>,
     /// What the last frame was told, which keys pressed between frames act on.
@@ -709,10 +764,24 @@ impl SandboxUi {
         }
         if self.restart_point_asked && view.mode == Mode::Setup {
             self.restart_point_asked = false;
-            self.toast = Some(Toast {
-                text: tr!("sandbox.restartPointSet", "Restart now comes back here."),
-                since: None,
-            });
+            self.toast = Some(Toast::new(Notice::RestartPointSet));
+        }
+        if self.map_save != view.map_save {
+            self.map_save = view.map_save;
+            self.tell_of_map_save();
+        }
+    }
+
+    /// Puts up what the last save of the map file did, in place of what the one before it did.
+    fn tell_of_map_save(&mut self) {
+        let up = self.toast.as_ref().map(|x| x.notice);
+        match self.map_save {
+            Some(save) if save.updated => self.toast = Some(Toast::new(Notice::MapUpdated)),
+            // The game did change since the player last looked at it.
+            Some(_) if up == Some(Notice::MapUpdated) => (),
+            Some(_) => self.toast = Some(Toast::new(Notice::NothingToUpdate)),
+            None if up.is_some_and(Notice::is_of_map) => self.toast = None,
+            None => (),
         }
     }
 
@@ -779,19 +848,26 @@ impl SandboxUi {
             out.hit_rects.push(changed);
             toast_top = changed.bottom() + UNDER_BAR_GAP;
         }
-        self.draw_toast(ctx, pos2(under_bar_left, toast_top));
+        self.draw_toast(ctx, pos2(under_bar_left, toast_top), view.in_front);
         self.pending.append(&mut asked);
         out.commands = std::mem::take(&mut self.pending);
         out
     }
 
-    /// Draws the notice up, if one is, with its corner at `at`. It takes no input.
-    fn draw_toast(&mut self, ctx: &Context, at: Pos2) {
+    /// Draws the notice up, if one is, with its corner at `at`. It takes no input, and stays while
+    /// the game's window isn't `in_front`.
+    fn draw_toast(&mut self, ctx: &Context, at: Pos2, in_front: bool) {
         let Some(toast) = self.toast.as_mut() else {
             return;
         };
         let now = ctx.input(|input| input.time);
-        let since = *toast.since.get_or_insert(now);
+        if !in_front {
+            toast.since = None;
+        }
+        let since = match in_front {
+            true => *toast.since.get_or_insert(now),
+            false => now,
+        };
         let remaining = TOAST_SECS - (now - since);
         if remaining > 0.0 {
             ctx.request_repaint_after_secs(remaining as f32);
@@ -803,7 +879,7 @@ impl SandboxUi {
             .pivot(Align2::LEFT_TOP)
             .fixed_pos(at);
         let text_spec = text::body(15.0, BodyWeight::Semibold);
-        let text = toast.text.clone();
+        let text = toast.notice.text();
         let shown = motion::presence_area(
             ctx,
             Id::new("sb_sandbox_toast_presence"),

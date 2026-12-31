@@ -38,8 +38,8 @@ export class DemoMapFollower {
   constructor(private readonly options: DemoMapFollowerOptions) {}
 
   /**
-   * Tells the demo `gameId`, which just started playing, which version of `file` there is now, and
-   * again whenever the file is saved.
+   * Tells the demo `gameId`, which just started playing, of each save of `file` from now on, and of
+   * one made since the demo was given its version.
    */
   start(gameId: string, file: DemoedMapFile): void {
     if (this.following?.gameId === gameId) {
@@ -57,7 +57,7 @@ export class DemoMapFollower {
     this.following = following
     following.stopWatching = this.options.watch(file.path, () => this.queueCopy(following))
     // The file can have been saved while the game was loading
-    this.queueCopy(following)
+    this.queueCopy(following, file.hash)
   }
 
   /** Stops following the file of the demo `gameId`, or of any demo if it's left out. */
@@ -68,9 +68,10 @@ export class DemoMapFollower {
     }
   }
 
-  private queueCopy(following: Following): void {
+  /** Copies the file and tells the demo of it, unless it's still the version `unlessHash`. */
+  private queueCopy(following: Following, unlessHash?: string): void {
     following.lastCopy = following.lastCopy
-      .then(() => this.copy(following))
+      .then(() => this.copy(following, unlessHash))
       .catch(err => {
         // The demo stays as it is until the next save
         this.options.logger.verbose(
@@ -79,12 +80,12 @@ export class DemoMapFollower {
       })
   }
 
-  private async copy(following: Following): Promise<void> {
+  private async copy(following: Following, unlessHash?: string): Promise<void> {
     if (this.following !== following) {
       return
     }
     const read = await this.options.copy(following.file.path)
-    if (read.status === 'read' && this.following === following) {
+    if (read.status === 'read' && read.file.hash !== unlessHash && this.following === following) {
       this.options.onSaved(following.gameId, read.file.hash, read.file.format)
     }
   }

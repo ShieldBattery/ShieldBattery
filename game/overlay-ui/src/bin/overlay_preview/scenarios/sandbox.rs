@@ -5,8 +5,8 @@
 use egui::{Color32, Rect};
 use overlay_ui::observer::ProductionIcon;
 use overlay_ui::sandbox::{
-    BlockedTiles, Cheat, MapUnitView, MapWindow, Mode, NEUTRAL_PLAYER, PlayerView, Research,
-    ResearchState, SandboxUi, SandboxView, SelectedUpgradeView, SelectionView, SpawnRace,
+    BlockedTiles, Cheat, MapSave, MapUnitView, MapWindow, Mode, NEUTRAL_PLAYER, PlayerView,
+    Research, ResearchState, SandboxUi, SandboxView, SelectedUpgradeView, SelectionView, SpawnRace,
     StateUnavailable, research_views, spawn_units,
 };
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,8 @@ pub struct Knobs {
     pub edited: bool,
     /// Whether the map file changed and waits to be reloaded.
     pub map_changed: bool,
+    /// What the last save of the map file did, whose notice stays up here.
+    pub map_save: MapSaveKnob,
     pub paused: bool,
     pub open: OpenKnob,
     /// The units selected.
@@ -37,6 +39,7 @@ impl Default for Knobs {
             run: true,
             edited: false,
             map_changed: false,
+            map_save: MapSaveKnob::NotSaved,
             paused: false,
             open: OpenKnob::Nothing,
             selection: SelectionKnob::Nothing,
@@ -44,6 +47,14 @@ impl Default for Knobs {
             eud: false,
         }
     }
+}
+
+/// What the last save of the map file did, as the preview persists it.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MapSaveKnob {
+    NotSaved,
+    Updated,
+    NothingToUpdate,
 }
 
 /// The units selected, as the preview persists it.
@@ -197,10 +208,14 @@ pub enum Preset {
     MapChanged,
     /// The same, with a panel out on either side.
     MapChangedBetweenPanels,
+    /// A save of the map file changed the running game.
+    MapUpdated,
+    /// A save of the map file had nothing new for the game, with a panel out on either side.
+    MapNothingToUpdate,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 21] = [
+    pub const ALL: [Preset; 23] = [
         Preset::Running,
         Preset::More,
         Preset::You,
@@ -222,6 +237,8 @@ impl Preset {
         Preset::NoReturn,
         Preset::MapChanged,
         Preset::MapChangedBetweenPanels,
+        Preset::MapUpdated,
+        Preset::MapNothingToUpdate,
     ];
 
     pub fn label(self) -> &'static str {
@@ -247,6 +264,8 @@ impl Preset {
             Preset::NoReturn => "no-return",
             Preset::MapChanged => "map-changed",
             Preset::MapChangedBetweenPanels => "map-changed-between-panels",
+            Preset::MapUpdated => "map-updated",
+            Preset::MapNothingToUpdate => "map-nothing-to-update",
         }
     }
 
@@ -320,6 +339,11 @@ impl Preset {
             Preset::MapChangedBetweenPanels => {
                 sandbox.open = OpenKnob::Both;
                 sandbox.map_changed = true;
+            }
+            Preset::MapUpdated => sandbox.map_save = MapSaveKnob::Updated,
+            Preset::MapNothingToUpdate => {
+                sandbox.open = OpenKnob::Both;
+                sandbox.map_save = MapSaveKnob::NothingToUpdate;
             }
         }
     }
@@ -438,6 +462,18 @@ pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
         setup_clock: 0,
         edited: knobs.edited,
         map_changed: knobs.map_changed,
+        map_save: match knobs.map_save {
+            MapSaveKnob::NotSaved => None,
+            MapSaveKnob::Updated => Some(MapSave {
+                number: 1,
+                updated: true,
+            }),
+            MapSaveKnob::NothingToUpdate => Some(MapSave {
+                number: 2,
+                updated: false,
+            }),
+        },
+        in_front: knobs.map_save == MapSaveKnob::NotSaved,
         paused: knobs.paused,
         speed: 2,
         state_unavailable: knobs.eud.then_some(StateUnavailable::EudTriggers),
@@ -518,6 +554,16 @@ pub fn knobs_ui(knobs: &mut crate::knobs::Knobs, ui: &mut egui::Ui) -> bool {
     changed |= ui
         .checkbox(&mut sandbox.map_changed, "map file changed")
         .changed();
+    ui.horizontal(|ui| {
+        ui.label("Map file:");
+        for (save, label) in [
+            (MapSaveKnob::NotSaved, "not saved"),
+            (MapSaveKnob::Updated, "updated"),
+            (MapSaveKnob::NothingToUpdate, "nothing to update"),
+        ] {
+            changed |= ui.radio_value(&mut sandbox.map_save, save, label).changed();
+        }
+    });
     changed |= ui.checkbox(&mut sandbox.paused, "paused").changed();
     changed |= ui.checkbox(&mut sandbox.eud, "EUD map").changed();
     changed |= ui

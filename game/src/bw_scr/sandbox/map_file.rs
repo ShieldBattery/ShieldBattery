@@ -8,6 +8,9 @@
 //! [`super::map_units`]), and otherwise it has to start again (see [`super::reload`]).
 //!
 //! A game that has to start again still has the version it had, which the next save is compared with.
+//!
+//! The controls tell the person of each save the game followed, also of one with nothing new for it.
+//! A game started again in place of another tells of the save that took it.
 
 use std::collections::HashMap;
 use std::error::Error;
@@ -18,11 +21,13 @@ use broodmap::chk::terrain::TileId;
 use broodmap::chk::tileset::Tileset;
 use broodmap::{Chk, extract_chk_from_map};
 use bw_dat::UnitId;
+use overlay_ui::sandbox::MapSave;
 use parking_lot::Mutex;
 
 use super::control::{is_critter, is_resource};
-use super::{SandboxAction, queue};
+use super::{SandboxAction, conditions, map_units, queue, reload};
 use crate::app_messages::GameType;
+use crate::bw_scr::BwScr;
 use crate::game_thread;
 use crate::sandbox_position::NEUTRAL;
 
@@ -47,8 +52,8 @@ pub struct UnitChanges {
 }
 
 /// What a save of the map file takes of the running game to match it.
-#[derive(Debug, PartialEq, Eq)]
-enum Change {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Change {
     Nothing,
     Units(UnitChanges),
     StartingAgain,
@@ -89,9 +94,65 @@ static CURRENT: Mutex<Option<Current>> = Mutex::new(None);
 /// The path of the copy of the last save, until that is looked at.
 static LAST_SAVE: Mutex<Option<String>> = Mutex::new(None);
 
+/// The saves the game followed, for the controls to tell of the last one.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+struct Followed {
+    /// How many there were.
+    count: u32,
+    /// Whether the last one changed the game. `None` if there was none, or if the game has to start
+    /// again on what was saved since.
+    updated: Option<bool>,
+}
+
+impl Followed {
+    const NONE: Followed = Followed {
+        count: 0,
+        updated: None,
+    };
+
+    fn note(&mut self, change: &Change) {
+        self.count += 1;
+        self.updated = match change {
+            Change::Nothing => Some(false),
+            Change::Units(_) => Some(true),
+            Change::StartingAgain => None,
+        };
+    }
+
+    fn last(self) -> Option<MapSave> {
+        self.updated.map(|updated| MapSave {
+            number: self.count,
+            updated,
+        })
+    }
+}
+
+static FOLLOWED: Mutex<Followed> = Mutex::new(Followed::NONE);
+
 /// Forgets the game before, as a game starts.
 pub(super) fn reset_for_game_init() {
     *CURRENT.lock() = None;
+    *FOLLOWED.lock() = match conditions::carried_over() {
+        Some(_) => Followed {
+            count: 1,
+            updated: Some(true),
+        },
+        None => Followed::NONE,
+    };
+}
+
+/// The last save of the file, unless the game has yet to start again on it.
+pub(super) fn last_save() -> Option<MapSave> {
+    FOLLOWED.lock().last()
+}
+
+/// Has the game take on what a save changed, or start again where it can't.
+pub(super) unsafe fn follow(bw: &BwScr, change: Change) {
+    FOLLOWED.lock().note(&change);
+    reload::note_file_changed(change == Change::StartingAgain);
+    if let Change::Units(changes) = change {
+        unsafe { map_units::change(bw, changes) };
+    }
 }
 
 /// Finds out what the save copied to `path` changed, on a thread of its own, and has the game act
@@ -128,12 +189,7 @@ fn look_at_last_save() {
             }
         }
     };
-    queue(SandboxAction::NoteMapChanged(
-        change == Change::StartingAgain,
-    ));
-    if let Change::Units(changes) = change {
-        queue(SandboxAction::ChangeMapUnits(changes));
-    }
+    queue(SandboxAction::FollowMapFile(change));
 }
 
 impl Current {
@@ -394,6 +450,22 @@ mod test {
         assert_eq!(change(&[burrowed], &[critter]), Change::StartingAgain);
         let invincible = in_state(critter, UnitState::INVINCIBLE);
         assert_eq!(unit_changes(&[critter], &[invincible]).1.len(), 1);
+    }
+
+    #[test]
+    fn each_save_followed_is_told_of_until_the_game_has_to_start_again() {
+        let mut followed = Followed::NONE;
+        assert_eq!(followed.last(), None);
+        let mut after = |change| {
+            followed.note(&change);
+            followed.last().map(|x| (x.number, x.updated))
+        };
+        let units = || Change::Units(UnitChanges::default());
+        assert_eq!(after(units()), Some((1, true)));
+        assert_eq!(after(units()), Some((2, true)));
+        assert_eq!(after(Change::StartingAgain), None);
+        // Another save took back what the game would have had to start again for.
+        assert_eq!(after(Change::Nothing), Some((4, false)));
     }
 
     #[test]

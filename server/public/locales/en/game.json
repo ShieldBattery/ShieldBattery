@@ -440,6 +440,8 @@
     "leave": "Leave",
     "leaveNote": "Closes the game.",
     "mapChanged": "The map file changed",
+    "mapNothingToUpdate": "Map saved, nothing to update",
+    "mapUpdated": "Map updated",
     "maxOutUpgrades": "Max out all upgrades",
     "maxOutUpgradesNote": "Every upgrade and ability of all three races.",
     "mineralsAndGas": "Minerals and gas",

@@ -31,7 +31,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use bw_dat::{UnitId, UpgradeId};
-use overlay_ui::sandbox::{Cheat, Research, SpawnRace, resources_when_new, spawn_positions};
+use overlay_ui::sandbox::{
+    Cheat, MapSave, Research, SpawnRace, resources_when_new, spawn_positions,
+};
 use parking_lot::Mutex;
 use scr_analysis::{Analysis, scarf};
 
@@ -40,7 +42,7 @@ use super::{BwScr, Value};
 use crate::app_messages::SandboxMapSaved;
 use crate::bw::unit::Unit;
 use crate::bw::{self, Bw};
-use crate::game_thread;
+use crate::{forge, game_thread};
 
 mod building_rules;
 mod carry_over;
@@ -168,11 +170,9 @@ pub enum SandboxAction {
     SetPaused(bool),
     /// Simulates one frame while paused.
     StepFrame,
-    /// Makes the changes a save of the map file made to the units it places (see [`map_units`]).
-    ChangeMapUnits(map_file::UnitChanges),
-    /// Notes whether the map file, saved again, has changed in ways the running game can't take on
-    /// (see [`reload`]).
-    NoteMapChanged(bool),
+    /// Takes on what a save of the map file changed, or notes that the running game can't (see
+    /// [`map_file`]).
+    FollowMapFile(map_file::Change),
     /// Starts the game again on the changed map file.
     Reload,
 }
@@ -664,8 +664,7 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 mode::leave_setup(bw);
                 pace::ask_for_step(bw);
             }
-            SandboxAction::ChangeMapUnits(changes) => map_units::change(bw, changes),
-            SandboxAction::NoteMapChanged(changed) => reload::note_file_changed(changed),
+            SandboxAction::FollowMapFile(change) => map_file::follow(bw, change),
             SandboxAction::Reload => reload::press(),
         }
     }
@@ -1091,6 +1090,10 @@ pub struct PanelState {
     /// Whether the map file changed in ways that take starting the game again, which would lose
     /// units the person added or bring back ones they removed.
     pub map_changed: bool,
+    /// The last save of the map file, unless the game has yet to start again on it.
+    pub map_save: Option<MapSave>,
+    /// Whether the game's window is in front.
+    pub in_front: bool,
     /// The players of the game: the person, then the computers.
     pub players: Vec<PlayerPanel>,
     /// The players the person sees as, a bit each.
@@ -1139,6 +1142,8 @@ pub(super) unsafe fn panel_state(bw: &BwScr) -> Option<PanelState> {
             setup_clock: mode::setup_clock(),
             edited: mode::has_edits_to_lose(),
             map_changed: reload::waits_for_person(bw),
+            map_save: map_file::last_save(),
+            in_front: forge::game_window_in_front(),
             players,
             visions: bw.local_visions.resolve(),
         })

@@ -470,6 +470,8 @@
     "leave": "Выйти",
     "leaveNote": "Закрывает игру.",
     "mapChanged": "Файл карты изменён",
+    "mapNothingToUpdate": "Карта сохранена, обновлять нечего",
+    "mapUpdated": "Карта обновлена",
     "maxOutUpgrades": "Все улучшения на максимум",
     "maxOutUpgradesNote": "Все улучшения и способности всех трёх рас.",
     "mineralsAndGas": "Минералы и газ",

@@ -73,6 +73,8 @@ pub(super) fn build_view(
         setup_clock: state.setup_clock,
         edited: state.edited,
         map_changed: state.map_changed,
+        map_save: state.map_save,
+        in_front: state.in_front,
         paused: state.paused,
         speed: SPEEDS
             .iter()
@@ -442,6 +444,8 @@ mod tests {
             setup_clock: 0,
             edited: false,
             map_changed: false,
+            map_save: None,
+            in_front: true,
             players: Vec::new(),
             visions: 1,
         }

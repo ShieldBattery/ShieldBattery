@@ -425,6 +425,8 @@
     "leave": "离开",
     "leaveNote": "关闭游戏。",
     "mapChanged": "地图文件已更改",
+    "mapNothingToUpdate": "地图已保存，无需更新",
+    "mapUpdated": "地图已更新",
     "maxOutUpgrades": "所有升级升满",
     "maxOutUpgradesNote": "三个种族的全部升级和技能。",
     "mineralsAndGas": "水晶矿和气矿",
