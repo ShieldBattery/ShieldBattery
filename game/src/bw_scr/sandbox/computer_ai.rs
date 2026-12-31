@@ -23,7 +23,7 @@
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use bw_dat::{OrderId, Unit};
+use bw_dat::{OrderId, Unit, UnitId};
 
 use crate::bw::{self, Bw};
 use crate::bw_scr::BwScr;
@@ -73,8 +73,26 @@ pub(super) unsafe fn turn_off(bw: &'static BwScr, players: &[u8]) {
 }
 
 /// Gives every unit of `player` that is idle on its units.dat computer idle order the human idle
-/// order instead, the way the game issues an idle order. Returns how many units it gave one.
+/// order instead. Returns how many units it gave one.
 unsafe fn give_human_idle_orders(bw: &'static BwScr, player: u8) -> u32 {
+    unsafe { switch_idle_orders(bw, player, UnitId::ai_init_order, UnitId::human_init_order) }
+}
+
+/// Gives every unit of `player` that is idle on its units.dat human idle order the computer idle
+/// order instead, on which the AI's buildings take up what it wants made. Returns how many units
+/// it gave one.
+pub(super) unsafe fn give_computer_idle_orders(bw: &'static BwScr, player: u8) -> u32 {
+    unsafe { switch_idle_orders(bw, player, UnitId::human_init_order, UnitId::ai_init_order) }
+}
+
+/// Gives every unit of `player` that is idle on the order `from` gives for its kind the one `to`
+/// gives, the way the game issues an idle order.
+unsafe fn switch_idle_orders(
+    bw: &'static BwScr,
+    player: u8,
+    from: fn(UnitId) -> OrderId,
+    to: fn(UnitId) -> OrderId,
+) -> u32 {
     unsafe {
         let units: Vec<Unit> = bw
             .active_units()
@@ -82,19 +100,11 @@ unsafe fn give_human_idle_orders(bw: &'static BwScr, player: u8) -> u32 {
             .collect();
         let mut reissued = 0;
         for unit in units {
-            let id = unit.id();
-            let (computer, human) = (id.ai_init_order(), id.human_init_order());
-            if unit.order() != computer
-                || computer == human
-                || !(**unit).order_queue_begin.is_null()
-            {
+            let (from, to) = (from(unit.id()), to(unit.id()));
+            if unit.order() != from || from == to || !(**unit).order_queue_begin.is_null() {
                 continue;
             }
-            issue_order_without_target(bw, unit, human);
-            debug!(
-                "Sandbox: unit {:#x} of player {player}: idle order {:#x} -> {:#x}",
-                id.0, computer.0, human.0,
-            );
+            issue_order_without_target(bw, unit, to);
             reissued += 1;
         }
         reissued

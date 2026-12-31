@@ -9,7 +9,7 @@
 //! some of its computers off ([`computer_ai`]), and its players at start locations its setup picked
 //! ([`start`]). Nobody in it is ever defeated ([`defeat`]). A game on a map file that is being
 //! edited follows the file: units it places change as they do there ([`map_units`]), and anything
-//! else starts the game again ([`reload`]).
+//! else starts the game again ([`reload`]), in the position it was in ([`carry_over`]).
 //!
 //! The overlay's sandbox controls only queue what the player asks for. Everything queued is carried
 //! out at one fixed point, the start of a logic step before it simulates its frame, so every power
@@ -42,6 +42,7 @@ use crate::bw::{self, Bw};
 use crate::game_thread;
 
 mod building_rules;
+mod carry_over;
 mod computer_ai;
 pub(super) mod conditions;
 mod control;
@@ -64,6 +65,7 @@ mod unseen;
 
 use building_rules::BuildingRules;
 pub(super) use building_rules::blocked_tiles;
+use carry_over::AiHandover;
 use conditions::CheatSetting;
 pub(super) use control::intercept as intercept_command;
 pub(super) use control::{SelectGesture, draw_as_person, note_gesture, note_selected};
@@ -72,8 +74,8 @@ use neutral_sight::TargetOrders;
 pub(super) use neutral_sight::{hook as hook_target_orders, with_target_seen};
 pub(super) use orders::running_commands;
 pub use pace::{SPEEDS, Speed};
-pub(super) use start::create_starting_units;
 use start::log_starting_players;
+pub(super) use start::{create_starting_units, keep_colors};
 pub use state::StatePanel;
 use unit_upgrades::UpgradeReaders;
 pub(super) use unit_upgrades::{
@@ -235,6 +237,11 @@ pub(super) unsafe fn apply_pending(bw: &BwScr) {
         disable_defeat_if_due(bw);
         log_starting_players(bw);
         map_units::note_if_due(bw);
+        // What the person asked for meanwhile is for the position that is being made.
+        if carry_over::is_running() {
+            assert_cheat_flags(bw);
+            return;
+        }
         mode::start_if_due(bw);
         let actions = mem::take(&mut *PENDING.lock());
         let acted = !actions.is_empty();
@@ -273,10 +280,15 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
 /// followed by [`after_step`]: just that one outside a sandbox game and for its first step, and
 /// otherwise as many as the sandbox's pause and speed call for (see [`pace`]), as the person
 /// themselves even while they act as another player (see [`control`]). What no player sees is shown
-/// again after them on a revealed map (see [`unseen`]), before the selection is looked at.
-pub(super) unsafe fn run_logic_steps(bw: &BwScr, mut step: impl FnMut() -> usize) -> usize {
-    if !game_thread::is_sandbox() || !bw.first_game_logic_frame_done.load(Ordering::Relaxed) {
+/// again after them on a revealed map (see [`unseen`]), before the selection is looked at. A game
+/// that goes on from the position of another one runs all it takes to get there as its first step
+/// (see [`carry_over`]).
+pub(super) unsafe fn run_logic_steps(bw: &'static BwScr, mut step: impl FnMut() -> usize) -> usize {
+    if !game_thread::is_sandbox() {
         return step();
+    }
+    if !bw.first_game_logic_frame_done.load(Ordering::Relaxed) {
+        return unsafe { carry_over::go_on(bw, &mut step) }.unwrap_or_else(step);
     }
     unsafe {
         control::as_person(bw, || {
@@ -293,6 +305,12 @@ pub(super) unsafe fn before_leaving(bw: &BwScr) {
     if game_thread::is_sandbox() {
         unsafe { control::as_person(bw, || control::release(bw)) };
     }
+}
+
+/// Whether the game's sounds, messages and triggers are held back: the position a game goes on from
+/// is being made (see [`carry_over`]).
+pub(super) fn is_going_on() -> bool {
+    game_thread::is_sandbox() && carry_over::is_running()
 }
 
 /// Whether the fog mask is to draw no fog: the map of a sandbox game is revealed.
@@ -312,6 +330,7 @@ pub(super) fn reset_for_game_init() {
     possessions::reset_for_game_init();
     unit_upgrades::reset_for_game_init();
     computer_ai::reset_for_game_init();
+    carry_over::reset_for_game_init();
     mode::reset_for_game_init();
     map_units::reset_for_game_init();
     reload::reset_for_game_init();
@@ -1119,7 +1138,7 @@ pub(super) unsafe fn panel_state(bw: &BwScr) -> Option<PanelState> {
             clock: mode::clock_at(bw.rollback_frame_count().unwrap_or(0)),
             setup_clock: mode::setup_clock(),
             edited: mode::has_edits_to_lose(),
-            map_changed: reload::waits_for_person(),
+            map_changed: reload::waits_for_person(bw),
             players,
             visions: bw.local_visions.resolve(),
         })
@@ -1183,6 +1202,8 @@ pub(super) struct SandboxEngine {
     target_orders: TargetOrders,
     /// `order_die(this = unit)`, which takes a unit given Die off the map at once.
     order_die: Option<Thiscall<unsafe extern "C" fn(*mut bw::Unit)>>,
+    /// What a computer's units are handed to its AI with.
+    ai_handover: Option<AiHandover>,
     /// `create_starting_units()`, which makes every player's starting units of a melee game at
     /// their start locations. Hooked to start the players at the start locations the setup picked.
     pub(super) create_starting_units: Option<scr_analysis::VirtualAddress>,
@@ -1399,9 +1420,10 @@ impl UnitCreation {
 }
 
 /// Takes the geyser `building`, a gas building just made, stands on off the map, the gas it held
-/// left in the building. A gas building the game builds is the geyser it went on, made its
-/// builder's, and leaves a geyser where it stood once destroyed; the one the game's Create Unit
-/// makes is a new unit, which would leave the geyser on the map under it.
+/// and the resource area it is part of left in the building. A gas building the game builds is the
+/// geyser it went on, made its builder's, and leaves a geyser where it stood once destroyed; the
+/// one the game's Create Unit makes is a new unit, which would leave the geyser on the map under
+/// it.
 unsafe fn take_geyser_under(bw: &BwScr, building: Unit) {
     unsafe {
         let position = building.position();
@@ -1417,6 +1439,9 @@ unsafe fn take_geyser_under(bw: &BwScr, building: Unit) {
             return;
         };
         (**building).unit_specific2.resource.amount = geyser.resource_amount();
+        // By which a computer's town finds what its workers can gather.
+        (**building).unit_specific2.resource.resource_area =
+            (***geyser).unit_specific2.resource.resource_area;
         erase(
             bw,
             &geysers,
@@ -1516,6 +1541,13 @@ impl SandboxEngine {
                 kill_unit.is_some(),
             );
         }
+        let ai_handover = AiHandover::analyze(analysis, ctx);
+        if ai_handover.is_none() {
+            warn!(
+                "Could not find what hands units to the computers' AI; where a sandbox game goes on \
+                 from another's position, the AI has no units"
+            );
+        }
         let create_starting_units = analysis.create_starting_units();
         if create_starting_units.is_none() {
             warn!("Could not find create_starting_units; a sandbox game starts where it's put");
@@ -1534,6 +1566,7 @@ impl SandboxEngine {
             upgrade_readers,
             target_orders: TargetOrders::analyze(analysis),
             order_die,
+            ai_handover,
             create_starting_units,
             player_trigger_lists: analysis
                 .player_trigger_lists()

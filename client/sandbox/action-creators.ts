@@ -333,8 +333,16 @@ export function startLocalSandboxGame(
   })
 }
 
-/** The sandbox game last launched on a map file on this PC: how it was set up, and its players. */
-let lastLocalGame: { gameId: string; sandbox: SandboxSetup; slots: PlayerInfo[] } | undefined
+/** A sandbox game launched on a map file on this PC. */
+export interface LocalSandboxGame {
+  gameId: string
+  sandbox: SandboxSetup
+  slots: PlayerInfo[]
+  seed: number
+}
+
+/** The sandbox game last launched on a map file on this PC. */
+let lastLocalGame: LocalSandboxGame | undefined
 
 export function getLastLocalSandboxGame() {
   return lastLocalGame
@@ -342,12 +350,17 @@ export function getLastLocalSandboxGame() {
 
 /**
  * Launches a sandbox game on `map` right away, replacing the one that's running. With `restart`, it
- * goes on from the game that asked for that. Settles as {@link startSandboxGame} does.
+ * goes on from the game that asked for that, and with that game's `seed`, StarCraft makes the
+ * same random choices. Settles as {@link startSandboxGame} does.
  */
 export function launchSandboxGame(
   map: ReadonlyDeep<MapInfoJson>,
   sandbox: SandboxSetup,
-  { isLocalMap, restart }: { isLocalMap: boolean; restart?: SandboxRestartRequest },
+  {
+    isLocalMap,
+    restart,
+    seed = Math.floor(Math.random() * 0x7fffffff),
+  }: { isLocalMap: boolean; restart?: SandboxRestartRequest; seed?: number },
   spec: RequestHandlingSpec<void>,
 ): ThunkAction {
   return abortableThunk(spec, async (dispatch, getState) => {
@@ -388,11 +401,11 @@ export function launchSandboxGame(
       slots,
       host: human,
       users: [localUser],
-      seed: Math.floor(Math.random() * 0x7fffffff),
+      seed,
       isSandbox: true,
       sandboxOptions: { ...sandboxOptionsFor(sandbox), carriedOver: restart?.carriedOver },
     }
-    lastLocalGame = isLocalMap ? { gameId: setup.gameId, sandbox, slots } : undefined
+    lastLocalGame = isLocalMap ? { gameId: setup.gameId, sandbox, slots, seed } : undefined
 
     const forgetGame = () => {
       if (jotaiStore.get(participatingGameAtom)?.gameId === setup.gameId) {

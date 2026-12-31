@@ -19,6 +19,7 @@ use parking_lot::Mutex;
 
 use super::{conditions, keep_wanted_cheat_flags, map_units, pace, reveal, state};
 use crate::bw_scr::BwScr;
+use crate::sandbox_position::Position;
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum Mode {
@@ -43,7 +44,12 @@ struct ModeState {
     started: Started,
     /// What the clock says on the setup, in frames.
     setup_clock: u32,
-    /// The frame count the game ran from the setup at.
+    /// Whether the person made the setup, rather than it being how the map starts.
+    own_setup: bool,
+    /// How many frames past the setup the game was when it ran from it: none, unless it went on
+    /// from the position of the game before.
+    ran_before: u32,
+    /// The frame count the game ran from the setup, or went on from that position, at.
     run_from: u32,
     /// Whether the person changed the world since it ran from the setup, which Restart would drop.
     edited: bool,
@@ -55,6 +61,8 @@ impl ModeState {
             mode: Mode::Setup,
             started: Started::No,
             setup_clock: 0,
+            own_setup: false,
+            ran_before: 0,
             run_from: 0,
             edited: false,
         }
@@ -63,7 +71,7 @@ impl ModeState {
     /// What the clock says at frame count `frame`, in frames.
     fn clock_at(&self, frame: u32) -> u32 {
         match self.mode {
-            Mode::Run => self.setup_clock + frame.saturating_sub(self.run_from),
+            Mode::Run => self.setup_clock + self.ran_before + frame.saturating_sub(self.run_from),
             Mode::Setup => self.setup_clock,
         }
     }
@@ -98,11 +106,57 @@ unsafe fn clock(bw: &BwScr) -> u32 {
 }
 
 /// Notes that the person changed the world: once the game has run on from the setup, going back to
-/// it drops the change.
+/// it drops the change, and on the setup it makes the setup theirs.
 pub(super) fn note_edited() {
     let mut state = MODE.lock();
-    if state.mode == Mode::Run {
-        state.edited = true;
+    match state.mode {
+        Mode::Run => state.edited = true,
+        Mode::Setup => state.own_setup = true,
+    }
+}
+
+/// Where the game is, for one that takes its place to go on from.
+pub(super) struct Moment {
+    pub clock: u32,
+    pub on_setup: bool,
+    pub own_setup: bool,
+    pub edited: bool,
+}
+
+pub(super) unsafe fn moment(bw: &BwScr) -> Moment {
+    let clock = unsafe { clock(bw) };
+    let state = MODE.lock();
+    Moment {
+        clock,
+        on_setup: state.mode == Mode::Setup,
+        own_setup: state.own_setup,
+        edited: state.edited,
+    }
+}
+
+/// Goes on from `position`, now that the game is in it. Its setup is how the map starts, which was
+/// kept before, or if the person had made one of their own, the position itself.
+pub(super) unsafe fn go_on_from(bw: &BwScr, position: &Position) {
+    unsafe {
+        {
+            let mut state = MODE.lock();
+            state.started = Started::Yes;
+            if position.own_setup {
+                state.mode = Mode::Setup;
+                state.own_setup = true;
+                state.setup_clock = position.clock;
+            } else {
+                state.ran_before = position.clock;
+                state.run_from = bw.rollback_frame_count().unwrap_or(0);
+                state.edited = position.edited;
+            }
+        }
+        if !position.on_setup {
+            leave_setup(bw);
+        }
+        if conditions::carried_over().is_some_and(|x| x.paused) {
+            pace::set_paused(bw, true);
+        }
     }
 }
 
@@ -111,9 +165,10 @@ pub(super) fn has_edits_to_lose() -> bool {
     MODE.lock().edited && state::is_kept()
 }
 
-/// Runs a game that has just started from its setup, the position its first logic step leaves: the
-/// first call, in that step, prepares the snapshots the setup is kept with, so that keeping it
-/// doesn't wait on them, and the second runs from what the step made.
+/// Runs a game that has just started from its setup, the position its first logic step leaves, or
+/// stands it there where the game it took the place of was paused: the first call, in that step,
+/// prepares the snapshots the setup is kept with, so that keeping it doesn't wait on them, and the
+/// second runs from what the step made.
 pub(super) unsafe fn start_if_due(bw: &BwScr) {
     let started = {
         let mut mode = MODE.lock();
@@ -127,12 +182,10 @@ pub(super) unsafe fn start_if_due(bw: &BwScr) {
     unsafe {
         match started {
             Started::No => state::prepare(bw),
-            Started::FirstStep => {
-                run_from_setup(bw);
-                if conditions::carried_over().is_some_and(|x| x.paused) {
-                    pace::set_paused(bw, true);
-                }
+            Started::FirstStep if conditions::carried_over().is_some_and(|x| x.paused) => {
+                pace::set_paused(bw, true);
             }
+            Started::FirstStep => run_from_setup(bw),
             Started::Yes => (),
         }
     }
@@ -149,6 +202,7 @@ pub(super) unsafe fn leave_setup(bw: &BwScr) {
         {
             let mut state = MODE.lock();
             state.run_from = bw.rollback_frame_count().unwrap_or(0);
+            state.ran_before = 0;
             state.edited = false;
         }
         set(Mode::Run);
@@ -226,7 +280,11 @@ pub(super) unsafe fn start_from_here(bw: &BwScr) {
             return;
         }
         let reached = clock(bw);
-        MODE.lock().setup_clock = reached;
+        {
+            let mut state = MODE.lock();
+            state.setup_clock = reached;
+            state.own_setup = true;
+        }
         back_to_setup(bw);
     }
 }
@@ -253,5 +311,7 @@ mod test {
         state.mode = Mode::Run;
         state.run_from = 140;
         assert_eq!(state.clock_at(165), 125);
+        state.ran_before = 1000;
+        assert_eq!(state.clock_at(165), 1125);
     }
 }

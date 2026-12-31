@@ -94,6 +94,7 @@ mod rollback_live;
 mod rollback_probe;
 #[cfg(debug_assertions)]
 mod rollback_soak;
+mod sandbox_position;
 mod scr_stdout;
 mod snp;
 mod stall_watch;

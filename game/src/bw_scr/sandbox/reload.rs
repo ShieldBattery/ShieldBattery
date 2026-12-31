@@ -6,9 +6,10 @@
 //! one goes on from there. It keeps running until the app quits it: a file that can't be played
 //! changes nothing here, and its next save has the app tell of the change again.
 //!
-//! That is asked for at once unless the person added units to the game or removed some, which the
-//! new game doesn't have. Then the controls show that the map changed, and the person says when.
-//! Going back to a setup from before they did either leaves nothing to lose, and the game asks.
+//! The new game goes on from the position this one is in (see [`super::carry_over`]), so that is
+//! asked for at once. Under the map's own settings it can't, and starts over. If the person added
+//! units to such a game or removed some, the controls show that the map changed, and the person says
+//! when. Going back to a setup from before they did either leaves nothing to lose, and the game asks.
 //!
 //! A game that has the whole display to itself takes it over as it opens. Behind another window it
 //! waits to be in front again before it asks, so that a file saved in an editor never puts a game
@@ -16,7 +17,7 @@
 
 use parking_lot::Mutex;
 
-use super::{Speed, WANTED_CHEAT_FLAGS, conditions, map_units, pace, reveal, start};
+use super::{Speed, WANTED_CHEAT_FLAGS, carry_over, conditions, map_units, pace, reveal, start};
 use crate::app_messages::{CarriedOver, SandboxRestart};
 use crate::bw_scr::BwScr;
 use crate::forge;
@@ -76,23 +77,32 @@ pub(super) fn press() {
     RELOAD.lock().pressed = true;
 }
 
+/// Whether starting the game again loses something the person did to it.
+fn would_lose(bw: &BwScr) -> bool {
+    map_units::person_changed() && !carry_over::is_possible(bw)
+}
+
 /// Whether the map file changed and it is on the person to start the game again on it.
-pub(super) fn waits_for_person() -> bool {
-    RELOAD.lock().waits_for_person(map_units::person_changed())
+pub(super) fn waits_for_person(bw: &BwScr) -> bool {
+    RELOAD.lock().waits_for_person(would_lose(bw))
 }
 
 /// Asks the app to start the game again on the changed file, if it is time to.
 pub(super) unsafe fn ask_if_due(bw: &BwScr) {
     let in_front = forge::game_window_in_front();
     let may_open = in_front || !forge::takes_over_display();
-    if !RELOAD
-        .lock()
-        .take_due(map_units::person_changed(), may_open)
-    {
+    if !RELOAD.lock().take_due(would_lose(bw), may_open) {
         return;
     }
     let restart = unsafe { describe(bw, in_front) };
-    debug!("Sandbox: asking to start again on the changed map file: {restart:?}");
+    let position = restart.carried_over.position.as_ref();
+    debug!(
+        "Sandbox: asking to start again on the changed map file: {:?} with cheats {:?}, in front \
+         {in_front}; position: {}",
+        restart.slots,
+        restart.cheats,
+        position.map_or_else(|| "how the map starts".into(), |x| carry_over::summary(x)),
+    );
     send_game_msg_to_async(GameThreadMessage::SandboxRestart(Box::new(restart)));
 }
 
@@ -112,6 +122,11 @@ unsafe fn describe(bw: &BwScr, in_front: bool) -> SandboxRestart {
                 speed: speed.quarters(),
                 paused,
                 view: [x, y],
+                colors: start::colors(bw),
+                position: match carry_over::is_possible(bw) {
+                    true => carry_over::capture(bw).map(Box::new),
+                    false => None,
+                },
             },
         }
     }
@@ -129,7 +144,9 @@ pub(super) unsafe fn go_on_from(bw: &BwScr, carried_over: &CarriedOver) {
         let [x, y] = carried_over.view;
         (bw.move_screen)(x, y);
         debug!(
-            "Sandbox: went on from {carried_over:?}, with the view at {:?}",
+            "Sandbox: went on at speed {}, paused {}, with the view at {:?}",
+            carried_over.speed,
+            carried_over.paused,
             bw.screen_position()
         );
     }

@@ -3799,6 +3799,7 @@ impl BwScr {
                         (*game).scr_player_color_preference[i] = PLAYER_COLOR_RANDOM;
                     }
                 }
+                sandbox::keep_colors(self);
                 randomize();
                 base.write_unaligned(saved_state);
                 base.add(2).write_unaligned(saved_draws);

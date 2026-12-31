@@ -1,4 +1,5 @@
-//! Running the commands the person gives as another player's of a sandbox game.
+//! Running commands as any player of a sandbox game: those the person gives as another player, and
+//! the orders a unit is given for its owner.
 //!
 //! A command is run through the game's command processor as the player it is given for, the way
 //! their own client's would be. The processor is what turns a player's command into a unit's order:
@@ -17,11 +18,11 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use bw_dat::Unit;
+use bw_dat::{OrderId, Unit, order};
 
 use super::SyncedRngEnabled;
-use crate::bw::Bw;
 use crate::bw::commands::id as command;
+use crate::bw::{self, Bw};
 use crate::bw_scr::BwScr;
 
 /// Set while the sandbox runs commands as a player, for the command processor hook to leave them
@@ -61,20 +62,26 @@ pub(super) unsafe fn run_commands(
     commands: &[u8],
 ) -> Result<(), OrderRefused> {
     unsafe {
-        if !super::control::can_act_as(player) {
-            return Err(OrderRefused::NotAPlayersUnit);
-        }
-        let id = *commands.first().ok_or(OrderRefused::NoGame)?;
-        let length = crate::bw::commands::command_length(commands, bw.game_command_lengths());
-        if length != Some(commands.len()) {
-            return Err(OrderRefused::UnknownCommandLength {
-                id,
-                game: length.map(|x| x as u32),
-                built: commands.len(),
-            });
-        }
+        check(bw, player, commands)?;
         process_as(bw, player, commands);
         Ok(())
+    }
+}
+
+/// Whether `command` can be run as `player`'s.
+fn check(bw: &BwScr, player: u8, command: &[u8]) -> Result<(), OrderRefused> {
+    if !super::control::can_act_as(player) {
+        return Err(OrderRefused::NotAPlayersUnit);
+    }
+    let id = *command.first().ok_or(OrderRefused::NoGame)?;
+    let length = crate::bw::commands::command_length(command, bw.game_command_lengths());
+    match length == Some(command.len()) {
+        true => Ok(()),
+        false => Err(OrderRefused::UnknownCommandLength {
+            id,
+            game: length.map(|x| x as u32),
+            built: command.len(),
+        }),
     }
 }
 
@@ -130,6 +137,165 @@ unsafe fn process_as(bw: &BwScr, player: u8, commands: &[u8]) {
     }
 }
 
+/// An order a unit can be given, as a player gives it.
+#[derive(Copy, Clone, Debug)]
+pub(super) enum UnitOrder {
+    /// Move to a map pixel.
+    Move { x: i16, y: i16 },
+    /// Move to a map pixel, attacking enemies met on the way.
+    AttackMove { x: i16, y: i16 },
+    /// Attack one unit.
+    Attack(Unit),
+    /// Patrol between where the unit is and a map pixel.
+    Patrol { x: i16, y: i16 },
+    /// Stay put, attacking only enemies in range.
+    HoldPosition,
+    /// A worker: gather from one mineral field or gas building.
+    Gather(Unit),
+}
+
+/// Gives `unit` the order `order` as its owner's command would. The game may still refuse the order
+/// as it refuses a player's (see the module's docs), which this can't tell: read the unit's order
+/// afterwards to know.
+///
+/// Must run between logic steps, where the sandbox's queued actions run.
+pub(super) unsafe fn order_unit(
+    bw: &BwScr,
+    unit: Unit,
+    order: UnitOrder,
+) -> Result<(), OrderRefused> {
+    unsafe {
+        let units = bw.unit_array().ok_or(OrderRefused::NoGame)?;
+        let at = |target: Unit| {
+            let position = target.position();
+            ((position.x, position.y), units.to_unique_id(target))
+        };
+        let order_command = match order {
+            UnitOrder::Move { x, y } => targeted_order(order::MOVE, (x, y), 0),
+            // Attack-move is its own order: Attack without a target becomes Guard, which stays
+            // where it is. A Medic's is made its heal move, a turret's its own.
+            UnitOrder::AttackMove { x, y } => targeted_order(order::ATTACK_MOVE, (x, y), 0),
+            // The command processor makes Attack the unit type's attack-unit order.
+            UnitOrder::Attack(target) => {
+                let (position, target) = at(target);
+                targeted_order(order::ATTACK, position, target)
+            }
+            UnitOrder::Patrol { x, y } => targeted_order(order::PATROL, (x, y), 0),
+            UnitOrder::Gather(target) => {
+                let (position, target) = at(target);
+                targeted_order(order::HARVEST, position, target)
+            }
+            UnitOrder::HoldPosition => vec![HOLD_POSITION, NOT_QUEUED],
+        };
+        command_unit(bw, unit, &order_command)
+    }
+}
+
+/// Queues a patrol to `(x, y)` after the order `unit` is carrying out, as its owner's command
+/// queued with Shift would. The game replaces some orders rather than queue after them (a patrol,
+/// a guard, being idle), which it tells by the unit's current order.
+///
+/// Must run between logic steps, where the sandbox's queued actions run.
+pub(super) unsafe fn queue_patrol(
+    bw: &BwScr,
+    unit: Unit,
+    (x, y): (i16, i16),
+) -> Result<(), OrderRefused> {
+    let mut command = targeted_order(order::PATROL, (x, y), 0);
+    if let Some(queued) = command.last_mut() {
+        *queued = QUEUED;
+    }
+    unsafe { command_unit(bw, unit, &command) }
+}
+
+/// Runs the game command `command` for `unit` alone, as its owner would after selecting just it,
+/// putting back after what was selected. The game may refuse it as it refuses a player's.
+///
+/// Must run between logic steps, where the sandbox's queued actions run.
+pub(super) unsafe fn command_unit(
+    bw: &BwScr,
+    unit: Unit,
+    command: &[u8],
+) -> Result<(), OrderRefused> {
+    unsafe {
+        let player = unit.player();
+        check(bw, player, command)?;
+        let (Some(mut commands), Some(selections)) = (
+            select_command(bw, &[unit]),
+            bw.selection.simulated_selections.as_ref(),
+        ) else {
+            return Err(OrderRefused::NoGame);
+        };
+        let row = selections
+            .resolve()
+            .add(selection_owner(bw, player) as usize * SELECTION_SLOTS);
+        let selection: [*mut bw::Unit; SELECTION_SLOTS] = std::array::from_fn(|i| *row.add(i));
+        commands.extend_from_slice(command);
+        process_as(bw, player, &commands);
+        for (i, &slot) in selection.iter().enumerate() {
+            *row.add(i) = slot;
+        }
+        Ok(())
+    }
+}
+
+const HOLD_POSITION: u8 = 0x2b;
+/// The last byte of an order command: the order replaces the unit's orders rather than being
+/// queued after them.
+const NOT_QUEUED: u8 = 0;
+/// The last byte of an order command: the order is queued after the unit's orders.
+const QUEUED: u8 = 1;
+/// The fog unit id of a command that names no unit type to find under the fog.
+pub(super) const NO_FOW_UNIT: u16 = 0xe4;
+
+/// The extended targeted order command: `{ u8 id, u16 x, u16 y, u32 target tag, u16 fog unit id,
+/// u8 order, u8 queued }`, `target` 0 for none.
+fn targeted_order(order: OrderId, (x, y): (i16, i16), target: u32) -> Vec<u8> {
+    let mut command = vec![command::TARGETED_ORDER_EXTENDED];
+    command.extend_from_slice(&x.to_le_bytes());
+    command.extend_from_slice(&y.to_le_bytes());
+    command.extend_from_slice(&target.to_le_bytes());
+    command.extend_from_slice(&NO_FOW_UNIT.to_le_bytes());
+    command.push(order.0);
+    command.push(NOT_QUEUED);
+    command
+}
+
+/// An order and what it targets.
+#[derive(Copy, Clone, Debug)]
+pub(super) struct OrderTarget {
+    pub order: OrderId,
+    pub position: (i16, i16),
+    pub unit: Option<Unit>,
+}
+
+/// The order `unit` is carrying out, and those queued after it, first to run first.
+pub(super) unsafe fn orders_of(unit: Unit) -> (OrderTarget, Vec<OrderTarget>) {
+    /// More orders than a unit's queue can hold, which a walk of one stops at.
+    const MAX_QUEUE: usize = 64;
+    unsafe {
+        let raw = *unit;
+        let target = &(*raw).order_target;
+        let current = OrderTarget {
+            order: unit.order(),
+            position: (target.pos.x, target.pos.y),
+            unit: Unit::from_ptr(target.unit),
+        };
+        let mut queued = Vec::new();
+        let mut next = (*raw).order_queue_begin;
+        while !next.is_null() && queued.len() < MAX_QUEUE {
+            let entry = &*next;
+            queued.push(OrderTarget {
+                order: OrderId(entry.order_id),
+                position: (entry.target.pos.x, entry.target.pos.y),
+                unit: Unit::from_ptr(entry.target.unit),
+            });
+            next = entry.next;
+        }
+        (current, queued)
+    }
+}
+
 /// Units a player's selection holds at most.
 pub(super) const SELECTION_SLOTS: usize = 12;
 
@@ -161,5 +327,21 @@ mod test {
         for id in [0x14, 0x15, 0x1a, 0x1f, 0x2b, 0x60, 0x61] {
             assert!(!only_selects(id), "{id:#x}");
         }
+    }
+
+    #[test]
+    fn a_targeted_order_is_laid_out_as_the_game_reads_it() {
+        assert_eq!(
+            targeted_order(order::ATTACK, (0x10, 0x20), 0x2cc0),
+            [
+                0x61, 0x10, 0x00, 0x20, 0x00, 0xc0, 0x2c, 0x00, 0x00, 0xe4, 0x00, 0x08, 0x00
+            ],
+        );
+        assert_eq!(
+            targeted_order(order::PATROL, (-1, 3), 0),
+            [
+                0x61, 0xff, 0xff, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe4, 0x00, 0x98, 0x00
+            ],
+        );
     }
 }

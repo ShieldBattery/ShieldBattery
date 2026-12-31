@@ -1050,7 +1050,11 @@ impl BwScr {
             let address = self.step_triggers.0 as usize - base;
             exe.hook_closure_address(
                 StepTriggers,
-                move |frame_delay_ms, orig| orig(self.trigger_step_elapsed_ms(frame_delay_ms)),
+                move |frame_delay_ms, orig| {
+                    if !super::sandbox::is_going_on() {
+                        orig(self.trigger_step_elapsed_ms(frame_delay_ms));
+                    }
+                },
                 address,
             );
             if let Some(step_game_loop) = self.step_game_loop {
@@ -1106,6 +1110,10 @@ impl BwScr {
                     |id, volume, unk, x, y, orig| {
                         #[cfg(debug_assertions)]
                         crate::rollback_probe::note_play_sound();
+                        if super::sandbox::is_going_on() {
+                            // The original reports whether a channel took the sound.
+                            return 0;
+                        }
                         // During a rollback tick the engine decides which requests are new once
                         // the whole tick has run, and plays those itself.
                         if let Some(ret) =
@@ -1150,6 +1158,9 @@ impl BwScr {
                     exe.hook_closure_address(
                         ShowGameMessage,
                         |text, duration, orig| {
+                            if super::sandbox::is_going_on() {
+                                return;
+                            }
                             use crate::rollback::announcements::{Kind, key, should_announce};
                             let bytes = match text.is_null() {
                                 true => &[][..],
@@ -1443,7 +1454,7 @@ impl BwScr {
             exe.hook_closure_address(
                 PrintText,
                 move |text, player, unused, orig| {
-                    if text.is_null() {
+                    if text.is_null() || super::sandbox::is_going_on() {
                         return;
                     }
                     let injection = self.chat_injection.load(Ordering::Relaxed);

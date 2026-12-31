@@ -15,14 +15,16 @@
 //! says how many of them it has ([`MapUnits::changes_made`]), and those after them are made again
 //! each time it is put back ([`catch_up`]).
 //!
-//! Whether the person added or removed units is noted here as well, for starting the game again on
-//! a changed map loses those. Going back to the setup takes back what was done since, and the note
-//! with it.
+//! What each unit started with is noted too, for a game started on a changed file in place of this
+//! one tells what the file changed from it (see [`super::carry_over`]). So is whether the person
+//! added or removed units, which is lost where the game can't go on in another one. Going back to the
+//! setup takes back what was done since, and the notes with it.
 
 use parking_lot::Mutex;
 
 use bw_dat::{UnitId, unit};
 
+use super::carry_over::Filed;
 use super::control::{is_critter, is_resource};
 use super::unit_upgrades::UnitKey;
 use super::{energy, erase, is_dying_or_erased, percent_of, show_to_who_sees_it};
@@ -31,6 +33,7 @@ use crate::bw::unit::Unit;
 use crate::bw::{self, Bw};
 use crate::bw_scr::BwScr;
 use crate::game_thread;
+use crate::sandbox_position::{Placed, PlacedNow, Values};
 
 /// The player the map's neutral units belong to, which an entry that names no owner is for.
 const NEUTRAL_PLAYER: u8 = 11;
@@ -40,7 +43,7 @@ const NEUTRAL_PLAYER: u8 = 11;
 const MAX_DISTANCE: i32 = 128;
 
 /// What tells that the unit of a changed entry can take no damage.
-const INVINCIBLE: u32 = 0x0400_0000;
+pub(super) const INVINCIBLE: u32 = 0x0400_0000;
 
 /// The units the map file placed, and what was done to the units of the game since it started.
 #[derive(Clone, Default)]
@@ -60,6 +63,8 @@ struct NotedUnit {
     owner: u8,
     x: i32,
     y: i32,
+    /// What it has as the game starts with it.
+    start: Values,
     unit: UnitKey,
 }
 
@@ -115,6 +120,83 @@ pub(super) fn person_changed() -> bool {
     CURRENT.lock().units.person_changed
 }
 
+/// The neutral units the map file placed, each as it started and as it is now, with the unit that
+/// stands for it if there is one.
+pub(super) unsafe fn placed(bw: &BwScr) -> Vec<(Placed, Option<Unit>)> {
+    let noted = CURRENT.lock().units.noted.clone();
+    let neutral = noted.iter().filter(|x| x.owner == NEUTRAL_PLAYER);
+    neutral
+        .map(|entry| {
+            let others: Vec<NotedUnit> = noted
+                .iter()
+                .filter(|x| x.unit != entry.unit)
+                .copied()
+                .collect();
+            let unit = unsafe { unit_of(bw, *entry, &others) };
+            let placed = Placed {
+                unit_type: entry.unit_id,
+                x: entry.x,
+                y: entry.y,
+                start: entry.start,
+                now: unit.map(|unit| PlacedNow {
+                    x: i32::from(unit.position().x),
+                    y: i32::from(unit.position().y),
+                    values: values_of(bw, unit),
+                }),
+            };
+            (placed, unit)
+        })
+        .collect()
+}
+
+/// The neutral units the map file placed in a game that has just started, each as it started.
+pub(super) unsafe fn filed(bw: &BwScr) -> Vec<(Filed, Unit)> {
+    let as_placed = unsafe { placed(bw) }.into_iter();
+    as_placed
+        .filter_map(|(placed, unit)| {
+            let filed = Filed {
+                unit_type: placed.unit_type,
+                x: placed.x,
+                y: placed.y,
+                start: placed.start,
+            };
+            Some((filed, unit?))
+        })
+        .collect()
+}
+
+/// Notes that `unit` stands for what `before` did.
+pub(super) fn now_stands_for(before: Unit, unit: Unit) {
+    let before = UnitKey::of(before);
+    for noted in &mut CURRENT.lock().units.noted {
+        if noted.unit == before {
+            noted.unit = UnitKey::of(unit);
+        }
+    }
+}
+
+/// What a map file can say of `unit`: of a mineral field or a geyser, only what it holds.
+fn values_of(bw: &BwScr, unit: Unit) -> Values {
+    let kind = unit.id();
+    if kind.is_resource_container() {
+        return Values {
+            amount: unit.resource_amount(),
+            ..Values::default()
+        };
+    }
+    let energy = energy(unsafe { bw_dat::Game::from_ptr(bw.game()) }, unit);
+    Values {
+        hit_points: unit.hitpoints(),
+        shields: match kind.has_shields() {
+            true => unit.shields(),
+            false => 0,
+        },
+        energy: energy.map_or(0, |x| x.0 as u16),
+        amount: 0,
+        invincible: unit.is_invincible(),
+    }
+}
+
 /// Notes the units the game starts with, the first time it is called in a game: at its first logic
 /// step, before that simulates anything.
 pub(super) unsafe fn note_if_due(bw: &BwScr) {
@@ -122,7 +204,10 @@ pub(super) unsafe fn note_if_due(bw: &BwScr) {
         if CURRENT.lock().noted || bw.game().is_null() {
             return;
         }
-        let noted: Vec<NotedUnit> = bw.active_units().map(NotedUnit::of).collect();
+        let noted: Vec<NotedUnit> = bw
+            .active_units()
+            .map(|unit| NotedUnit::of(bw, unit))
+            .collect();
         debug!("Sandbox: noted {} units the game starts with", noted.len());
         let mut current = CURRENT.lock();
         current.noted = true;
@@ -188,24 +273,26 @@ unsafe fn make(bw: &BwScr, changes: &MapUnitChanges, noted: &mut Vec<NotedUnit>)
         let mut created = 0;
         for (before, after) in &changed {
             let old = take_noted(noted, before);
-            let unit = match old.and_then(|x| unit_of(bw, x, noted)) {
-                Some(unit) => {
-                    set_values(bw, unit, after, Some(before));
+            let unit = old.and_then(|x| Some((x, unit_of(bw, x, noted)?)));
+            let made = match unit {
+                Some((old, unit)) => {
+                    let mut start = old.start;
+                    set_values(bw, unit, after, Some(before), &mut start);
                     set += 1;
-                    Some(unit)
+                    Some((unit, start))
                 }
                 None => {
-                    let unit = create(bw, after);
-                    created += usize::from(unit.is_some());
-                    unit
+                    let made = create(bw, after);
+                    created += usize::from(made.is_some());
+                    made
                 }
             };
-            noted.extend(unit.map(|unit| NotedUnit::for_entry(after, unit)));
+            noted.extend(made.map(|(unit, start)| NotedUnit::for_entry(after, start, unit)));
         }
         for entry in &added {
-            let unit = create(bw, entry);
-            created += usize::from(unit.is_some());
-            noted.extend(unit.map(|unit| NotedUnit::for_entry(entry, unit)));
+            let made = create(bw, entry);
+            created += usize::from(made.is_some());
+            noted.extend(made.map(|(unit, start)| NotedUnit::for_entry(entry, start, unit)));
         }
         debug!(
             "Sandbox: the map file changed: {} entries lost, {erased} units removed for them; {} \
@@ -271,25 +358,27 @@ impl PlacedUnit {
 
 impl NotedUnit {
     /// `unit` as it stands now.
-    fn of(unit: Unit) -> NotedUnit {
+    fn of(bw: &BwScr, unit: Unit) -> NotedUnit {
         let position = unit.position();
         NotedUnit {
             unit_id: unit.id().0,
             owner: unit.player(),
             x: i32::from(position.x),
             y: i32::from(position.y),
+            start: values_of(bw, unit),
             unit: UnitKey::of(unit),
         }
     }
 
-    /// `unit`, which `entry` stands for.
-    fn for_entry(entry: &PlacedUnit, unit: Unit) -> NotedUnit {
+    /// `unit`, which `entry` stands for, a game on the file starting with it as `start`.
+    fn for_entry(entry: &PlacedUnit, start: Values, unit: Unit) -> NotedUnit {
         let (x, y) = entry.place();
         NotedUnit {
             unit_id: entry.unit_id,
             owner: entry.owner(),
             x,
             y,
+            start,
             unit: UnitKey::of(unit),
         }
     }
@@ -355,9 +444,9 @@ unsafe fn is_made_at_start(bw: &BwScr, entry: &PlacedUnit) -> bool {
     }
 }
 
-/// Makes the unit `entry` stands for. `None` if a game on the file starts without it, or if the game
-/// made none.
-unsafe fn create(bw: &BwScr, entry: &PlacedUnit) -> Option<Unit> {
+/// Makes the unit `entry` stands for. Returns it with what a game on the file starts it with, or
+/// `None` if one starts without it, or if the game made none.
+unsafe fn create(bw: &BwScr, entry: &PlacedUnit) -> Option<(Unit, Values)> {
     unsafe {
         if !is_made_at_start(bw, entry) {
             return None;
@@ -373,14 +462,21 @@ unsafe fn create(bw: &BwScr, entry: &PlacedUnit) -> Option<Unit> {
             return None;
         };
         show_to_who_sees_it(bw, unit);
-        set_values(bw, unit, entry, None);
-        Some(unit)
+        let mut start = values_of(bw, unit);
+        set_values(bw, unit, entry, None, &mut start);
+        Some((unit, start))
     }
 }
 
 /// Gives `unit` what `entry` says it has: with `before`, the entry as it was, only what is not the
-/// same there.
-unsafe fn set_values(bw: &BwScr, unit: Unit, entry: &PlacedUnit, before: Option<&PlacedUnit>) {
+/// same there. What is set is set in `start` too, what a game on the file starts it with.
+unsafe fn set_values(
+    bw: &BwScr,
+    unit: Unit,
+    entry: &PlacedUnit,
+    before: Option<&PlacedUnit>,
+    start: &mut Values,
+) {
     /// The value to set, which is `default` where the entry leaves it to the game.
     fn changed<T: Copy + PartialEq>(
         entry: &PlacedUnit,
@@ -395,25 +491,34 @@ unsafe fn set_values(bw: &BwScr, unit: Unit, entry: &PlacedUnit, before: Option<
         }
     }
     unsafe {
+        let kind = unit.id();
+        let holds_resources = kind.is_resource_container();
         if let Some(percent) = changed(entry, before, |x| x.hp_percent, 100) {
-            let most = unit.id().hitpoints().max(1);
+            let most = kind.hitpoints().max(1);
             // At least one whole hit point: the game kills a unit left with none.
-            (**unit).flingy.hitpoints = percent_of(most, percent).max(256);
+            let hit_points = percent_of(most, percent).max(256);
+            (**unit).flingy.hitpoints = hit_points;
+            if !holds_resources {
+                start.hit_points = hit_points;
+            }
         }
         if let Some(percent) = changed(entry, before, |x| x.shield_percent, 100)
-            && unit.id().has_shields()
+            && kind.has_shields()
         {
-            (**unit).shields = percent_of(unit.id().shields(), percent);
+            start.shields = percent_of(kind.shields(), percent);
+            (**unit).shields = start.shields;
         }
         if let Some(percent) = changed(entry, before, |x| x.energy_percent, 100)
             && let Some((_, most)) = energy(bw_dat::Game::from_ptr(bw.game()), unit)
         {
-            (**unit).energy = percent_of(most as i32, percent) as u16;
+            start.energy = percent_of(most as i32, percent) as u16;
+            (**unit).energy = start.energy;
         }
         if let Some(amount) = changed(entry, before, |x| x.resource_amount, 0)
-            && unit.id().is_resource_container()
+            && holds_resources
         {
-            (**unit).unit_specific2.resource.amount = u16::try_from(amount).unwrap_or(u16::MAX);
+            start.amount = u16::try_from(amount).unwrap_or(u16::MAX);
+            (**unit).unit_specific2.resource.amount = start.amount;
         }
         if let Some(invincible) = changed(entry, before, |x| Some(x.invincible), false) {
             match invincible {
@@ -421,6 +526,9 @@ unsafe fn set_values(bw: &BwScr, unit: Unit, entry: &PlacedUnit, before: Option<
                 // What can never be hurt is made so by the game, whatever the file says.
                 false if before.is_some() => (**unit).flags &= !INVINCIBLE,
                 false => (),
+            }
+            if !holds_resources {
+                start.invincible = unit.is_invincible();
             }
         }
     }
@@ -453,6 +561,7 @@ mod test {
             owner,
             x,
             y,
+            start: Values::default(),
             unit: UnitKey::for_test(slot),
         }
     }

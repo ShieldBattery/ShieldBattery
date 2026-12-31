@@ -2087,6 +2087,17 @@ impl<'e> Analysis<'e> {
         self.0.ai_regions()
     }
 
+    /// The function that adds a computer player's unit to the soldiers of one of its AI regions.
+    pub fn add_military_ai(&mut self) -> Option<VirtualAddress> {
+        self.0
+            .address_analysis(samase_scarf::AddressAnalysis::AddMilitaryAi)
+    }
+
+    /// The function a map's Create Unit trigger hands a computer player's unit to its AI with.
+    pub fn give_ai(&mut self) -> Option<VirtualAddress> {
+        self.0.give_ai()
+    }
+
     /// Pointer global holding the head of the AI script list.
     pub fn first_ai_script(&mut self) -> Option<Operand<'e>> {
         self.0.first_ai_script()

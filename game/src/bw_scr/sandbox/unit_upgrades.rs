@@ -156,15 +156,21 @@ pub(in crate::bw_scr) fn level(game: Game, unit: Unit, upgrade: UpgradeId) -> u8
     own.unwrap_or_else(|| game.upgrade_level(unit.player(), upgrade))
 }
 
-/// Gives each of `units` that `upgrade` does something for `level` of it, and brings its speed in
-/// line, which the game works out only as an upgrade finishes.
+/// The upgrades `unit` has at a level of its own, as the id and level of each.
+pub(super) fn own_levels(unit: Unit) -> Vec<(u8, u8)> {
+    let key = UnitKey::of(unit);
+    let levels = LEVELS.lock();
+    let own = levels.0.iter().filter(|x| x.unit == key);
+    own.map(|x| (x.upgrade.0 as u8, x.level)).collect()
+}
+
+/// Gives each of `units` that `upgrade` does something for `level` of it.
 pub(super) unsafe fn set(bw: &BwScr, units: &[Unit], upgrade: UpgradeId, level: u8) {
     unsafe {
         if bw.sandbox.upgrade_readers.is_none() || bw.game().is_null() {
             debug!("Sandbox: set an upgrade of the selection: what reads upgrades wasn't found");
             return;
         }
-        let game = Game::from_ptr(bw.game());
         let level = level.min(most_levels(upgrade));
         let units: Vec<Unit> = units
             .iter()
@@ -172,21 +178,7 @@ pub(super) unsafe fn set(bw: &BwScr, units: &[Unit], upgrade: UpgradeId, level: 
             .filter(|&unit| can_have(unit, upgrade))
             .collect();
         for &unit in &units {
-            let key = UnitKey::of(unit);
-            let is_own = level != game.upgrade_level(unit.player(), upgrade);
-            change_levels(|levels| {
-                levels.retain(|x| x.unit != key || x.upgrade != upgrade);
-                levels.extend(is_own.then_some(OwnLevel {
-                    unit: key,
-                    upgrade,
-                    level,
-                }));
-            });
-            if let Some(apply) = bw.sandbox.apply_speed_upgrades
-                && !unit.id().is_building()
-            {
-                apply.call1(*unit);
-            }
+            give(bw, unit, upgrade, level);
         }
         control::rebuild_console();
         debug!(
@@ -196,6 +188,29 @@ pub(super) unsafe fn set(bw: &BwScr, units: &[Unit], upgrade: UpgradeId, level: 
             units.len(),
             LEVELS.lock().0.len(),
         );
+    }
+}
+
+/// Gives `unit` `level` of `upgrade`, and brings its speed in line, which the game works out only as
+/// an upgrade finishes.
+pub(super) unsafe fn give(bw: &BwScr, unit: Unit, upgrade: UpgradeId, level: u8) {
+    unsafe {
+        let key = UnitKey::of(unit);
+        let game = Game::from_ptr(bw.game());
+        let is_own = level != game.upgrade_level(unit.player(), upgrade);
+        change_levels(|levels| {
+            levels.retain(|x| x.unit != key || x.upgrade != upgrade);
+            levels.extend(is_own.then_some(OwnLevel {
+                unit: key,
+                upgrade,
+                level,
+            }));
+        });
+        if let Some(apply) = bw.sandbox.apply_speed_upgrades
+            && !unit.id().is_building()
+        {
+            apply.call1(*unit);
+        }
     }
 }
 

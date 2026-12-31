@@ -44,6 +44,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use parking_lot::Mutex;
 
+use super::conditions;
 use crate::app_messages::{GameSetupInfo, PlayedSlot, PlayerInfo, SandboxStartLocation};
 use crate::bw::players::AssignedRace;
 use crate::bw::{self, Bw};
@@ -57,6 +58,41 @@ static STARTED: Mutex<Vec<(Option<u8>, Option<u32>)>> = Mutex::new(Vec::new());
 /// Forgets the players of the game before, as a game starts.
 pub(super) fn reset_for_game_init() {
     STARTED.lock().clear();
+}
+
+/// Who plays as each of the setup's slots, in a game that isn't under the map's own settings.
+pub(super) fn players_of_slots() -> Vec<Option<u8>> {
+    STARTED.lock().iter().map(|x| x.0).collect()
+}
+
+/// The color of each player of a game that isn't under the map's own settings, with the setup's slot
+/// they play as.
+pub(super) unsafe fn colors(bw: &BwScr) -> Vec<(u32, u8)> {
+    let colors = unsafe { (*bw.game()).scr_player_color_preference };
+    (0..)
+        .zip(players_of_slots())
+        .filter_map(|(slot, player)| Some((slot, *colors.get(usize::from(player?))?)))
+        .collect()
+}
+
+/// Has the players keep the colors they had in the game this one takes the place of. Must run
+/// before the players without a color are given a random one.
+pub(in crate::bw_scr) unsafe fn keep_colors(bw: &BwScr) {
+    let Some(carried_over) = conditions::carried_over() else {
+        return;
+    };
+    let players = players_of_slots();
+    for &(slot, color) in &carried_over.colors {
+        if let Some(&Some(player)) = players.get(slot as usize)
+            && player < 8
+        {
+            unsafe { (*bw.game()).scr_player_color_preference[usize::from(player)] = color };
+        }
+    }
+    debug!(
+        "Sandbox start: colors {:?} for the slots' players {players:?}",
+        carried_over.colors
+    );
 }
 
 /// The race and start location each player of the setup's slots is played with, for those the game

@@ -9,6 +9,7 @@ use serde_repr::{Deserialize_repr, Serialize_repr};
 use crate::bw;
 use crate::bw::players::{AllianceState, AssignedRace, PlayerLoseType, VictoryState};
 use crate::bw::{BwGameType, LobbyOptions};
+use crate::sandbox_position::Position;
 use crate::team_colors::{Color, TeamColorConfig, TeamColorUsage, parse_hex_color};
 
 // Structures of messages that are used to communicate with the electron app.
@@ -614,7 +615,7 @@ pub struct PlayedSlot {
 }
 
 /// What one sandbox game hands to the one started in its place.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CarriedOver {
     /// The speed the game runs at, in quarters of the normal one.
@@ -622,6 +623,12 @@ pub struct CarriedOver {
     pub paused: bool,
     /// The map pixel at the top left of the view.
     pub view: [u32; 2],
+    /// The players' colors, as the index into [`GameSetupInfo::slots`] and StarCraft's number for
+    /// the color. Empty under the map's own settings, which pick them.
+    pub colors: Vec<(u32, u8)>,
+    /// What is on the map and what the players have, for the new game to go on from. Left out where
+    /// it is to start from how the map does.
+    pub position: Option<Box<Position>>,
 }
 
 /// What a save of the map file changed, while a sandbox game runs on it.
@@ -1132,7 +1139,12 @@ mod tests {
             "resources": 5000,
             "cheats": ["revealMap", "fastBuild", "summonDragons"],
             "computersWithoutAi": [2],
-            "carriedOver": { "speed": 8, "paused": true, "view": [640, 32] },
+            "carriedOver": {
+                "speed": 8,
+                "paused": true,
+                "view": [640, 32],
+                "colors": [[0, 3], [1, 12]],
+            },
         }))
         .expect("valid sandbox options");
         assert_eq!(
@@ -1158,6 +1170,8 @@ mod tests {
                 speed: 8,
                 paused: true,
                 view: [640, 32],
+                colors: vec![(0, 3), (1, 12)],
+                position: None,
             })
         );
     }

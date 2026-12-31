@@ -86,12 +86,14 @@ export function restartLocalSandboxGame(
       // The game asked again after a later save, or the user closed it meanwhile
       return
     }
+    // It holds all of the game's position, which the new game is given
+    lastRequest = undefined
     await new Promise<void>((resolve, reject) => {
       dispatch(
         launchSandboxGame(
           map,
           setupToRestart(map, game.sandbox, game.slots, request),
-          { isLocalMap: true, restart: request },
+          { isLocalMap: true, restart: request, seed: game.seed },
           { signal: spec.signal, onSuccess: resolve, onError: reject },
         ),
       )
