@@ -156,10 +156,14 @@ pub(super) unsafe fn catch_up(bw: &BwScr) {
 unsafe fn make(bw: &BwScr, changes: &MapUnitChanges, noted: &mut Vec<NotedUnit>) {
     unsafe {
         let Paired {
-            changed,
-            removed,
+            mut changed,
+            mut removed,
             added,
         } = pair_up(changes);
+        // An entry the game made nothing for can still be close to a unit of the same player and kind:
+        // a town hall the file places at a start location, where a melee game starts them with one.
+        changed.retain(|(before, _)| is_made_at_start(bw, before));
+        removed.retain(|entry| is_made_at_start(bw, entry));
         let mut erased = 0;
         for entry in &removed {
             let units = match take_noted(noted, entry) {
