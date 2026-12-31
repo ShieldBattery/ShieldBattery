@@ -277,7 +277,6 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
         if !carry_over::is_running() {
             mining::after_step(bw);
         }
-        // Keeps what the lines above noted with the units they noted it of.
         state::after_step(bw);
         unit_upgrades::forget_the_dead();
         #[cfg(debug_assertions)]
