@@ -5,7 +5,6 @@ volumes:
   certs:
   db_data:
   nginx_conf:
-  nginx_dhparam:
   nginx_html:
   nginx_vhost:
   redis_data:
@@ -156,7 +155,6 @@ services:
     volumes:
       - certs:/etc/nginx/certs:ro
       - nginx_conf:/etc/nginx/conf.d
-      - nginx_dhparam:/etc/nginx/dhparam
       - nginx_html:/usr/share/nginx/html
       - nginx_vhost:/etc/nginx/vhost.d
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
@@ -177,7 +175,6 @@ services:
     volumes:
       - certs:/etc/nginx/certs:ro
       - nginx_conf:/etc/nginx/conf.d
-      - nginx_dhparam:/etc/nginx/dhparam
       - nginx_html:/usr/share/nginx/html
       - nginx_vhost:/etc/nginx/vhost.d
       - ./docker-nginx.tmpl:/etc/docker-gen/templates/nginx.tmpl:ro
