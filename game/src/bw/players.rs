@@ -1,5 +1,5 @@
 use crate::bw;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_repr::Serialize_repr;
 
 /// An ID used to identify a particular game client by "Storm" (e.g. mostly the networking
@@ -21,7 +21,7 @@ impl BwPlayerId {
 }
 
 /// Race of a player during a game (after random selection).
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash, Serialize)]
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub enum AssignedRace {
     #[serde(rename = "z")]
     Zerg,

@@ -41,6 +41,9 @@ export interface MiningBase {
   key: string
   /** The center of where its town hall goes. */
   townHall: MapPoint
+  /** The centers of its mineral fields. */
+  minerals: ReadonlyArray<MapPoint>
+  geysers: ReadonlyArray<MapPoint>
 }
 
 export interface MeasuredMiningBase extends MiningBase {
@@ -53,4 +56,30 @@ export interface MiningMeasureProgress {
   totalBases: number
   /** The base being measured, the first of them if there are several. */
   current: MiningBase | undefined
+}
+
+/** What a running demo wants to know of how its map mines. */
+export type DemoMiningRequest =
+  /** The rates that were measured before. */
+  | { want: 'saved' }
+  /** Every rate, measuring those that are missing, from the base and race in `first` on. */
+  | { want: 'measured'; first?: { townHall: MapPoint; race: AssignedRaceChar } }
+  /** No more than was measured so far. */
+  | { want: 'nothing' }
+
+/** What a running demo is told of how its map mines. */
+export interface DemoMiningUpdate {
+  /**
+   * - `incomplete`: some bases aren't measured, and nothing is measuring them
+   * - `measuring`: the bases that aren't measured yet are being measured
+   * - `complete`: there's nothing left to measure
+   * - `failed`: what isn't measured yet can't be
+   */
+  state: 'incomplete' | 'measuring' | 'complete' | 'failed'
+  finishedBases: number
+  totalBases: number
+  /** The base being measured. */
+  current?: MiningBase
+  /** The bases with something the demo wasn't told before. */
+  bases: ReadonlyArray<MeasuredMiningBase>
 }

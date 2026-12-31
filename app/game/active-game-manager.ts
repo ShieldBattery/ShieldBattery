@@ -36,6 +36,7 @@ import { NetcodeV2ServerSetup, NetcodeV2Setup } from '../../common/games/netcode
 import { GameClientPlayerResult } from '../../common/games/results'
 import { SandboxRestartRequest } from '../../common/games/sandbox-restart'
 import { GameBlockRequestFailure, InGameReportRequest, InGameReportResult } from '../../common/ipc'
+import { DemoMiningRequest, DemoMiningUpdate } from '../../common/mining-rates'
 import { DEFAULT_LOCAL_SETTINGS } from '../../common/settings/default-settings'
 import { keepsReplaysAlongsideGames, LocalSettings } from '../../common/settings/local-settings'
 import {
@@ -260,6 +261,8 @@ export type ActiveGameManagerEvents = {
   reportPlayer: [gameId: string, request: InGameReportRequest]
   /** A sandbox game asks to be started again on its map file at `mapPath`, which has changed. */
   sandboxRestart: [gameId: string, mapPath: string, request: SandboxRestartRequest]
+  /** A sandbox game asks how the map file it's played on mines. */
+  sandboxMining: [gameId: string, file: { path: string; hash: string }, request: DemoMiningRequest]
 }
 
 @singleton()
@@ -1287,6 +1290,19 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     if (file) {
       this.emit('sandboxRestart', gameId, file.path, request)
     }
+  }
+
+  handleSandboxMining(gameId: string, request: DemoMiningRequest) {
+    const setup = this.gameFor(gameId)?.config?.setup
+    if (!setup?.isSandbox || !setup.mapPath || isReplayMapInfo(setup.map)) {
+      return
+    }
+    this.emit('sandboxMining', gameId, { path: setup.mapPath, hash: setup.map.hash }, request)
+  }
+
+  /** Tells a sandbox game how the map it's played on mines. */
+  sendSandboxMining(gameId: string, update: DemoMiningUpdate) {
+    this.emit('gameCommand', gameId, 'sandboxMining', update)
   }
 
   handleReportPlayer(gameId: string, request: InGameReportRequest) {

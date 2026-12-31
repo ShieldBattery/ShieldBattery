@@ -567,6 +567,22 @@ describe('ActiveGameManager demo of a map file on this PC', () => {
     manager.handleSandboxRestart('demo', request)
     expect(restarts).toEqual([])
   })
+
+  it("passes on what a demo asks of its map's mining, with the file it is played on", () => {
+    const asked: unknown[][] = []
+    const mapPath = 'C:\\demo-maps\\abc\\map.scx'
+    const playing = (setup: Partial<GameLaunchConfig['setup']>) => {
+      const { manager, config } = managerPlaying({ ...setup, mapPath })
+      manager.on('sandboxMining', (...args) => asked.push(args))
+      manager.handleSandboxMining('demo', { want: 'saved' })
+      manager.handleSandboxMining('another game', { want: 'saved' })
+      return (config.setup.map as any).hash
+    }
+    const hash = playing({ isSandbox: true })
+    expect(asked).toEqual([['demo', { path: mapPath, hash }, { want: 'saved' }]])
+    playing({})
+    expect(asked).toHaveLength(1)
+  })
 })
 
 describe('ActiveGameManager replacing a game', () => {

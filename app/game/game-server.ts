@@ -6,6 +6,7 @@ import { IN_GAME_REPORT_REASONS } from '../../common/ipc'
 import { ALL_MINIMAP_COLOR_MODES, LocalSettings } from '../../common/settings/local-settings'
 import { makeSbUserId } from '../../common/users/sb-user-id'
 import log from '../logger'
+import { readDemoMiningRequest } from '../mining-rates/demo-mining'
 import { LocalSettingsManager, ScrSettingsManager } from '../settings'
 import { ActiveGameManager, gameDirectory } from './active-game-manager'
 import { readInGameSettingsChange } from './in-game-settings'
@@ -201,6 +202,16 @@ export class GameServer {
             this.activeGameManager.handleSandboxRestart(gameId, request)
           } else {
             log.error(`Invalid sandboxRestart payload from game ${gameId}`)
+          }
+        }
+        break
+      case '/game/sandboxMining':
+        {
+          const request = readDemoMiningRequest(payload)
+          if (request) {
+            this.activeGameManager.handleSandboxMining(gameId, request)
+          } else {
+            log.error(`Invalid sandboxMining payload from game ${gameId}`)
           }
         }
         break

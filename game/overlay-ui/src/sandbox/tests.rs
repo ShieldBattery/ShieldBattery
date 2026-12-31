@@ -1397,16 +1397,19 @@ fn what_is_mined_is_written_on_its_field_and_over_its_town_hall() {
     let field = [400, 100, 464, 132];
     let hall = [200, 100, 328, 196];
     view.mining = Some(MiningView {
-        fields: vec![MinedFieldView {
+        fields: vec![FieldView {
             area: field,
-            is_gas: false,
-            per_minute: 657,
+            rate: FieldRate::MineralsMined {
+                per_minute: 657,
+                best: None,
+            },
         }],
-        bases: vec![BaseIncomeView {
+        bases: vec![BaseView {
             area: hall,
-            minerals: Some(5930),
+            minerals: Some(BaseMinerals::Mined(5930)),
             gas: None,
         }],
+        ..MiningView::default()
     });
     let on_screen = |[left, top, right, bottom]: [i32; 4]| {
         let screen = Rect::from_min_size(pos2(0.0, 0.0), SCREEN);
@@ -1425,6 +1428,192 @@ fn what_is_mined_is_written_on_its_field_and_over_its_town_hall() {
 
     view.mining = None;
     assert!(written(&view).iter().all(|x| x.0 != "657"));
+}
+
+/// What is written over the map for `fields`, `bases` and `best_spots`, in reading order.
+fn written_of_mining(mining: MiningView) -> Vec<String> {
+    let (_, mut view) = demo();
+    view.mining = Some(MiningView::default());
+    let without: Vec<_> = written(&view).into_iter().map(|x| x.0).collect();
+    view.mining = Some(mining);
+    let mut texts: Vec<_> = written(&view).into_iter().map(|x| x.0).collect();
+    for text in without {
+        let at = texts.iter().position(|x| *x == text).unwrap();
+        texts.remove(at);
+    }
+    texts
+}
+
+#[test]
+fn a_field_says_what_it_gives_or_would() {
+    let ahead = |straight, best| FieldRate::Minerals(Ahead { straight, best });
+    let mined = |per_minute, best| FieldRate::MineralsMined { per_minute, best };
+    for (rate, says) in [
+        (FieldRate::Pending, &["\u{2026}"][..]),
+        (ahead(65, None), &["65"]),
+        (ahead(57, Some(65)), &["57\u{2013}65"]),
+        (mined(93, None), &["93"]),
+        (mined(57, Some(65)), &["57", "/ 65"]),
+        (mined(64, Some(65)), &["64"]),
+        (mined(65, Some(65)), &["65"]),
+        (
+            FieldRate::Gas {
+                three: 306,
+                four: None,
+            },
+            &["3 workers", "306"],
+        ),
+        (
+            FieldRate::Gas {
+                three: 246,
+                four: Some(306),
+            },
+            &["3 workers", "246", "4 workers", "306"],
+        ),
+        (FieldRate::GasMined(302), &["302"]),
+    ] {
+        let texts = written_of_mining(MiningView {
+            fields: vec![FieldView {
+                area: [400, 100, 464, 132],
+                rate,
+            }],
+            ..MiningView::default()
+        });
+        assert_eq!(texts, says, "{rate:?}");
+    }
+}
+
+#[test]
+fn a_base_says_what_it_gets_or_would() {
+    let ahead = |straight, best| {
+        Some(BaseMinerals::Ahead {
+            workers: 9,
+            rate: Ahead { straight, best },
+        })
+    };
+    for (minerals, gas, says) in [
+        (
+            ahead(595, Some(602)),
+            None,
+            &["9 workers", "595\u{2013}602", "per min"][..],
+        ),
+        (ahead(602, None), None, &["9 workers", "602", "per min"]),
+        (
+            ahead(602, None),
+            Some(306),
+            &["9 workers", "602", "306", "per min"],
+        ),
+        (Some(BaseMinerals::Mined(593)), None, &["593", "per min"]),
+        (None, Some(306), &["306", "per min"]),
+    ] {
+        let texts = written_of_mining(MiningView {
+            bases: vec![BaseView {
+                area: [200, 100, 328, 196],
+                minerals,
+                gas,
+            }],
+            ..MiningView::default()
+        });
+        assert_eq!(texts, says);
+    }
+}
+
+#[test]
+fn what_the_best_spots_give_is_written_left_of_the_biggest_patch_of_them() {
+    let (_, mut view) = demo();
+    let row = (0..10).map(|x| (400 + x * SPOT_SIZE, 200));
+    view.mining = Some(MiningView {
+        best_spots: Some(BestSpotsView {
+            spots: row.chain([(300, 100), (300, 108)]).collect(),
+            per_minute: 657,
+        }),
+        ..MiningView::default()
+    });
+    let texts = written(&view);
+    let rate = texts.iter().find(|x| x.0 == "657").unwrap().1;
+    let screen = Rect::from_min_size(pos2(0.0, 0.0), SCREEN);
+    let row = view
+        .map_window
+        .to_screen(screen, (400 - SPOT_SIZE / 2, 200));
+    assert!(rate.right() < row.x && rate.right() > row.x - 30.0);
+    assert!((rate.center().y - row.y).abs() < 4.0, "{rate:?} at {row:?}");
+}
+
+/// The controls of a demo whose bases are measured as `measure` says.
+fn measuring(measure: MeasureView) -> SandboxView {
+    let (_, mut view) = demo();
+    view.mining = Some(MiningView {
+        measure: Some(measure),
+        ..MiningView::default()
+    });
+    view
+}
+
+const MEASURING: MeasureView = MeasureView::Running {
+    finished_bases: 2,
+    total_bases: 13,
+};
+
+#[test]
+fn measuring_is_started_and_stopped_from_the_bar_under_the_main_one() {
+    let clicked = |measure| {
+        let view = measuring(measure);
+        click(&view, &mut SandboxUi::default(), SCREEN, |ctx| {
+            widget(ctx, measure::button_id())
+        })
+    };
+    let asked = clicked(MeasureView::Offered);
+    let [SandboxCommand::MeasureMining { near }] = asked[..] else {
+        panic!("{asked:?}");
+    };
+    // The middle of what is seen of the map.
+    let view = measuring(MeasureView::Offered);
+    let screen = Rect::from_min_size(pos2(0.0, 0.0), SCREEN);
+    let near = view.map_window.to_screen(screen, near);
+    assert!((near.x - screen.center().x).abs() < 2.0, "{near:?}");
+    assert!(near.y < screen.center().y, "{near:?}");
+
+    assert_eq!(clicked(MEASURING), [SandboxCommand::StopMeasuring]);
+    let texts = written(&measuring(MEASURING));
+    assert!(texts.iter().any(|x| x.0 == "2 of 13 bases"));
+}
+
+#[test]
+fn the_measure_bar_ends_where_the_main_one_does_and_stands_clear_of_the_rest() {
+    for pixels in [
+        vec2(1024.0, 640.0),
+        vec2(1280.0, 720.0),
+        vec2(1920.0, 1080.0),
+    ] {
+        for (measure, has_panels) in [
+            (MeasureView::Offered, false),
+            (MEASURING, false),
+            (MeasureView::Offered, true),
+            (MEASURING, true),
+        ] {
+            let size = pixels / pixels_per_point(pixels.x, pixels.y, 100);
+            let mut view = measuring(measure);
+            view.map_changed = true;
+            let mut ui = SandboxUi::default();
+            ui.set_palette_out(has_panels);
+            ui.show_cheats(has_panels);
+            let ctx = context();
+            frame(&ctx, &mut ui, &view, size);
+            let rects = frame(&ctx, &mut ui, &view, size).hit_rects;
+            let bar = area(&ctx, "sb_sandbox_measure").unwrap();
+            assert!(rects.contains(&bar), "it takes the pointer");
+            for other in rects.iter().filter(|&&rect| rect != bar) {
+                assert!(
+                    !other.intersects(bar),
+                    "{measure:?} at {bar:?} runs into {other:?} at {pixels:?}"
+                );
+            }
+            if !has_panels {
+                let main = area(&ctx, "sb_sandbox_bar").unwrap();
+                assert!((bar.right() - main.right()).abs() < 1.0, "{bar:?} {main:?}");
+            }
+        }
+    }
 }
 
 #[test]

@@ -108,6 +108,8 @@ function start(): void {
   const bases = broodlingBases.map((base, i): MeasuredMiningBase => ({
     key: keys[i],
     townHall: toMapPoint(base.depot),
+    minerals: base.minerals.map(toMapPoint),
+    geysers: base.geysers.map(toMapPoint),
     races: db?.find(keys[i]) ?? {},
   }))
 

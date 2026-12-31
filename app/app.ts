@@ -22,7 +22,7 @@ import { createReadStream } from 'node:fs'
 import fsPromises, { copyFile, mkdtemp } from 'node:fs/promises'
 import http from 'node:http'
 import type { Socket } from 'node:net'
-import { tmpdir } from 'node:os'
+import { availableParallelism, tmpdir } from 'node:os'
 import path from 'node:path'
 import { buffer } from 'node:stream/consumers'
 import { container } from 'tsyringe'
@@ -31,6 +31,7 @@ import swallowNonBuiltins from '../common/async/swallow-non-builtins'
 import { DEEP_LINK_SCHEMES } from '../common/deep-links'
 import { DISCORD_APPLICATION_IDS } from '../common/discord-presence'
 import { getErrorStack } from '../common/errors'
+import { GameStatus, stringToStatus } from '../common/games/game-status'
 import { TwitchOauthFlowResult, TypedIpcMain, TypedIpcSender } from '../common/ipc'
 import {
   LOCAL_MAP_IMAGE_PATH_PREFIX,
@@ -73,6 +74,8 @@ import { LOCAL_MAP_JPEG_QUALITY, LocalMapImages } from './map-library/map-images
 import { LocalMapTiles, MAP_TILE_JPEG_QUALITY } from './map-library/map-tiles'
 import { WorkerMapFileReader } from './map-library/worker/map-reader-client'
 import { RenderedMapImage, WorkerMapImageRenderer } from './map-library/worker/map-renderer-client'
+import { DemoMining } from './mining-rates/demo-mining'
+import { MiningMeasurer } from './mining-rates/mining-measurer'
 import { ReplayLibraryService, setupReplayLibrary } from './replay-library'
 import { parseReplayChat, parseReplayMetadata } from './replay-library/replay-parser'
 import { findNewestGameLog, findPreviousAppLogForShortCurrent } from './report-logs'
@@ -1504,6 +1507,32 @@ function registerHotkeys() {
   })
 }
 
+/** Has demos get how their maps mine, measured on this PC. */
+function setupDemoMining(activeGameManager: ActiveGameManager) {
+  // Namespaced by SB_SESSION like the map index, so dev instances don't share one file
+  const dbFileName = process.env.SB_SESSION
+    ? `mining-rates-${process.env.SB_SESSION}.sqlite`
+    : 'mining-rates.sqlite'
+  const demoMining = new DemoMining({
+    measurer: new MiningMeasurer({
+      dbPath: path.join(app.getPath('userData'), dbFileName),
+      cpuThreads: availableParallelism(),
+      isGameRunning: () => activeGameManager.isGameRunning,
+      logger,
+    }),
+    tell: (gameId, update) => activeGameManager.sendSandboxMining(gameId, update),
+    logger,
+  })
+  activeGameManager
+    .on('sandboxMining', (gameId, file, request) => demoMining.handle(gameId, file, request))
+    .on('gameStatus', ({ id, state }) => {
+      // A demo can ask before the app is told that it's being played
+      if (stringToStatus(state) > GameStatus.Playing || state === 'unknown') {
+        demoMining.stop(id)
+      }
+    })
+}
+
 function calculateOptimalWindowSize() {
   const primaryDisplay = screen.getPrimaryDisplay()
   const { width: screenWidth, height: screenHeight } = primaryDisplay.workAreaSize
@@ -1837,6 +1866,7 @@ app.on('ready', () => {
       setupCspProtocol(currentSession(), localSettings)
       setupRefererOverrides(currentSession())
       gameServer = createGameServer(localSettings, scrSettings)
+      setupDemoMining(container.resolve(ActiveGameManager))
       await createWindow()
 
       try {

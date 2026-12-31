@@ -40,7 +40,7 @@ enum Tone {
 /// the same.
 pub(super) struct ChipSpec<'a> {
     id: Id,
-    icon: Icon,
+    icon: Option<Icon>,
     label: Option<&'a str>,
     key: Option<&'a str>,
     chevron: bool,
@@ -52,9 +52,21 @@ pub(super) struct ChipSpec<'a> {
 impl<'a> ChipSpec<'a> {
     pub(super) fn new(id: Id, icon: Icon) -> ChipSpec<'a> {
         ChipSpec {
+            icon: Some(icon),
+            ..ChipSpec::named(id, None)
+        }
+    }
+
+    /// A chip with only a name.
+    pub(super) fn text(id: Id, label: &'a str) -> ChipSpec<'a> {
+        ChipSpec::named(id, Some(label))
+    }
+
+    fn named(id: Id, label: Option<&'a str>) -> ChipSpec<'a> {
+        ChipSpec {
             id,
-            icon,
-            label: None,
+            icon: None,
+            label,
             key: None,
             chevron: false,
             enabled: true,
@@ -102,7 +114,7 @@ impl<'a> ChipSpec<'a> {
 
     /// How wide the chip is.
     pub(super) fn width(&self, ctx: &Context) -> f32 {
-        let content = ICON_SIZE
+        let content = self.icon.map_or(-CHIP_GAP, |_| ICON_SIZE)
             + self.label.map_or(0.0, |label| label_width(ctx, label))
             + self.key.map_or(0.0, |key| key_width(ctx, key));
         match self.chevron {
@@ -151,14 +163,18 @@ impl<'a> ChipSpec<'a> {
             theme::TEXT_SECONDARY
         };
         let y = rect.center().y;
-        if self.label.is_none() && self.key.is_none() && !self.chevron {
-            paint_icon(ui.painter(), rect.center(), ICON_SIZE, self.icon, color);
-            return;
+        let is_glyph_alone = self.label.is_none() && self.key.is_none() && !self.chevron;
+        // What follows leaves a gap before itself.
+        let mut x = rect.left() + CHIP_PAD - CHIP_GAP;
+        if let Some(icon) = self.icon {
+            x += CHIP_GAP;
+            let glyph = match is_glyph_alone {
+                true => rect.center(),
+                false => pos2(x + ICON_SIZE * 0.5, y),
+            };
+            paint_icon(ui.painter(), glyph, ICON_SIZE, icon, color);
+            x += ICON_SIZE;
         }
-        let mut x = rect.left() + CHIP_PAD;
-        let glyph = pos2(x + ICON_SIZE * 0.5, y);
-        paint_icon(ui.painter(), glyph, ICON_SIZE, self.icon, color);
-        x += ICON_SIZE;
         if let Some(label) = self.label {
             let galley = chip_label_spec().galley(ui, label);
             let at = pos2(x + CHIP_GAP, y - galley.size().y * 0.5);

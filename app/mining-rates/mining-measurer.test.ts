@@ -43,7 +43,7 @@ class FakeWorker extends EventEmitter {
 }
 
 function base(n: number, races: MeasuredMiningBase['races'] = {}): MeasuredMiningBase {
-  return { key: `base${n}`, townHall: [n * 100, 50], races }
+  return { key: `base${n}`, townHall: [n * 100, 50], minerals: [], geysers: [], races }
 }
 
 describe('app/mining-rates/mining-measurer/MiningMeasurer', () => {
@@ -113,6 +113,17 @@ describe('app/mining-rates/mining-measurer/MiningMeasurer', () => {
     }
     return answered
   }
+
+  test('looks up what was measured before without measuring anything', async () => {
+    const result = measurer.lookUp(FILE)
+    await vi.advanceTimersByTimeAsync(0)
+    const bases = [base(0), base(1, { t: RATES })]
+    open(bases)
+    await expect(result).resolves.toEqual(bases)
+    expect(given).toEqual([])
+    expect(workers).toHaveLength(1)
+    expect(running()).toEqual([])
+  })
 
   test('measures every race at every base', async () => {
     const { result } = await measure()

@@ -18,7 +18,8 @@
 use parking_lot::Mutex;
 
 use super::{
-    Speed, WANTED_CHEAT_FLAGS, carry_over, conditions, map_units, mining, pace, reveal, start,
+    Speed, WANTED_CHEAT_FLAGS, best_rates, carry_over, conditions, map_units, mining, pace, reveal,
+    start,
 };
 use crate::app_messages::{CarriedOver, SandboxRestart};
 use crate::bw_scr::BwScr;
@@ -126,6 +127,7 @@ unsafe fn describe(bw: &BwScr, in_front: bool) -> SandboxRestart {
                 view: [x, y],
                 colors: start::colors(bw),
                 mining: mining::is_shown(),
+                measure_mining: best_rates::are_wanted(),
                 position: match carry_over::is_possible(bw) {
                     true => carry_over::capture(bw).map(Box::new),
                     false => None,
@@ -146,7 +148,13 @@ pub(super) unsafe fn go_on_from(bw: &BwScr, carried_over: &CarriedOver) {
         }
         let [x, y] = carried_over.view;
         (bw.move_screen)(x, y);
-        mining::show(carried_over.mining);
+        if carried_over.mining {
+            mining::show(true);
+            match carried_over.measure_mining {
+                true => best_rates::measure(None, None),
+                false => best_rates::shown(true),
+            }
+        }
         debug!(
             "Sandbox: went on at speed {}, paused {}, with the view at {:?}",
             carried_over.speed,

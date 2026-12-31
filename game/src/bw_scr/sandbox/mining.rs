@@ -2,14 +2,15 @@
 //! bring it in.
 //!
 //! Every logic step looks at every worker for one that has handed in what it carried. From one
-//! hand-in to the next is a trip, and a worker's rate is that of its last one: what it carried over
-//! how long the trip took. It then shows at once what sending the worker from somewhere else did,
-//! which an average would hide. The rate counts for the field the cargo came from and for the town
-//! hall it went to, so workers the game moves between fields count for each as they get there.
+//! hand-in to the next is a trip, and a worker's rate is what it carried on its last few over how
+//! long they took ([`TRIPS`]). The rate counts for the field the cargo came from and for the town
+//! hall it went to, and starts over when either is another one, so workers the game moves between
+//! fields count for each as they get there.
 //!
 //! A trip is only one if the worker did nothing but gather from its start to its end. An order from
-//! its player in between ends it, except to return its cargo, which is what it was about to do. Such
-//! an order has to be looked for as it is given ([`after_orders`]), while it waits to be taken up: a
+//! its player in between ends it and forgets those before, so the rate shows at once what sending
+//! the worker from somewhere else did. An order to return its cargo doesn't, as that is what it was
+//! about to do. Such an order has to be looked for as it is given ([`after_orders`]), while it waits to be taken up: a
 //! worker sent to a field is on its way there a logic step later, which then looks as if the game had
 //! moved it on from a field another worker is at.
 //!
@@ -60,6 +61,14 @@ struct Seen {
     cargo: Option<Cargo>,
 }
 
+impl Seen {
+    /// The field it is on its way to or mining.
+    fn field(&self) -> Option<UnitKey> {
+        self.target
+            .filter(|_| is_going_to_field(self.order) || is_mining(self.order))
+    }
+}
+
 /// What a worker was found doing and has queued, between two logic steps.
 struct Orders {
     now: OrderId,
@@ -67,38 +76,64 @@ struct Orders {
     next: Vec<OrderId>,
 }
 
-/// A worker's last trip.
+/// How many of a worker's last trips its rate is that of. The same worker's trips to the same field
+/// differ by some 10%, as the game looks at the orders of moving units only every so many frames.
+/// Over this many, that leaves the rate within 1 of what the worker brings in in the long run.
+const TRIPS: usize = 6;
+
+/// A worker's last trips, from one field to one town hall.
 #[derive(Copy, Clone, Debug, PartialEq)]
-struct Trip {
-    cargo: Cargo,
-    frames: u32,
+struct Trips {
+    resource: Resource,
     from: UnitKey,
     to: UnitKey,
+    /// What it brought on each and how many frames it took, the last one first. Those it hasn't made
+    /// yet are zeros.
+    last: [(u8, u32); TRIPS],
 }
 
-impl Trip {
+impl Trips {
+    /// The trips after one more, `before` being those until then.
+    fn with(before: Option<Trips>, cargo: Cargo, frames: u32, from: UnitKey, to: UnitKey) -> Trips {
+        let before = before.filter(|x| (x.resource, x.from, x.to) == (cargo.resource, from, to));
+        let mut last = before.map_or([(0, 0); TRIPS], |x| x.last);
+        last.rotate_right(1);
+        last[0] = (cargo.amount, frames);
+        Trips {
+            resource: cargo.resource,
+            from,
+            to,
+            last,
+        }
+    }
+
     fn per_minute(&self) -> f32 {
-        f32::from(self.cargo.amount) * FRAMES_PER_MINUTE / self.frames.max(1) as f32
+        let brought: u32 = self.last.iter().map(|x| u32::from(x.0)).sum();
+        let frames: u32 = self.last.iter().map(|x| x.1).sum();
+        brought as f32 * FRAMES_PER_MINUTE / frames.max(1) as f32
     }
 }
 
 #[derive(Copy, Clone, Debug)]
 struct Worker {
     seen: Seen,
+    /// The field it mines, or was last sent to.
+    field: Option<UnitKey>,
     /// Where what it carries came from, if it was seen being mined.
     cargo_from: Option<UnitKey>,
     /// The frame it last handed something in at, if it has only gathered since.
     handed_in: Option<u32>,
-    trip: Option<Trip>,
+    trips: Option<Trips>,
 }
 
 impl Worker {
     fn new(seen: Seen) -> Worker {
         Worker {
             seen,
+            field: seen.field(),
             cargo_from: None,
             handed_in: None,
-            trip: None,
+            trips: None,
         }
     }
 
@@ -108,15 +143,14 @@ impl Worker {
         if before.owner != now.owner {
             return Worker::new(now);
         }
+        self.field = now.field().or(self.field);
         match (before.cargo, now.cargo) {
             (Some(cargo), None) if is_returning(before.order) => {
-                self.trip = match (self.handed_in, self.cargo_from, before.target) {
-                    (Some(start), Some(from), Some(to)) => Some(Trip {
-                        cargo,
-                        frames: frame.saturating_sub(start),
-                        from,
-                        to,
-                    }),
+                self.trips = match (self.handed_in, self.cargo_from, before.target) {
+                    (Some(start), Some(from), Some(to)) => {
+                        let frames = frame.saturating_sub(start);
+                        Some(Trips::with(self.trips, cargo, frames, from, to))
+                    }
                     _ => None,
                 };
                 self.handed_in = Some(frame);
@@ -150,11 +184,11 @@ impl Worker {
     /// Forgets its trips, the one it is on included.
     fn interrupt(&mut self) {
         self.handed_in = None;
-        self.trip = None;
+        self.trips = None;
     }
 }
 
-/// Every worker, and what its last trip brought in.
+/// Every worker, and what its last trips brought in.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Mining {
     /// The frame count of the last logic step looked at.
@@ -198,16 +232,18 @@ impl Mining {
     /// town hall are both `there` still.
     fn rates(&self, there: impl Fn(UnitKey) -> bool) -> Rates {
         let mut rates = Rates::default();
-        let trips = self.workers.values().filter_map(|x| x.trip);
-        for trip in trips.filter(|x| there(x.from) && there(x.to)) {
-            for (place, sums) in [(trip.from, &mut rates.fields), (trip.to, &mut rates.bases)] {
-                let sum: &mut PerMinute = sums.entry(place).or_default();
-                let resource = match trip.cargo.resource {
-                    Resource::Minerals => &mut sum.minerals,
-                    Resource::Gas => &mut sum.gas,
-                };
-                *resource.get_or_insert(0.0) += trip.per_minute();
+        for (&key, worker) in &self.workers {
+            let field = worker.field.filter(|_| is_trip_order(worker.seen.order));
+            if let Some(field) = field.filter(|&x| there(x)) {
+                rates.fields.entry(field).or_default().workers.insert(key);
             }
+            let Some(trips) = worker.trips.filter(|x| there(x.from) && there(x.to)) else {
+                continue;
+            };
+            let from = rates.fields.entry(trips.from).or_default();
+            from.brought_by.push(key);
+            from.per_minute.add(&trips);
+            rates.bases.entry(trips.to).or_default().add(&trips);
         }
         rates
     }
@@ -215,8 +251,28 @@ impl Mining {
 
 #[derive(Debug, Default)]
 struct Rates {
-    fields: HashMap<UnitKey, PerMinute>,
+    fields: HashMap<UnitKey, FieldRates>,
     bases: HashMap<UnitKey, PerMinute>,
+}
+
+/// What a field gives, and who mines it.
+#[derive(Debug, Default)]
+struct FieldRates {
+    per_minute: PerMinute,
+    /// The workers whose last trips were from it.
+    brought_by: Vec<UnitKey>,
+    /// The workers mining it now, or on their way to it or from it.
+    workers: HashSet<UnitKey>,
+}
+
+impl FieldRates {
+    /// The worker that brings in all it gives, unless there is another one at it.
+    fn lone_worker(&self) -> Option<UnitKey> {
+        let [worker] = self.brought_by[..] else {
+            return None;
+        };
+        self.workers.iter().all(|&x| x == worker).then_some(worker)
+    }
 }
 
 /// What is brought in a minute, of each resource that is brought in at all.
@@ -226,10 +282,29 @@ pub struct PerMinute {
     pub gas: Option<f32>,
 }
 
+impl PerMinute {
+    fn add(&mut self, trips: &Trips) {
+        let resource = match trips.resource {
+            Resource::Minerals => &mut self.minerals,
+            Resource::Gas => &mut self.gas,
+        };
+        *resource.get_or_insert(0.0) += trips.per_minute();
+    }
+}
+
+/// A mineral field or a gas building with workers.
+pub(in crate::bw_scr) struct MinedField {
+    pub unit: Unit,
+    pub per_minute: PerMinute,
+    /// How many workers are mining it, or on their way to it or from it.
+    pub workers: usize,
+    /// The worker that brings in all it gives, unless there is another one at it.
+    pub lone_worker: Option<Unit>,
+}
+
 /// What the workers of a sandbox game bring in, for the controls to show.
 pub(in crate::bw_scr) struct Mined {
-    /// The mineral fields and gas buildings, with what each gives.
-    pub fields: Vec<(Unit, PerMinute)>,
+    pub fields: Vec<MinedField>,
     /// The town halls, with what each gets.
     pub bases: Vec<(Unit, PerMinute)>,
 }
@@ -373,16 +448,36 @@ pub(in crate::bw_scr) unsafe fn mined() -> Option<Mined> {
         Some(mining) => mining.rates(|key| unit(key).is_some()),
         None => Rates::default(),
     };
-    let units = |rates: HashMap<UnitKey, PerMinute>| {
-        rates
+    Some(Mined {
+        fields: rates
+            .fields
+            .into_iter()
+            .filter_map(|(key, field)| {
+                Some(MinedField {
+                    unit: unit(key)?,
+                    per_minute: field.per_minute,
+                    workers: field.workers.len(),
+                    lone_worker: field.lone_worker().and_then(unit),
+                })
+            })
+            .collect(),
+        bases: rates
+            .bases
             .into_iter()
             .filter_map(|(key, rate)| Some((unit(key)?, rate)))
-            .collect()
-    };
-    Some(Mined {
-        fields: units(rates.fields),
-        bases: units(rates.bases),
+            .collect(),
     })
+}
+
+/// The mineral field or gas building `worker` mines or was last sent to, if it is still there.
+pub(in crate::bw_scr) unsafe fn field_of(worker: Unit) -> Option<Unit> {
+    let field = MINING
+        .lock()
+        .as_ref()?
+        .workers
+        .get(&UnitKey::of(worker))?
+        .field?;
+    unsafe { field.unit() }.filter(|&unit| !is_dying_or_erased(unit))
 }
 
 #[cfg(test)]
@@ -463,11 +558,9 @@ mod test {
         /// What `field` gives a minute and what `hall` gets, in whole minerals.
         fn minerals(&self, field: usize, hall: usize) -> (Option<u32>, Option<u32>) {
             let rates = self.rates();
-            let whole = |sums: &HashMap<UnitKey, PerMinute>, at| {
-                let minerals = sums.get(&key(at))?.minerals?;
-                Some(minerals.round() as u32)
-            };
-            (whole(&rates.fields, field), whole(&rates.bases, hall))
+            let whole = |sum: Option<&PerMinute>| Some(sum?.minerals?.round() as u32);
+            let field = rates.fields.get(&key(field)).map(|x| &x.per_minute);
+            (whole(field), whole(rates.bases.get(&key(hall))))
         }
     }
 
@@ -478,8 +571,19 @@ mod test {
         assert_eq!(play.minerals(FIELD, HALL), (None, None));
         play.trip(0, FIELD, HALL, 8, 200);
         assert_eq!(play.minerals(FIELD, HALL), (Some(57), Some(57)));
-        // The last trip's, not an average.
-        play.trip(0, FIELD, HALL, 8, 176);
+    }
+
+    #[test]
+    fn a_rate_is_that_of_the_last_few_trips() {
+        let mut play = Play::new(1);
+        play.trip(0, FIELD, HALL, 8, 200);
+        play.trip(0, FIELD, HALL, 8, 200);
+        play.trip(0, FIELD, HALL, 8, 160);
+        // 16 minerals in 360 frames.
+        assert_eq!(play.minerals(FIELD, HALL), (Some(63), Some(63)));
+        for _ in 0..TRIPS {
+            play.trip(0, FIELD, HALL, 8, 176);
+        }
         assert_eq!(play.minerals(FIELD, HALL), (Some(65), Some(65)));
     }
 
@@ -502,7 +606,7 @@ mod test {
     }
 
     #[test]
-    fn a_worker_counts_for_the_field_and_the_town_hall_of_its_last_trip() {
+    fn a_worker_counts_for_the_field_and_the_town_hall_of_its_last_trips() {
         let mut play = Play::new(1);
         play.trip(0, FIELD, HALL, 8, 200);
         play.trip(0, FIELD, HALL, 8, 200);
@@ -522,7 +626,7 @@ mod test {
         let base = rates.bases[&key(HALL)];
         assert_eq!(base.minerals.map(f32::round), Some(57.0));
         assert_eq!(base.gas.map(f32::round), Some(102.0));
-        let refinery = rates.fields[&key(REFINERY)];
+        let refinery = rates.fields[&key(REFINERY)].per_minute;
         assert_eq!((refinery.minerals, refinery.gas), (None, base.gas));
     }
 
@@ -616,8 +720,48 @@ mod test {
         play.trip(0, FIELD, HALL, 8, 200);
         for gone in [FIELD, HALL] {
             let rates = play.mining.rates(|x| x != key(gone));
-            assert!(rates.fields.is_empty() && rates.bases.is_empty());
+            let given = rates.fields.values().map(|x| x.per_minute);
+            assert!(given.into_iter().all(|x| x == PerMinute::default()));
+            assert!(rates.bases.is_empty());
         }
+    }
+
+    /// How many workers mine `field`, and the one that brings in all it gives.
+    fn miners(play: &Play, field: usize) -> (usize, Option<UnitKey>) {
+        let rates = play.rates();
+        rates
+            .fields
+            .get(&key(field))
+            .map_or((0, None), |x| (x.workers.len(), x.lone_worker()))
+    }
+
+    #[test]
+    fn a_field_has_a_lone_worker_until_another_one_comes_to_it() {
+        let mut play = Play::new(2);
+        play.trip(0, FIELD, HALL, 8, 200);
+        assert_eq!(miners(&play, FIELD), (1, None));
+        play.trip(0, FIELD, HALL, 8, 200);
+        assert_eq!(miners(&play, FIELD), (1, Some(key(100))));
+        play.order(1, order::HARVEST_MINERALS_MOVE, FIELD);
+        play.run(1);
+        assert_eq!(miners(&play, FIELD), (2, None));
+        play.order(1, order::HARVEST_MINERALS_MOVE, OTHER_FIELD);
+        play.run(1);
+        assert_eq!(miners(&play, FIELD), (1, Some(key(100))));
+        assert_eq!(miners(&play, OTHER_FIELD), (1, None));
+    }
+
+    #[test]
+    fn a_worker_sent_elsewhere_keeps_its_field_but_no_longer_mines_it() {
+        let mut play = Play::new(1);
+        play.trip(0, FIELD, HALL, 8, 200);
+        play.order(0, order::MOVE, HALL);
+        play.run(5);
+        assert_eq!(play.mining.workers[&key(100)].field, Some(key(FIELD)));
+        assert_eq!(miners(&play, FIELD), (0, None));
+        play.order(0, order::HARVEST_MINERALS_MOVE, OTHER_FIELD);
+        play.run(1);
+        assert_eq!(play.mining.workers[&key(100)].field, Some(key(OTHER_FIELD)));
     }
 
     #[test]

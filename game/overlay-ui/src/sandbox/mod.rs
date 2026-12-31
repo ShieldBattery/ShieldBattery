@@ -19,6 +19,9 @@
 //! first says so and starts the game again on it. What any other save did is a notice under the bar,
 //! which waits for the player to come back from the map editor.
 //!
+//! What a map's bases can give at best has to be measured, which takes the PC a while. A bar under
+//! the first one asks before that is done, and shows how far it is.
+//!
 //! Everything the player asks for goes out as a [`SandboxCommand`]; what the game makes of it comes
 //! back on a later frame's [`SandboxView`]. The shell owns a [`SandboxUi`], which keeps what is the
 //! controls' own: what is in hand, which panels are open and what they are on, the menu that hangs
@@ -31,6 +34,7 @@ pub(crate) mod icons;
 pub mod loading;
 mod map;
 mod map_changed;
+mod measure;
 mod mining;
 mod palette;
 mod placement;
@@ -252,6 +256,13 @@ pub enum SandboxCommand {
     },
     /// Write what workers bring in over the map, or take it off (see [`SandboxView::mining`]).
     ShowMining(bool),
+    /// Measure what the map's bases can give at best, starting with the one nearest the map pixel
+    /// `near` (see [`MiningView::measure`]).
+    MeasureMining {
+        near: (i32, i32),
+    },
+    /// Stop that, keeping what was measured.
+    StopMeasuring,
     /// Start the game again on its map file, which changed (see [`SandboxView::map_changed`]).
     ReloadMap,
     /// Close the game.
@@ -319,31 +330,91 @@ pub struct MapUnitView {
     pub is_resource: bool,
 }
 
-/// What workers bring in, a minute.
+/// What workers bring in, a minute, and what they could.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MiningView {
-    /// The mineral fields and gas buildings the player can see that are mined.
-    pub fields: Vec<MinedFieldView>,
-    /// The town halls the player can see that it is brought to.
-    pub bases: Vec<BaseIncomeView>,
+    /// The mineral fields, geysers and gas buildings there is something to say of.
+    pub fields: Vec<FieldView>,
+    /// The bases there is something to say of.
+    pub bases: Vec<BaseView>,
+    /// Where to send the selected worker to its mineral field from, where that makes a difference.
+    pub best_spots: Option<BestSpotsView>,
+    /// Whether the bases are being measured, unless there is nothing to measure.
+    pub measure: Option<MeasureView>,
 }
 
-/// A mineral field or a gas building, and what it gives.
+/// A mineral field, a geyser or a gas building, and what it gives.
 #[derive(Copy, Clone, Debug, PartialEq)]
-pub struct MinedFieldView {
+pub struct FieldView {
     /// The left, top, right and bottom map pixels of its box.
     pub area: [i32; 4],
-    pub is_gas: bool,
+    pub rate: FieldRate,
+}
+
+/// What a mineral field or a geyser gives a minute.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum FieldRate {
+    /// It is being measured.
+    Pending,
+    /// What one worker would get from a mineral field nobody mines yet.
+    Minerals(Ahead),
+    /// What workers get from a mineral field, and the most the one mining it could, if that is
+    /// known.
+    MineralsMined { per_minute: u32, best: Option<u32> },
+    /// What three workers would get from a geyser nobody mines yet, and four, if that is more.
+    Gas { three: u32, four: Option<u32> },
+    /// What workers get from a gas building.
+    GasMined(u32),
+}
+
+/// What workers would bring in, before any does.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Ahead {
+    /// Each sent to its mineral field straight from the town hall.
+    pub straight: u32,
+    /// Each sent there from the best spot, where that makes a difference.
+    pub best: Option<u32>,
+}
+
+/// A base, and what is brought to its town hall of each resource, or would be.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct BaseView {
+    /// The left, top, right and bottom map pixels of the town hall, or of where it would go.
+    pub area: [i32; 4],
+    pub minerals: Option<BaseMinerals>,
+    pub gas: Option<u32>,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum BaseMinerals {
+    /// What this many workers, one on each mineral field, would bring in.
+    Ahead {
+        workers: u32,
+        rate: Ahead,
+    },
+    Mined(u32),
+}
+
+/// The spots a worker mines its field the fastest from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BestSpotsView {
+    /// The map pixels to send it from, [`SPOT_SIZE`] apart.
+    pub spots: Vec<(i32, i32)>,
     pub per_minute: u32,
 }
 
-/// A town hall, and what is brought to it of each resource that is.
-#[derive(Copy, Clone, Debug, PartialEq)]
-pub struct BaseIncomeView {
-    /// The left, top, right and bottom map pixels of its box.
-    pub area: [i32; 4],
-    pub minerals: Option<u32>,
-    pub gas: Option<u32>,
+/// How far apart, in map pixels, the spots a worker can be sent from are tried.
+pub const SPOT_SIZE: i32 = 8;
+
+/// What becomes of the bases of the map that aren't measured.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum MeasureView {
+    /// Nothing measures them until the person asks for it.
+    Offered,
+    Running {
+        finished_bases: u32,
+        total_bases: u32,
+    },
 }
 
 /// The part of the map the overlay is drawn over.
@@ -884,6 +955,14 @@ impl SandboxUi {
             let changed = map_changed::draw(ctx, pos2(under_bar_left, top), &mut asked);
             out.hit_rects.push(changed);
             toast_top = changed.bottom() + UNDER_BAR_GAP;
+        }
+        if let Some(measure) = view.mining.as_ref().and_then(|x| x.measure) {
+            let right = cheats.map_or(f32::INFINITY, |x| x.left() - UNDER_BAR_GAP);
+            let room = bar.bar.right().min(right) - under_bar_left;
+            let corner = pos2(under_bar_left + room, toast_top);
+            let measure = measure::draw(ctx, view, measure, corner, room, &mut asked);
+            out.hit_rects.push(measure);
+            toast_top = measure.bottom() + UNDER_BAR_GAP;
         }
         self.draw_toast(ctx, pos2(under_bar_left, toast_top), view.in_front);
         self.pending.append(&mut asked);

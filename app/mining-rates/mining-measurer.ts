@@ -55,6 +55,7 @@ export interface MeasureMapOptions {
   signal?: AbortSignal
   /** Called with each base once all of its races are measured, those measured before first. */
   onBase?: (base: MeasuredMiningBase) => void
+  /** Called once it's known what there is to measure, and after each `onBase` from then on. */
   onProgress?: (progress: MiningMeasureProgress) => void
 }
 
@@ -84,9 +85,28 @@ export class MiningMeasurer {
     file: { path: string; hash: string },
     options: MeasureMapOptions = {},
   ): Promise<MeasuredMiningBase[]> {
+    return this.enqueue(file, options, true)
+  }
+
+  /**
+   * Returns the bases of a melee map file, in the engine's order, with only what was measured of
+   * them before.
+   */
+  lookUp(
+    file: { path: string; hash: string },
+    options: Pick<MeasureMapOptions, 'signal'> = {},
+  ): Promise<MeasuredMiningBase[]> {
+    return this.enqueue(file, options, false)
+  }
+
+  private enqueue(
+    file: { path: string; hash: string },
+    options: MeasureMapOptions,
+    measuresMissing: boolean,
+  ): Promise<MeasuredMiningBase[]> {
     const result = this.last.then(() => {
       options.signal?.throwIfAborted()
-      return new Measurement(this.options, file, options).run()
+      return new Measurement(this.options, file, options, measuresMissing).run()
     })
     this.last = result.catch(() => {})
     return result
@@ -131,6 +151,7 @@ class Measurement {
     private readonly measurer: MiningMeasurerOptions,
     private readonly file: { path: string; hash: string },
     private readonly options: MeasureMapOptions,
+    private readonly measuresMissing: boolean,
   ) {}
 
   async run(): Promise<MeasuredMiningBase[]> {
@@ -206,6 +227,10 @@ class Measurement {
         this.done.reject(failureError(message))
         return
       case 'opened':
+        if (!this.measuresMissing) {
+          this.done.resolve(message.bases)
+          return
+        }
         worker.isReady = true
         if (!this.bases) {
           this.plan(message.bases)

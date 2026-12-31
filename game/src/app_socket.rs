@@ -272,6 +272,11 @@ fn handle_app_message(text: String) -> Result<MessageResult, HandleMessageError>
                 saved,
             )))
         }
+        "sandboxMining" => {
+            let update = serde_json::from_value(payload)
+                .context(("Invalid sandbox mining update", &*text))?;
+            Ok(MessageResult::Game(GameStateMessage::SandboxMining(update)))
+        }
         "quit" => Ok(MessageResult::Stop),
         "cleanup_and_quit" => Ok(MessageResult::Game(GameStateMessage::CleanupQuit)),
         #[cfg(debug_assertions)]
