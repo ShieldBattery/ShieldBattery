@@ -90,6 +90,8 @@ export default defineConfig([
       'map-reader': path.join(ROOT, 'app/map-library/worker/map-reader.ts'),
       // The renderer of local map files' images, started by the main bundle on demand.
       'map-renderer': path.join(ROOT, 'app/map-library/worker/map-renderer.ts'),
+      // Measures how a map's bases mine, a few of them at once while a map is being measured.
+      'mining-worker': path.join(ROOT, 'app/mining-rates/worker/mining-worker.ts'),
       // Reads files out of the StarCraft install on a thread of its own. broodcasc starts it from
       // this name, beside the code that asks for it.
       'broodcasc-worker': '@shieldbattery/broodcasc/worker',
@@ -111,6 +113,11 @@ export default defineConfig([
         {
           test: /[\\/]broodmap[\\/]node-entry\.js$/,
           files: ['pkg/broodmap_wasm_bg.wasm'],
+        },
+        // And broodling, the engine mining is measured in.
+        {
+          test: /[\\/]broodling[^\\/]*[\\/]node-entry\.js$/,
+          files: ['pkg/broodling_wasm_bg.wasm'],
         },
         // The StarCraft install reader is too, and loads its file from a folder beside itself.
         { test: /broodcasc[\\/]node-entry\.js$/, files: ['pkg/broodcasc_wasm_bg.wasm'] },

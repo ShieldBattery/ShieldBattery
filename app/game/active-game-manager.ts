@@ -503,6 +503,11 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
       .finally(() => this.emit('gameProcessEnded', gameId))
   }
 
+  /** Whether any game process is running, a replay's or a demo's included. */
+  get isGameRunning(): boolean {
+    return this.runningGameExits.size > 0
+  }
+
   /**
    * Gives the game processes that are running a moment to exit, for a launch that needs them gone.
    * Resolves once they all have, or after {@link RUNNING_GAME_EXIT_WAIT_MS} with some still running.
