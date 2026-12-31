@@ -147,6 +147,7 @@ pub(super) unsafe fn rebuild(
             let kept = &units[index as usize];
             set_points(unit, kept);
         }
+        link_nydus_canals(&units, &made);
         let (ordered, not_ordered) = give_orders(bw, &units, &made);
         debug!(
             "Sandbox: {} units there after settling, {ordered} ordered",
@@ -420,18 +421,23 @@ impl Maker<'_> {
                 }
             }
 
+            // A building's SCV can be made after it otherwise, and is only told to build it if it is
+            // there by then.
+            let has_builder = |units: &[KeptUnit], i: usize| units[i].state.builder.is_some();
             for i in (0..self.units.len()).filter(|&i| stays[i]) {
-                self.make(i, filed, compared);
+                if !has_builder(&self.units, i) {
+                    self.make(i, filed, compared);
+                }
             }
             let is_building = |i: usize| UnitId(self.units[i].unit_type).is_building();
             let (mut buildings, others): (Vec<usize>, Vec<usize>) =
                 displaced.into_iter().partition(|&i| is_building(i));
             buildings.sort_by_key(|&i| self.units[i].unit_type != unit_id::PYLON.0);
             for i in buildings.into_iter().chain(others) {
-                if self.move_to_free_place(i) {
-                    self.make(i, filed, compared);
-                } else {
+                if !self.move_to_free_place(i) {
                     self.dropped[i] = true;
+                } else if !has_builder(&self.units, i) {
+                    self.make(i, filed, compared);
                 }
             }
             // Those inside others, those others build, and those that need ground to lift off
@@ -826,6 +832,19 @@ unsafe fn make_unbuilt(
             unit.is_some()
         );
         made.extend(unit.map(|unit| (index, unit)));
+    }
+}
+
+/// Links the two ends of each Nydus Canal that had one. The game does that only as a canal places
+/// its other end.
+unsafe fn link_nydus_canals(units: &[KeptUnit], made: &BTreeMap<u32, Unit>) {
+    for (&index, &unit) in made {
+        let end = units[index as usize].state.nydus_end;
+        if let Some(end) = end.and_then(|x| made.get(&x))
+            && [unit, *end].iter().all(|x| x.id() == unit_id::NYDUS_CANAL)
+        {
+            unsafe { (**unit).unit_specific2.nydus.linked = **end };
+        }
     }
 }
 

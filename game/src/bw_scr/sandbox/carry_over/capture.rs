@@ -355,6 +355,7 @@ impl<I: Fn(Option<Unit>) -> Option<u32>, O: Fn(u8) -> Option<u8>> States<'_, I, 
                 loaded_in,
                 inside,
                 attached_to: (self.index_of)(self.attached.get(&address).copied()),
+                nydus_end: (self.index_of)(unit.nydus_linked()),
                 hangar: holds_fighters(id)
                     .then(|| unit.fighter_amount().min(u32::from(u8::MAX)) as u8)
                     .filter(|&x| x > 0),

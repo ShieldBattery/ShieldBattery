@@ -149,6 +149,9 @@ pub struct UnitState {
     /// The building an addon is attached to.
     #[serde(default, skip_serializing_if = "is_default")]
     pub attached_to: Option<u32>,
+    /// The Nydus Canal at the other end of this one.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub nydus_end: Option<u32>,
     /// The Interceptors a Carrier has or the Scarabs a Reaver holds.
     #[serde(default, skip_serializing_if = "is_default")]
     pub hangar: Option<u8>,
@@ -324,6 +327,7 @@ mod test {
                     ai: Some(AiRole::Soldier),
                     state: UnitState {
                         burrowed: true,
+                        nydus_end: Some(1),
                         kills: 3,
                         ..UnitState::default()
                     },
