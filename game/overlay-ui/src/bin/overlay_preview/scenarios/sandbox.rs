@@ -1,13 +1,13 @@
 //! A sandbox game's controls ([`overlay_ui::sandbox`]): the bar, the unit palette, the cheats, the
-//! remover and the strip that changes the units selected, on the setup and after it, with one enemy
-//! and with seven.
+//! remover, the strip that changes the units selected and what workers bring in, on the setup and
+//! after it, with one enemy and with seven.
 
 use egui::{Color32, Rect};
 use overlay_ui::observer::ProductionIcon;
 use overlay_ui::sandbox::{
-    BlockedTiles, Cheat, MapSave, MapUnitView, MapWindow, Mode, NEUTRAL_PLAYER, PlayerView,
-    Research, ResearchState, SandboxUi, SandboxView, SelectedUpgradeView, SelectionView, SpawnRace,
-    StateUnavailable, research_views, spawn_units,
+    BaseIncomeView, BlockedTiles, Cheat, MapSave, MapUnitView, MapWindow, MinedFieldView,
+    MiningView, Mode, NEUTRAL_PLAYER, PlayerView, Research, ResearchState, SandboxUi, SandboxView,
+    SelectedUpgradeView, SelectionView, SpawnRace, StateUnavailable, research_views, spawn_units,
 };
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +27,8 @@ pub struct Knobs {
     pub open: OpenKnob,
     /// The units selected.
     pub selection: SelectionKnob,
+    /// What workers bring in, if it is shown.
+    pub mining: MiningKnob,
     /// How many players the game has, the person among them.
     pub players: u8,
     /// Whether the map runs EUD triggers, so it can't go back to its setup.
@@ -43,6 +45,7 @@ impl Default for Knobs {
             paused: false,
             open: OpenKnob::Nothing,
             selection: SelectionKnob::Nothing,
+            mining: MiningKnob::Off,
             players: 2,
             eud: false,
         }
@@ -67,6 +70,63 @@ pub enum SelectionKnob {
     Templar,
     /// A mineral field.
     Minerals,
+}
+
+/// What workers bring in, as the preview persists it.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MiningKnob {
+    Off,
+    /// Shown before any worker has made a full trip.
+    Nothing,
+    /// A worker on each mineral field.
+    OneEach,
+    /// More workers than mineral fields, and three on gas.
+    Crowded,
+}
+
+impl MiningKnob {
+    /// What is brought in at the base the preview's backdrop shows.
+    fn view(self) -> Option<MiningView> {
+        const FIELDS: [(i32, i32); 9] = [
+            (63, 175),
+            (32, 204),
+            (63, 235),
+            (63, 268),
+            (32, 304),
+            (63, 335),
+            (63, 368),
+            (95, 400),
+            (159, 397),
+        ];
+        let (rates, gas): (&[u32], _) = match self {
+            MiningKnob::Off => return None,
+            MiningKnob::Nothing => return Some(MiningView::default()),
+            MiningKnob::OneEach => (&[57, 69, 65, 65, 65, 65, 76, 64, 65], None),
+            MiningKnob::Crowded => (&[93, 97, 51, 77, 58, 93, 115, 102, 108], Some(306)),
+        };
+        let mut fields: Vec<MinedFieldView> = FIELDS
+            .into_iter()
+            .zip(rates)
+            .map(|((x, y), &per_minute)| MinedFieldView {
+                area: [x, y, x + 64, y + 32],
+                is_gas: false,
+                per_minute,
+            })
+            .collect();
+        fields.extend(gas.map(|per_minute| MinedFieldView {
+            area: [216, 61, 344, 125],
+            is_gas: true,
+            per_minute,
+        }));
+        Some(MiningView {
+            fields,
+            bases: vec![BaseIncomeView {
+                area: [227, 210, 355, 306],
+                minerals: Some(rates.iter().sum()),
+                gas,
+            }],
+        })
+    }
 }
 
 /// What the controls have open or in hand, as the preview persists it.
@@ -212,10 +272,15 @@ pub enum Preset {
     MapUpdated,
     /// A save of the map file had nothing new for the game, with a panel out on either side.
     MapNothingToUpdate,
+    /// What a worker on each mineral field brings in.
+    Mining,
+    /// What more workers than mineral fields and three on gas bring in, with a panel out on either
+    /// side.
+    MiningCrowded,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 23] = [
+    pub const ALL: [Preset; 25] = [
         Preset::Running,
         Preset::More,
         Preset::You,
@@ -239,6 +304,8 @@ impl Preset {
         Preset::MapChangedBetweenPanels,
         Preset::MapUpdated,
         Preset::MapNothingToUpdate,
+        Preset::Mining,
+        Preset::MiningCrowded,
     ];
 
     pub fn label(self) -> &'static str {
@@ -266,6 +333,8 @@ impl Preset {
             Preset::MapChangedBetweenPanels => "map-changed-between-panels",
             Preset::MapUpdated => "map-updated",
             Preset::MapNothingToUpdate => "map-nothing-to-update",
+            Preset::Mining => "mining",
+            Preset::MiningCrowded => "mining-crowded",
         }
     }
 
@@ -344,6 +413,11 @@ impl Preset {
             Preset::MapNothingToUpdate => {
                 sandbox.open = OpenKnob::Both;
                 sandbox.map_save = MapSaveKnob::NothingToUpdate;
+            }
+            Preset::Mining => sandbox.mining = MiningKnob::OneEach,
+            Preset::MiningCrowded => {
+                sandbox.open = OpenKnob::Both;
+                sandbox.mining = MiningKnob::Crowded;
             }
         }
     }
@@ -527,6 +601,7 @@ pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
                 is_resource: false,
             },
         ],
+        mining: knobs.mining.view(),
         map_window: MapWindow {
             origin: (0, 0),
             points_per_pixel: screen.width() / 853.0,
@@ -602,6 +677,19 @@ pub fn knobs_ui(knobs: &mut crate::knobs::Knobs, ui: &mut egui::Ui) -> bool {
         ] {
             changed |= ui
                 .selectable_value(&mut sandbox.selection, selection, label)
+                .changed();
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Mining:");
+        for (mining, label) in [
+            (MiningKnob::Off, "off"),
+            (MiningKnob::Nothing, "nothing yet"),
+            (MiningKnob::OneEach, "one worker each"),
+            (MiningKnob::Crowded, "crowded"),
+        ] {
+            changed |= ui
+                .selectable_value(&mut sandbox.mining, mining, label)
                 .changed();
         }
     });

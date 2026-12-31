@@ -117,11 +117,12 @@ fn the_busiest_bar_fits_its_band_at_1080p_with_its_names() {
 }
 
 /// The bar's chips that can go unnamed, and a width only one with its name is over.
-const NAMED: [(Icon, f32); 4] = [
+const NAMED: [(Icon, f32); 5] = [
     (Icon::Restart, 90.0),
     (Icon::Add, 80.0),
     (Icon::Delete, 60.0),
     (Icon::Cheats, 90.0),
+    (Icon::Mining, 70.0),
 ];
 
 /// How wide the bar's chip of `icon` is on a screen of `size`, if it has it.
@@ -158,11 +159,14 @@ fn the_bar_keeps_off_the_network_chip_and_the_resources_at_every_size() {
 }
 
 #[test]
-fn restart_is_the_first_to_lose_its_name_on_a_narrow_screen() {
+fn the_least_needed_controls_lose_their_names_on_a_narrow_screen() {
     let (_, view) = demo();
     for (size, unnamed) in [
-        (vec2(1280.0, 720.0), &[Icon::Restart][..]),
-        (vec2(1600.0, 1200.0), &[]),
+        (
+            vec2(1280.0, 720.0),
+            &[Icon::Restart, Icon::Delete, Icon::Cheats][..],
+        ),
+        (vec2(1600.0, 1200.0), &[Icon::Restart, Icon::Delete]),
         (vec2(1920.0, 1080.0), &[]),
     ] {
         for (icon, named) in NAMED {
@@ -1350,6 +1354,77 @@ fn the_remover_is_a_chip_of_the_bar_and_a_right_press_lets_go_of_it() {
         assert_eq!(out.commands, []);
     }
     assert!(!ui.is_removing());
+}
+
+#[test]
+fn mining_is_a_chip_of_the_bar_that_shows_what_workers_bring_in_and_puts_it_away() {
+    let (_, mut view) = demo();
+    assert_eq!(
+        click_chip(&view, Icon::Mining),
+        Some(vec![SandboxCommand::ShowMining(true)])
+    );
+    view.mining = Some(MiningView::default());
+    assert_eq!(
+        click_chip(&view, Icon::Mining),
+        Some(vec![SandboxCommand::ShowMining(false)])
+    );
+}
+
+/// Everything written on the screen in the second frame of the controls showing `view`.
+fn written(view: &SandboxView) -> Vec<(String, Rect)> {
+    let ctx = context();
+    let mut ui = SandboxUi::default();
+    frame(&ctx, &mut ui, view, SCREEN);
+    ctx.begin_pass(RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), SCREEN)),
+        ..Default::default()
+    });
+    ui.frame(&ctx, view, None);
+    let mut pass = ctx.end_pass();
+    pass.textures_delta.clear();
+    pass.shapes
+        .into_iter()
+        .filter_map(|shape| match shape.shape {
+            Shape::Text(text) => Some((text.galley.text().into(), text.visual_bounding_rect())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn what_is_mined_is_written_on_its_field_and_over_its_town_hall() {
+    let (_, mut view) = demo();
+    let field = [400, 100, 464, 132];
+    let hall = [200, 100, 328, 196];
+    view.mining = Some(MiningView {
+        fields: vec![MinedFieldView {
+            area: field,
+            is_gas: false,
+            per_minute: 657,
+        }],
+        bases: vec![BaseIncomeView {
+            area: hall,
+            minerals: Some(5930),
+            gas: None,
+        }],
+    });
+    let on_screen = |[left, top, right, bottom]: [i32; 4]| {
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), SCREEN);
+        Rect::from_min_max(
+            view.map_window.to_screen(screen, (left, top)),
+            view.map_window.to_screen(screen, (right, bottom)),
+        )
+    };
+    let texts = written(&view);
+    let at = |text: &str| texts.iter().find(|x| x.0 == text).map(|x| x.1);
+    assert!(on_screen(field).contains_rect(at("657").unwrap()));
+    let total = at("5930").unwrap();
+    let hall = on_screen(hall);
+    assert!(total.bottom() < hall.top(), "{total:?} over {hall:?}");
+    assert!(hall.x_range().contains(total.center().x));
+
+    view.mining = None;
+    assert!(written(&view).iter().all(|x| x.0 != "657"));
 }
 
 #[test]

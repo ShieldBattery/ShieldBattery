@@ -17,7 +17,9 @@
 
 use parking_lot::Mutex;
 
-use super::{Speed, WANTED_CHEAT_FLAGS, carry_over, conditions, map_units, pace, reveal, start};
+use super::{
+    Speed, WANTED_CHEAT_FLAGS, carry_over, conditions, map_units, mining, pace, reveal, start,
+};
 use crate::app_messages::{CarriedOver, SandboxRestart};
 use crate::bw_scr::BwScr;
 use crate::forge;
@@ -123,6 +125,7 @@ unsafe fn describe(bw: &BwScr, in_front: bool) -> SandboxRestart {
                 paused,
                 view: [x, y],
                 colors: start::colors(bw),
+                mining: mining::is_shown(),
                 position: match carry_over::is_possible(bw) {
                     true => carry_over::capture(bw).map(Box::new),
                     false => None,
@@ -133,7 +136,7 @@ unsafe fn describe(bw: &BwScr, in_front: bool) -> SandboxRestart {
 }
 
 /// Has a game that has just started, at its first logic step, go on at the speed and with the view
-/// the one before it had.
+/// the one before it had, showing the mining rates if that one did.
 pub(super) unsafe fn go_on_from(bw: &BwScr, carried_over: &CarriedOver) {
     unsafe {
         match Speed::of_quarters(carried_over.speed) {
@@ -143,6 +146,7 @@ pub(super) unsafe fn go_on_from(bw: &BwScr, carried_over: &CarriedOver) {
         }
         let [x, y] = carried_over.view;
         (bw.move_screen)(x, y);
+        mining::show(carried_over.mining);
         debug!(
             "Sandbox: went on at speed {}, paused {}, with the view at {:?}",
             carried_over.speed,

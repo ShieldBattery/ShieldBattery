@@ -626,6 +626,8 @@ pub struct CarriedOver {
     /// The players' colors, as the index into [`GameSetupInfo::slots`] and StarCraft's number for
     /// the color. Empty under the map's own settings, which pick them.
     pub colors: Vec<(u32, u8)>,
+    /// Whether the controls show what each mineral field and gas building gives.
+    pub mining: bool,
     /// What is on the map and what the players have, for the new game to go on from. Left out where
     /// it is to start from how the map does.
     pub position: Option<Box<Position>>,
@@ -1117,6 +1119,7 @@ mod tests {
                 "paused": true,
                 "view": [640, 32],
                 "colors": [[0, 3], [1, 12]],
+                "mining": true,
             },
         }))
         .expect("valid sandbox options");
@@ -1144,6 +1147,7 @@ mod tests {
                 paused: true,
                 view: [640, 32],
                 colors: vec![(0, 3), (1, 12)],
+                mining: true,
                 position: None,
             })
         );

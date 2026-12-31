@@ -47,6 +47,8 @@ pub(crate) enum Icon {
     Pause,
     /// `upgrade`.
     Upgrades,
+    /// `diamond`.
+    Mining,
 }
 
 impl Icon {
@@ -93,6 +95,9 @@ impl Icon {
             }
             Icon::Upgrades => {
                 "M280 800V720H680V800ZM440 640V313L336 416L280 360L480 160L680 360L624 416L520 313V640Z"
+            }
+            Icon::Mining => {
+                "M480 840 80 360 200 120H760L880 360ZM385 320H575L515 200H445ZM440 667V400H218ZM520 667 742 400H520ZM664 320H770L710 200H604ZM190 320H296L356 200H250Z"
             }
         }
     }
@@ -179,7 +184,7 @@ pub(crate) fn paint_icon(painter: &Painter, center: Pos2, size: f32, icon: Icon,
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 14] = [
+    const ALL: [Icon; 16] = [
         Icon::Cheats,
         Icon::Step,
         Icon::Add,
@@ -187,6 +192,7 @@ mod tests {
         Icon::Leave,
         Icon::Play,
         Icon::Restart,
+        Icon::Reload,
         Icon::Delete,
         Icon::Close,
         Icon::StartFromHere,
@@ -194,6 +200,7 @@ mod tests {
         Icon::Give,
         Icon::Pause,
         Icon::Upgrades,
+        Icon::Mining,
     ];
 
     #[test]

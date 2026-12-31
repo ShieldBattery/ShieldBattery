@@ -7,10 +7,10 @@
 //! ([`reveal`]), and pausing the simulation or changing its speed ([`pace`]). The game can start
 //! with some of the cheats on and with other resources than usual ([`conditions`]), with the AI of
 //! some of its computers off ([`computer_ai`]), and its players at start locations its setup picked
-//! ([`start`]). Nobody in it is ever defeated ([`defeat`]). A game on a map file that is being
-//! edited follows the file ([`map_file`]): minerals, geysers and critters change as they do there
-//! ([`map_units`]), and anything else starts the game again ([`reload`]), in the position it was in
-//! ([`carry_over`]).
+//! ([`start`]). Nobody in it is ever defeated ([`defeat`]). What its workers bring in is counted,
+//! for the controls to show ([`mining`]). A game on a map file that is being edited follows the file
+//! ([`map_file`]): minerals, geysers and critters change as they do there ([`map_units`]), and
+//! anything else starts the game again ([`reload`]), in the position it was in ([`carry_over`]).
 //!
 //! The overlay's sandbox controls only queue what the player asks for. Everything queued is carried
 //! out at one fixed point, the start of a logic step before it simulates its frame, so every power
@@ -55,6 +55,7 @@ pub(crate) mod debug;
 mod defeat;
 mod map_file;
 mod map_units;
+mod mining;
 mod mode;
 mod neutral_sight;
 mod orders;
@@ -73,6 +74,7 @@ use carry_over::AiHandover;
 use conditions::CheatSetting;
 pub(super) use control::intercept as intercept_command;
 pub(super) use control::{SelectGesture, draw_as_person, note_gesture, note_selected};
+pub(super) use mining::{Mined, PerMinute, mined};
 pub use mode::Mode;
 use neutral_sight::TargetOrders;
 pub(super) use neutral_sight::{hook as hook_target_orders, with_target_seen};
@@ -175,6 +177,8 @@ pub enum SandboxAction {
     FollowMapFile(map_file::Change),
     /// Starts the game again on the changed map file.
     Reload,
+    /// Shows what each mineral field and gas building gives (`true`), or puts it away.
+    ShowMining(bool),
 }
 
 static PENDING: Mutex<Vec<SandboxAction>> = Mutex::new(Vec::new());
@@ -249,6 +253,7 @@ pub(super) unsafe fn apply_pending(bw: &BwScr) {
         }
         if acted {
             creep::show_all_if_revealed(bw);
+            mining::after_orders();
         }
         assert_cheat_flags(bw);
         reveal::keep(bw);
@@ -268,6 +273,11 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
         assert_cheat_flags(bw);
         reveal::keep(bw);
         creep::show_all_if_revealed(bw);
+        // While a position is being made, units are put in the middle of their trips.
+        if !carry_over::is_running() {
+            mining::after_step(bw);
+        }
+        // Keeps what the lines above noted with the units they noted it of.
         state::after_step(bw);
         unit_upgrades::forget_the_dead();
         #[cfg(debug_assertions)]
@@ -328,6 +338,7 @@ pub(super) fn reset_for_game_init() {
     conditions::reset_for_game_init();
     possessions::reset_for_game_init();
     unit_upgrades::reset_for_game_init();
+    mining::reset_for_game_init();
     computer_ai::reset_for_game_init();
     carry_over::reset_for_game_init();
     mode::reset_for_game_init();
@@ -666,6 +677,7 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
             }
             SandboxAction::FollowMapFile(change) => map_file::follow(bw, change),
             SandboxAction::Reload => reload::press(),
+            SandboxAction::ShowMining(on) => mining::show(on),
         }
     }
 }

@@ -52,7 +52,7 @@ struct OwnLevel {
 }
 
 /// What tells a unit from any other, one made later in the same slot included.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct UnitKey {
     address: usize,
     generation: u8,

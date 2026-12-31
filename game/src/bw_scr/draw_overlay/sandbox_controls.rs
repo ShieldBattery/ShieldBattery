@@ -5,16 +5,18 @@
 use bw_dat::{TechId, Unit, UnitId, UpgradeId};
 use egui::{Pos2, Rect};
 use overlay_ui::sandbox::{
-    Cheat, MapUnitView, MapWindow, Mode, NEUTRAL_PLAYER, PlayerView, Research, ResearchState,
-    SandboxCommand, SandboxView, SelectedUpgradeView, SelectionView, SpawnRace, StateUnavailable,
-    all_research, research_views, spawn_units,
+    BaseIncomeView, Cheat, MapUnitView, MapWindow, MinedFieldView, MiningView, Mode,
+    NEUTRAL_PLAYER, PlayerView, Research, ResearchState, SandboxCommand, SandboxView,
+    SelectedUpgradeView, SelectionView, SpawnRace, StateUnavailable, all_research, research_views,
+    spawn_units,
 };
 
 use super::{BwVars, MapView, production, stats};
 use crate::app_messages::GameSetupInfo;
 use crate::bw_scr::game_stats::TimelineSubject;
 use crate::bw_scr::sandbox::{
-    self, MapArea, PanelState, SPEEDS, SandboxAction, SelectGesture, cheat_flag, note_gesture,
+    self, MapArea, Mined, PanelState, PerMinute, SPEEDS, SandboxAction, SelectGesture, cheat_flag,
+    note_gesture,
 };
 
 /// What the controls need only while they show it.
@@ -106,6 +108,8 @@ pub(super) fn build_view(
             true => units_on_map(bw, state.visions),
             false => Vec::new(),
         },
+        // SAFETY: The overlay is built in the game's draw, on its main thread.
+        mining: unsafe { sandbox::mined() }.map(|mined| mining_view(mined, state.visions)),
         map_window: map_window(bw.map_view, screen),
         map_size: bw.map_size,
         building_rules: state.has_building_rules.then_some(sandbox::blocked_tiles),
@@ -246,19 +250,52 @@ fn units_on_map(bw: &BwVars, visions: u8) -> Vec<MapUnitView> {
     };
     bw.active_units
         .filter(|&unit| is_removable(unit) && !sandbox::is_dying_or_erased(unit))
-        .filter(|unit| {
-            // SAFETY: The overlay is built in the game's draw, on its main thread, where every
-            // active unit's sprite is the game's own.
-            let seen =
-                |sprite: bw_dat::Sprite| unsafe { (**sprite).visibility_mask & visions != 0 };
-            !unit.is_hidden() && unit.sprite().is_some_and(seen)
-        })
+        .filter(|&unit| is_seen(unit, visions))
         .map(|unit| MapUnitView {
             id: units.to_unique_id(unit),
             area: unit_area(unit),
             is_resource: is_map_resource(unit),
         })
         .collect()
+}
+
+/// Whether one of the players of `visions` sees `unit`, which is on the map.
+fn is_seen(unit: Unit, visions: u8) -> bool {
+    // SAFETY: The overlay is built in the game's draw, on its main thread, where every unit's sprite
+    // is the game's own.
+    let seen = |sprite: bw_dat::Sprite| unsafe { (**sprite).visibility_mask & visions != 0 };
+    !unit.is_hidden() && unit.sprite().is_some_and(seen)
+}
+
+/// What the workers bring in from and to what the person can see, `visions` being the players they
+/// see as.
+fn mining_view(mined: Mined, visions: u8) -> MiningView {
+    let whole = |per_minute: f32| per_minute.round() as u32;
+    let seen = |&(unit, _): &(Unit, PerMinute)| is_seen(unit, visions);
+    MiningView {
+        fields: mined
+            .fields
+            .into_iter()
+            .filter(seen)
+            .filter_map(|(unit, rate)| {
+                Some(MinedFieldView {
+                    area: unit_area(unit),
+                    is_gas: rate.gas.is_some(),
+                    per_minute: whole(rate.gas.or(rate.minerals)?),
+                })
+            })
+            .collect(),
+        bases: mined
+            .bases
+            .into_iter()
+            .filter(seen)
+            .map(|(unit, rate)| BaseIncomeView {
+                area: unit_area(unit),
+                minerals: rate.minerals.map(whole),
+                gas: rate.gas.map(whole),
+            })
+            .collect(),
+    }
 }
 
 /// Whether `unit` is something of its own to a player, rather than a part of another unit or a
@@ -355,6 +392,7 @@ pub(super) fn action_for(command: SandboxCommand) -> Option<SandboxAction> {
         SandboxCommand::SetPaused(paused) => SandboxAction::SetPaused(paused),
         SandboxCommand::StepFrame => SandboxAction::StepFrame,
         SandboxCommand::ReloadMap => SandboxAction::Reload,
+        SandboxCommand::ShowMining(on) => SandboxAction::ShowMining(on),
         SandboxCommand::SetSpeed(index) => SandboxAction::SetSpeed(*SPEEDS.get(index)?),
         SandboxCommand::SetCheat { cheat, on } => match cheat_flag(cheat) {
             Some(bit) => SandboxAction::SetCheatFlag { bit, on },

@@ -9,7 +9,8 @@
 //! opens the cheats at the right edge. The palette is docked at the left edge: with a unit in hand
 //! a press on the map places it, with the remover in hand it removes what is there, and with
 //! nothing in hand the map is the game's own. While the palette is out, a strip over the console
-//! changes the units selected.
+//! changes the units selected. What workers bring in can be written over the map, beside anything
+//! else.
 //!
 //! Restarting goes back to the setup: the game as it stood at 0:00, or the moment the player made
 //! the restart point since, at the time the clock said then. What was changed after it is dropped.
@@ -30,6 +31,7 @@ pub(crate) mod icons;
 pub mod loading;
 mod map;
 mod map_changed;
+mod mining;
 mod palette;
 mod placement;
 mod removal;
@@ -248,6 +250,8 @@ pub enum SandboxCommand {
     GiveSelection {
         to: u8,
     },
+    /// Write what workers bring in over the map, or take it off (see [`SandboxView::mining`]).
+    ShowMining(bool),
     /// Start the game again on its map file, which changed (see [`SandboxView::map_changed`]).
     ReloadMap,
     /// Close the game.
@@ -313,6 +317,33 @@ pub struct MapUnitView {
     pub area: [i32; 4],
     /// Whether it is a mineral field or a geyser nobody has built on.
     pub is_resource: bool,
+}
+
+/// What workers bring in, a minute.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MiningView {
+    /// The mineral fields and gas buildings the player can see that are mined.
+    pub fields: Vec<MinedFieldView>,
+    /// The town halls the player can see that it is brought to.
+    pub bases: Vec<BaseIncomeView>,
+}
+
+/// A mineral field or a gas building, and what it gives.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct MinedFieldView {
+    /// The left, top, right and bottom map pixels of its box.
+    pub area: [i32; 4],
+    pub is_gas: bool,
+    pub per_minute: u32,
+}
+
+/// A town hall, and what is brought to it of each resource that is.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct BaseIncomeView {
+    /// The left, top, right and bottom map pixels of its box.
+    pub area: [i32; 4],
+    pub minerals: Option<u32>,
+    pub gas: Option<u32>,
 }
 
 /// The part of the map the overlay is drawn over.
@@ -389,6 +420,8 @@ pub struct SandboxView {
     /// The units the remover can take off the map, which are only asked for while it is in hand
     /// (see [`SandboxUi::is_removing`]).
     pub units_on_map: Vec<MapUnitView>,
+    /// What workers bring in, while the player has it shown.
+    pub mining: Option<MiningView>,
     pub map_window: MapWindow,
     /// The map's size, in map pixels.
     pub map_size: (u32, u32),
@@ -421,6 +454,7 @@ impl Default for SandboxView {
             units: Vec::new(),
             selection: None,
             units_on_map: Vec::new(),
+            mining: None,
             map_window: MapWindow {
                 origin: (0, 0),
                 points_per_pixel: 2.25,
@@ -804,6 +838,9 @@ impl SandboxUi {
             self.toast = None;
             out.commands = std::mem::take(&mut self.pending);
             return out;
+        }
+        if let Some(mining) = &view.mining {
+            mining::draw(ctx, view, mining);
         }
         let mut asked = Vec::new();
         let bar = self.draw_bar(ctx, view, &layout, &mut asked);
