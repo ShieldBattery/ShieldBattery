@@ -80,6 +80,13 @@ const ClipLayer = styled.div`
   pointer-events: none;
 `
 
+/** One of the flicker view's maps, hidden while the other one is shown. */
+const FlickerLayer = styled.div<{ $shown: boolean }>`
+  position: absolute;
+  inset: 0;
+  visibility: ${props => (props.$shown ? 'visible' : 'hidden')};
+`
+
 const SideTag = styled.div`
   ${labelMedium};
   position: absolute;
@@ -413,12 +420,20 @@ export function MapCompareViewer({
       break
 
     case MapCompareView.Flicker: {
-      const shown = flickerShowsAfter ? after : before
       viewports = renderViewport(
+        // Both maps stay mounted: an image that's given another map's URL keeps showing the old
+        // map until the new one loads.
         l => (
-          <MapImageBox image={shown} frame={l} showSpawns={showSpawns}>
-            {flickerShowsAfter ? terrainOverlay : null}
-          </MapImageBox>
+          <>
+            <FlickerLayer $shown={!flickerShowsAfter}>
+              <MapImageBox image={before} frame={l} showSpawns={showSpawns} />
+            </FlickerLayer>
+            <FlickerLayer $shown={flickerShowsAfter}>
+              <MapImageBox image={after} frame={l} showSpawns={showSpawns}>
+                {terrainOverlay}
+              </MapImageBox>
+            </FlickerLayer>
+          </>
         ),
         () =>
           flickerShowsAfter ? (
@@ -456,10 +471,10 @@ export function MapCompareViewer({
       const highlight = view === MapCompareView.Highlight
       viewports = renderViewport(l => (
         <>
-          {highlight ? <MapImageBox image={before} frame={l} as={DimmedBox} /> : null}
+          {highlight ? <MapImageBox image={before} frame={l} sdOnly={true} as={DimmedBox} /> : null}
           <DifferenceGroup $highlight={highlight}>
-            <MapImageBox image={before} frame={l} />
-            <MapImageBox image={after} frame={l} />
+            <MapImageBox image={before} frame={l} sdOnly={true} />
+            <MapImageBox image={after} frame={l} sdOnly={true} />
           </DifferenceGroup>
           {terrainOverlay ? (
             <ImageBox

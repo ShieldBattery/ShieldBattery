@@ -31,7 +31,9 @@ export interface MapImageRenderer {
 
 /**
  * Rendering a map grows broodmap's WebAssembly memory to a few times the file's size, and it never
- * shrinks. After rendering a file larger than this, the renderer's worker is replaced.
+ * shrinks. After rendering a file larger than this, the renderer's worker is replaced. While it's
+ * rendering tiles of the file it's kept until it's done with them, since a new one would have to read
+ * the file and load its art again for every tile.
  */
 const RESTART_AFTER_FILE_BYTES = 16 * 1024 * 1024
 /** How long a render may take before the renderer is ended and the render taken as failed. */
@@ -51,14 +53,22 @@ interface RenderJob {
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 
 /**
- * A `MapImageRenderer` backed by a `map-renderer` worker, rendering one map at a time, in the order
- * they're requested (the client asks for the images of the tiles on screen, in the order they're
- * laid out). The worker starts on first use, and is replaced after a failed render (broodmap's
- * WebAssembly state can't be trusted after one), after a very large map, when the install changes,
- * and when idle.
+ * A `MapImageRenderer` backed by a `map-renderer` worker, rendering one image at a time. Tiles of the
+ * map the worker has loaded go first, since loading another map's art can take most of a second and
+ * views comparing two maps ask for tiles of both at once. Everything else is rendered in the order
+ * it's requested (the client asks for the images of the tiles on screen, in the order they're laid
+ * out). The worker starts on first use, and is replaced after a failed render (broodmap's WebAssembly
+ * state can't be trusted after one), after a very large map, when the install changes, and when idle.
  */
 export class WorkerMapImageRenderer implements MapImageRenderer {
-  private worker: { worker: Worker; installPath: string } | undefined
+  private worker:
+    | {
+        worker: Worker
+        installPath: string
+        /** The map it last rendered a tile of, which it keeps loaded. */
+        tileMap?: { hash: string; isLarge: boolean }
+      }
+    | undefined
   private readonly queue: RenderJob[] = []
   private current: { id: number; job: RenderJob; worker: Worker; timer: NodeJS.Timeout } | undefined
   private nextId = 0
@@ -92,17 +102,35 @@ export class WorkerMapImageRenderer implements MapImageRenderer {
     return deferred
   }
 
+  /** Removes the job to render next from the queue. */
+  private takeNextJob(): RenderJob | undefined {
+    const { installPath, tileMap } = this.worker ?? {}
+    const index = tileMap
+      ? this.queue.findIndex(
+          job =>
+            'tile' in job.request &&
+            job.request.hash === tileMap.hash &&
+            job.installPath === installPath,
+        )
+      : -1
+    return index === -1 ? this.queue.shift() : this.queue.splice(index, 1)[0]
+  }
+
   private pump(): void {
     if (this.current) {
       return
     }
-    const job = this.queue.shift()
+    const job = this.takeNextJob()
     if (!job) {
       this.scheduleIdleStop()
       return
     }
 
     clearTimeout(this.idleTimer)
+    const tileMap = this.worker?.tileMap
+    if (tileMap?.isLarge && tileMap.hash !== job.request.hash) {
+      this.stopWorker()
+    }
     const worker = this.ensureWorker(job.installPath)
     const id = this.nextId++
     const timer = setTimeout(() => {
@@ -133,7 +161,13 @@ export class WorkerMapImageRenderer implements MapImageRenderer {
       height: response.height,
       bgra: response.bgra,
     })
-    if (response.fileSize > RESTART_AFTER_FILE_BYTES) {
+    const { request } = current.job
+    const isLarge = response.fileSize > RESTART_AFTER_FILE_BYTES
+    if ('tile' in request) {
+      if (this.worker) {
+        this.worker.tileMap = { hash: request.hash, isLarge }
+      }
+    } else if (isLarge) {
       this.stopWorker()
     }
     this.pump()

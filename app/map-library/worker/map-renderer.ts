@@ -8,13 +8,14 @@ import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync } f
 import path from 'node:path'
 import { isMainThread, parentPort, workerData } from 'node:worker_threads'
 import { getErrorStack } from '../../../common/errors'
-import { mapTileDensities, mapTileSpan } from '../../../common/map-tiles'
+import { MAP_TILE_SD_DENSITY, mapTileDensities, mapTileSpan } from '../../../common/map-tiles'
 import { hashMapBytes, hasUmsContent, MAP_LIMIT_OPTIONS } from '../map-summary'
 import { MapRendererWorkerData, RenderRequest, RenderResponse, RenderTile } from './messages'
 
 // Renders images of map files with broodmap, reading the game's art straight from the StarCraft
 // install. The images match the server's renders of uploaded maps: the same renderer and options,
-// from the same (SD) assets. This runs in its own worker, replaced when idle and after very large
+// from the same (SD) assets, except for tiles with more detail than the SD art has, which are drawn
+// with the Remastered art. This runs in its own worker, replaced when idle and after very large
 // maps, because broodmap's WebAssembly memory only ever grows and the shared asset cache alone
 // holds ~100 MB.
 
@@ -139,7 +140,14 @@ function renderTile(id: number, filePath: string, hash: string, tile: RenderTile
     )
   }
   // Every tile shares the whole map's pixel grid, so the size is the whole map's at this density
-  const base = imageOptions(summary, Math.max(summary.width, summary.height) * tile.density)
+  const size = Math.max(summary.width, summary.height) * tile.density
+  const base = {
+    ...imageOptions(summary, size),
+    style: tile.density > MAP_TILE_SD_DENSITY ? 'remastered' : 'original',
+    // The default budget lowers the density of large maps. It counts the whole map's pixels, though
+    // only a tile's are ever allocated.
+    maxOutputPixels: size * size,
+  }
   if (!loaded.has(tile.density)) {
     // Without a region this loads the art every tile needs, so it happens once per density
     map.loadAssets(getStorage(), JSON.stringify(base))

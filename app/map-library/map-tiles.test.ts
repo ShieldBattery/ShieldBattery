@@ -69,9 +69,18 @@ describe('app/map-library/map-tiles/LocalMapTiles', () => {
     expect(renderTile).toHaveBeenCalledTimes(2)
   })
 
+  test("doesn't cache HD tiles on disk", async () => {
+    const hdTile = { ...TILE, density: 64 }
+    const tiles = createTiles()
+    expect((await tiles.getTile(hdTile))?.toString()).toBe('jpeg 2x1')
+    expect((await tiles.getTile(hdTile))?.toString()).toBe('jpeg 2x1')
+    expect(renderTile).toHaveBeenCalledTimes(2)
+    await expect(readdir(cacheDir)).rejects.toThrow('ENOENT')
+  })
+
   test('returns nothing without an install, a sane density or a map file', async () => {
     expect(await createTiles(async () => undefined).getTile(TILE)).toBeUndefined()
-    expect(await createTiles().getTile({ ...TILE, density: 64 })).toBeUndefined()
+    expect(await createTiles().getTile({ ...TILE, density: 128 })).toBeUndefined()
     expect(await createTiles().getTile({ ...TILE, density: 1.5 })).toBeUndefined()
     findPath.mockResolvedValue(undefined)
     expect(await createTiles().getTile(TILE)).toBeUndefined()

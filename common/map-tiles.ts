@@ -9,8 +9,14 @@ import { MapExtension } from './maps'
 
 /** The side of a map image tile, in pixels. */
 export const MAP_TILE_SIZE = 512
-/** Pixels per map tile at the SD art's native resolution, the most detail there is. */
-export const MAP_TILE_NATIVE_DENSITY = 32
+/** Pixels per map tile at the SD art's native resolution. */
+export const MAP_TILE_SD_DENSITY = 32
+/**
+ * Pixels per map tile at the native resolution of the half-size Remastered (HD) art, the most detail
+ * tiles are rendered at. The full-size art has twice as much, but looks nearly the same at the zooms
+ * a viewer reaches, and takes several times the memory to render.
+ */
+export const MAP_TILE_HD_DENSITY = 64
 /** The longest side of the largest image the server renders of every map. */
 const SERVER_IMAGE_SIZE = 2048
 
@@ -18,13 +24,14 @@ const SERVER_IMAGE_SIZE = 2048
 export const MAP_TILE_PATH_PREFIX = '/map-tile/'
 
 /**
- * The densities (pixels per map tile, highest first) the app renders tiles of a map at: the native
- * density, then halves of it, as long as they have more detail than the server's largest image.
+ * The densities (pixels per map tile, highest first) the app renders tiles of a map at: the HD
+ * density for every map, then the SD density and halves of it, as long as they have more detail than
+ * the server's largest image.
  */
 export function mapTileDensities(width: number, height: number): number[] {
   const longest = Math.max(width, height)
-  const densities = []
-  for (let density = MAP_TILE_NATIVE_DENSITY; longest * density > SERVER_IMAGE_SIZE; density /= 2) {
+  const densities = [MAP_TILE_HD_DENSITY]
+  for (let density = MAP_TILE_SD_DENSITY; longest * density > SERVER_IMAGE_SIZE; density /= 2) {
     densities.push(density)
   }
   return densities
@@ -32,11 +39,11 @@ export function mapTileDensities(width: number, height: number): number[] {
 
 /**
  * The pixels per map tile of the server's largest image of a map. The server renders a whole number
- * of pixels per tile, at most the native density.
+ * of pixels per tile, at most the SD density.
  */
 export function serverImageDensity(width: number, height: number): number {
   return Math.min(
-    MAP_TILE_NATIVE_DENSITY,
+    MAP_TILE_SD_DENSITY,
     Math.max(1, Math.floor(SERVER_IMAGE_SIZE / Math.max(width, height))),
   )
 }
