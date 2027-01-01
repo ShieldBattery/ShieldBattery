@@ -23,6 +23,7 @@ pub(super) fn spectating_shell() -> Shell {
         game_seconds: 0,
         pause_control: None,
         minimap_rect: None,
+        sandbox: false,
     });
     shell
 }
@@ -319,6 +320,7 @@ fn run_frame_on(
         game_seconds: 0,
         pause_control: None,
         minimap_rect,
+        sandbox: shell.host.sandbox,
     };
     let raw = egui::RawInput {
         screen_rect: Some(Rect::from_min_size(egui::pos2(0.0, 0.0), screen)),

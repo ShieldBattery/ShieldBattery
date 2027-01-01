@@ -1,7 +1,7 @@
 //! Hooks and other code that is running on the game/main thread (As opposed to async threads).
 
 mod lobby_init;
-mod pathing;
+pub(crate) mod pathing;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -178,6 +178,8 @@ pub enum GameThreadMessage {
     SettingsChanged(crate::app_messages::SettingsChanged),
     /// The game lost its graphics device, so it can't go on.
     GraphicsDeviceLost(crate::app_messages::GraphicsDeviceLost),
+    /// A sandbox game asks the app to start it again on its map file, which has changed.
+    SandboxRestart(Box<crate::app_messages::SandboxRestart>),
 }
 
 /// Sends a message from game thread to the async system.
@@ -788,6 +790,12 @@ pub fn is_shared_control() -> bool {
 
 pub fn is_replay() -> bool {
     SETUP_INFO.get().map(|x| x.is_replay()).unwrap_or(false)
+}
+
+/// Returns whether the current game is a sandbox game, which the local user plays alone and which
+/// never has a result until the user leaves it.
+pub fn is_sandbox() -> bool {
+    SETUP_INFO.get().is_some_and(|x| x.is_sandbox())
 }
 
 pub fn setup_info() -> Option<&'static GameSetupInfo> {

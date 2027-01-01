@@ -507,18 +507,26 @@ pub unsafe fn spawn_dialog_hook(
             inited.set_orig(event_handler);
             inited.func() as usize
         } else if name == native_dialogs::VICTORY_DIALOG_NAME {
-            send_game_results();
-            // Victory decides the game for everyone, so the session can end and any further play is
-            // local-only. Defeat is deliberately not handled the same way: a loss doesn't end the
-            // game for the other players, so the defeated client stays a normal networked
-            // participant until it exits, at which point its clean leave fires as the game loop ends.
-            crate::netcode_v2::begin_local_only();
+            // A sandbox game's result is reported only as its game loop ends, when the player
+            // leaves. The opener hook keeps this dialog from opening in one at all, so it gets here
+            // only on a game build where the opener was not found to hook.
+            if !crate::game_thread::is_sandbox() {
+                send_game_results();
+                // Victory decides the game for everyone, so the session can end and any further
+                // play is local-only. Defeat is deliberately not handled the same way: a loss
+                // doesn't end the game for the other players, so the defeated client stays a normal
+                // networked participant until it exits, at which point its clean leave fires as
+                // the game loop ends.
+                crate::netcode_v2::begin_local_only();
+            }
             match replacement_at_spawn(name) {
                 Some(replaced) => replace_at_spawn(raw, replaced, event_handler),
                 None => event_handler,
             }
         } else if name == native_dialogs::DEFEAT_DIALOG_NAME {
-            send_game_results();
+            if !crate::game_thread::is_sandbox() {
+                send_game_results();
+            }
             match replacement_at_spawn(name) {
                 Some(replaced) => replace_at_spawn(raw, replaced, event_handler),
                 None => event_handler,

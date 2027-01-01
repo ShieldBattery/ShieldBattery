@@ -12,6 +12,7 @@ import {
 } from '../button'
 import { Card } from '../card'
 import { FloatingActionButton } from '../floating-action-button'
+import { SplitButton } from '../split-button'
 
 const StyledCard = styled(Card)`
   width: 100%;
@@ -57,7 +58,32 @@ export function ButtonsTest() {
         <Row>
           <OutlinedButton label='Outlined' />
           <OutlinedButton label='Outlined icon' iconStart='mood' />
+          <OutlinedButton label='Outlined icon at the end' iconEnd='arrow_outward' />
           <OutlinedButton label='Outlined disabled' disabled={true} />
+        </Row>
+        <Row>
+          <SplitButton
+            label='Split'
+            iconEnd='arrow_outward'
+            popoverLabel='Split options'
+            onClick={() => {}}>
+            {close => <TextButton label='Close' onClick={close} />}
+          </SplitButton>
+          <SplitButton
+            label='Split arrow disabled'
+            popoverLabel='Split options'
+            popoverDisabled={true}
+            onClick={() => {}}>
+            {() => null}
+          </SplitButton>
+          <SplitButton
+            label='Split disabled'
+            disabled={true}
+            popoverLabel='Split options'
+            popoverDisabled={true}
+            onClick={() => {}}>
+            {() => null}
+          </SplitButton>
         </Row>
         <Row>
           <TextButton label='Text' />

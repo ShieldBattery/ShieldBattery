@@ -3,9 +3,11 @@ import { MapInfoJson } from '../maps'
 import { MatchmakingDivision, MatchmakingType } from '../matchmaking'
 import { BwTurnRate, BwUserLatency } from '../network'
 import { RaceChar } from '../races'
+import { SandboxCheat } from '../sandbox/sandbox-cheats'
 import { SbUser } from '../users/sb-user'
 import { SbUserId } from '../users/sb-user-id'
 import { GameType } from './game-type'
+import { SandboxCarriedOver } from './sandbox-restart'
 
 /** A matchmaking player's standing in the match's mode, as shown on the game's loading screen. */
 export interface GamePlayerRank {
@@ -63,8 +65,40 @@ export function isSeatlessLaunchConfig(config: GameLaunchConfig) {
   )
 }
 
+/** Returns whether the config is for a sandbox game (see {@link GameSetup.isSandbox}). */
+export function isSandboxLaunchConfig(config: GameLaunchConfig) {
+  return config.setup.isSandbox === true
+}
+
 export function isReplayMapInfo(map: MapInfoJson | ReplayMapInfo): map is ReplayMapInfo {
   return (map as ReplayMapInfo).isReplay
+}
+
+/**
+ * How a sandbox game (see {@link GameSetup.isSandbox}) starts, beyond what the rest of its setup
+ * says. Everything left out starts the way any game would.
+ */
+export interface SandboxOptions {
+  /**
+   * Start locations picked for players, for games not played under the map's own settings. `slot`
+   * is an index into `GameSetup.slots`; `location` is the player slot (0-7) the map placed the
+   * start location for (`MapStartLocation.slot`). A player left out starts where the game's own
+   * shuffle puts them.
+   */
+  startLocations?: Array<{ slot: number; location: number }>
+  /** Minerals and gas the local user starts with. Left out, the game's usual amounts. */
+  resources?: number
+  /** Cheats that are on from the first frame. */
+  cheats?: SandboxCheat[]
+  /**
+   * Computers whose AI is off, for games not played under the map's own settings, as indexes into
+   * `GameSetup.slots`. Their units do only what they are told, and otherwise behave like the units
+   * of a player nobody is playing: they still acquire targets, fight back and finish their orders.
+   * A computer left out plays with its AI.
+   */
+  computersWithoutAi?: number[]
+  /** What the sandbox game this one takes the place of handed over. */
+  carriedOver?: SandboxCarriedOver
 }
 
 export interface GameSetup {
@@ -79,6 +113,11 @@ export interface GameSetup {
    */
   name: string
   map: MapInfoJson | ReplayMapInfo
+  /**
+   * Whether `map` describes a file on this PC rather than a map of the server's. The game plays the
+   * copy of it that was made just before the launch (`localMapsCopyForDemo`).
+   */
+  isLocalMap?: boolean
   /**
    * The file path of the map file. Note that this gets set during the launch process, it's not
    * provided directly by the code that triggers the launch.
@@ -131,6 +170,13 @@ export interface GameSetup {
   starcraftCompatibleReplays?: boolean
   seed: number
   /**
+   * Whether this is a game the local user plays alone to try a map out. The server has no record
+   * of such a game, so nothing about it is reported to the server.
+   */
+  isSandbox?: boolean
+  /** How a sandbox game starts. Only read when `isSandbox` is set. */
+  sandboxOptions?: SandboxOptions
+  /**
    * Whether this game uses netcode v2 (rally-point2). When set, each client must generate a
    * per-session keypair and submit its public key to the server during loading; the server
    * responds with a `setNetcodeV2Setup` event carrying the session token/relays/roster, which
@@ -174,4 +220,9 @@ export interface GameLaunchConfig {
    * `zh-Hans`), so the game client renders its own UI in the same language.
    */
   language: string
+  /**
+   * Whether the game's window opens behind the one in front, without taking focus, the keyboard or
+   * the mouse from it. It can't in exclusive fullscreen.
+   */
+  openBehind?: boolean
 }

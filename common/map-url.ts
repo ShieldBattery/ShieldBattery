@@ -15,6 +15,8 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 /** Sub-pages of a map page, as the path segment after the slug. */
 export enum MapPageSubPage {
   Games = 'games',
+  /** Sets up a game that tries out the file the map page shows (desktop app only). */
+  Demo = 'demo',
 }
 
 export const ALL_MAP_PAGE_SUB_PAGES: ReadonlyArray<MapPageSubPage> = Object.values(MapPageSubPage)
@@ -55,9 +57,14 @@ export const MAP_LOCAL_FILE_SEGMENT = 'file'
 /** The query param of a local map file's page that holds the file's absolute path. */
 export const MAP_LOCAL_FILE_PATH_PARAM = 'path'
 
-/** Returns the URL of the page of the map file at `filePath` on this PC. */
-export function urlForLocalMapFile(filePath: string): string {
-  return urlPath`/maps/${MapCatalogTab.Local}/${MAP_LOCAL_FILE_SEGMENT}?${MAP_LOCAL_FILE_PATH_PARAM}=${filePath}`
+/** Returns the URL of the page of the map file at `filePath` on this PC, or of its `subPage`. */
+export function urlForLocalMapFile(filePath: string, subPage?: MapPageSubPage.Demo): string {
+  const page = urlPath`/maps/${MapCatalogTab.Local}/${MAP_LOCAL_FILE_SEGMENT}`
+  return (
+    page +
+    (subPage ? urlPath`/${subPage}` : '') +
+    urlPath`?${MAP_LOCAL_FILE_PATH_PARAM}=${filePath}`
+  )
 }
 
 /**

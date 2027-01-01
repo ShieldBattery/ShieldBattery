@@ -41,6 +41,14 @@ export function isInParticipatingGame(state: ReadonlyDeep<GameClientState>): boo
 }
 
 /**
+ * Returns whether the user takes part in a game the server knows about, so not in a sandbox game,
+ * which has no lobby or results and gives way to any other game.
+ */
+export function isInNonSandboxGame(state: ReadonlyDeep<GameClientState>): boolean {
+  return isInParticipatingGame(state) && !state.status?.isSandbox
+}
+
+/**
  * Returns whether this client currently has any game process up, whether the user takes part in
  * it or only watches it (a replay), since either keeps the user in the fullscreen game.
  */

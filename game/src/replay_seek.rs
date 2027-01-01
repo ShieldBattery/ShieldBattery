@@ -67,10 +67,6 @@ const NO_REQUEST: u32 = u32::MAX;
 /// the first keyframe has been taken.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
-/// Whether this replay has restored a keyframe since its game init, so state outside the snapshot
-/// (the observer UI's records) may describe a different point of the replay than the simulation.
-static RESTORED: AtomicBool = AtomicBool::new(false);
-
 /// How many keyframes this replay has restored since its game init. Lets what follows the person's
 /// own state across frames (it stays out of keyframes) tell that the simulation under it was put
 /// back to an earlier point, even when it reads the same before and after.
@@ -126,15 +122,16 @@ impl Keyframe {
     }
 }
 
-/// Compression state and worst-case output storage reused across captures and restores.
-struct Codec {
+/// Compression state and worst-case output storage reused across captures and restores of
+/// snapshots `bytes` long that are kept outside the snapshot slots.
+pub(crate) struct Codec {
     compressor: zstd::bulk::Compressor<'static>,
     decompressor: zstd::bulk::Decompressor<'static>,
     scratch: Vec<u8>,
 }
 
 impl Codec {
-    fn new(bytes: usize) -> std::io::Result<Self> {
+    pub(crate) fn new(bytes: usize) -> std::io::Result<Self> {
         Ok(Self {
             compressor: zstd::bulk::Compressor::new(COMPRESSION_LEVEL)?,
             decompressor: zstd::bulk::Decompressor::new()?,
@@ -142,11 +139,20 @@ impl Codec {
         })
     }
 
-    fn compress(&mut self, bytes: &[u8]) -> std::io::Result<Box<[u8]>> {
+    pub(crate) fn compress(&mut self, bytes: &[u8]) -> std::io::Result<Box<[u8]>> {
         let len = self
             .compressor
             .compress_to_buffer(bytes, &mut self.scratch[..])?;
         Ok(self.scratch[..len].into())
+    }
+
+    /// Decompresses `data` into `out`, which it has to fill exactly.
+    pub(crate) fn decompress_exact(&mut self, data: &[u8], out: &mut [u8]) -> std::io::Result<()> {
+        let len = self.decompressor.decompress_to_buffer(data, out)?;
+        match len == out.len() {
+            true => Ok(()),
+            false => Err(std::io::Error::other("snapshot has the wrong length")),
+        }
     }
 }
 
@@ -329,13 +335,7 @@ impl Seeker {
             let frame = keyframe.frame;
             let codec = self.codec.as_mut().expect("snapshots need a codec");
             layout.load(frame, keyframe.extras.clone(), |bytes| {
-                let len = codec
-                    .decompressor
-                    .decompress_to_buffer(&keyframe.data, bytes)?;
-                match len == bytes.len() {
-                    true => Ok(()),
-                    false => Err(std::io::Error::other("keyframe has the wrong length")),
-                }
+                codec.decompress_exact(&keyframe.data, bytes)
             })?;
             // Reserve all three maps before restored pools can replace the current state.
             let skins = bw
@@ -347,9 +347,8 @@ impl Seeker {
             // simulation's, so they stay as they were wherever they still can.
             let selection = bw.rollback_local_selection();
             let pylon_auras_shown = bw.rollback_pylon_auras_shown();
-            RESTORED.store(true, Ordering::Relaxed);
             RESTORES.fetch_add(1, Ordering::Relaxed);
-            crate::rollback::observer_ui::reset_for_replay_seek();
+            crate::rollback::observer_ui::simulation_restored();
             with_ui_images_off(bw, || {
                 let restored = layout.restore_at_or_before(frame, bw);
                 if restored.is_some() {
@@ -386,20 +385,9 @@ impl Seeker {
 /// Clears everything kept for the previous game, whose addresses the next game init finds again.
 pub fn reset_for_game_init() {
     ACTIVE.store(false, Ordering::Relaxed);
-    RESTORED.store(false, Ordering::Relaxed);
     RESTORES.store(0, Ordering::Relaxed);
     REQUESTED.store(NO_REQUEST, Ordering::Relaxed);
     *SEEKER.lock() = Seeker::new();
-}
-
-/// Whether seeks in the replay being played are handled here.
-pub fn active() -> bool {
-    ACTIVE.load(Ordering::Relaxed)
-}
-
-/// Whether the replay has restored a keyframe since its game init.
-pub fn has_restored() -> bool {
-    RESTORED.load(Ordering::Relaxed)
 }
 
 /// How many keyframes the replay has restored since its game init.

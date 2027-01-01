@@ -1452,6 +1452,29 @@ impl TurnState {
         true
     }
 
+    /// Replaces each of this client's own turns waiting to be dispatched with a keep-alive that
+    /// issues no commands, and returns how many it replaced. For a lockstep game whose simulation
+    /// has been put back to a state it had earlier: those turns were made from the state that was
+    /// replaced, so their commands, the sync check among them, describe that state rather than the
+    /// one they would now run on. The count of turns in flight stays as it is, so the pipe keeps
+    /// its depth. A game that predicts inputs keeps its turns by step instead, and has none
+    /// replaced.
+    pub fn neutralize_queued_local_turns(&mut self) -> usize {
+        if self.inputs.is_some() {
+            return 0;
+        }
+        let Some(local) = self.storm_id_for_slot(self.local_slot) else {
+            return 0;
+        };
+        let Some(queue) = self.inbound_queues.get_mut(local.0 as usize) else {
+            return 0;
+        };
+        for turn in queue.iter_mut() {
+            *turn = Bytes::from_static(&[bw::commands::id::NOP]);
+        }
+        queue.len()
+    }
+
     /// Makes this game keep every slot's turns in `inputs` from now on and run steps ahead of turns
     /// that have not arrived, instead of waiting for them. Must be called before any in-game turn
     /// is sent or received, since a turn's step is its position in its slot's sequence.
@@ -3229,6 +3252,40 @@ mod tests {
                 (PEER_STORM, b"peer".to_vec()),
             ]
         );
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn neutralizing_queued_local_turns_leaves_peers_and_the_pipe_alone() {
+        let (mut state, in_tx, _out_rx, _leave_tx, _leave_intent_rx, _lobby_out_rx, _lobby_in_tx) =
+            turn_state();
+        state.map_slot(LOCAL_SLOT, LOCAL_STORM);
+        state.map_slot(PEER_SLOT, PEER_STORM);
+        assert!(state.submit_local_turn(b"first", Some(0), None));
+        assert!(state.submit_local_turn(b"second", Some(1), None));
+        in_tx.try_send(peer_turn(PEER_SLOT, b"peer1")).unwrap();
+        in_tx.try_send(peer_turn(PEER_SLOT, b"peer2")).unwrap();
+        let in_flight = state.outstanding_turns();
+
+        assert_eq!(state.neutralize_queued_local_turns(), 2);
+        assert_eq!(state.outstanding_turns(), in_flight);
+        for peer in [b"peer1", b"peer2"] {
+            assert!(state.receive_turns(0));
+            let mut got = dispatched(&state);
+            got.sort_by_key(|(storm, _)| storm.0);
+            assert_eq!(
+                got,
+                vec![
+                    (LOCAL_STORM, vec![bw::commands::id::NOP]),
+                    (PEER_STORM, peer.to_vec()),
+                ]
+            );
+        }
+        // Turns submitted afterwards go out as they are.
+        assert!(state.submit_local_turn(b"third", Some(2), None));
+        in_tx.try_send(peer_turn(PEER_SLOT, b"peer3")).unwrap();
+        assert!(state.receive_turns(0));
+        assert!(dispatched(&state).contains(&(LOCAL_STORM, b"third".to_vec())));
     }
 
     #[test]

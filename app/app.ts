@@ -64,6 +64,9 @@ import { classifyLaunchArgs, DeepLink } from './launch-args'
 import { appLogBaseName, gameLogBaseName } from './log-paths'
 import logger from './logger'
 import { LocalMapLibraryService, setupLocalMapLibrary } from './map-library'
+import { DemoMapCopies } from './map-library/demo-map-copies'
+import { DemoMapFollower } from './map-library/demo-map-follower'
+import { watchFile } from './map-library/file-watch'
 import { LocalMapFiles } from './map-library/local-map-files'
 import { resolveMapRoots, starcraftMapRoots } from './map-library/map-folders'
 import { LOCAL_MAP_JPEG_QUALITY, LocalMapImages } from './map-library/map-images'
@@ -1071,6 +1074,14 @@ function setupIpc(localSettings: LocalSettingsManager, scrSettings: ScrSettingsM
     .on('reportPlayer', (gameId, request) => {
       TypedIpcSender.from(mainWindow?.webContents).send('activeGameReportPlayer', gameId, request)
     })
+    .on('sandboxRestart', (gameId, mapPath, request) => {
+      TypedIpcSender.from(mainWindow?.webContents).send(
+        'activeGameSandboxRestart',
+        gameId,
+        mapPath,
+        request,
+      )
+    })
 
   app.on('will-quit', () => activeGameManager.quitWatchOnlyGamesOnAppExit())
 
@@ -1130,6 +1141,9 @@ function setupIpc(localSettings: LocalSettingsManager, scrSettings: ScrSettingsM
     )
     ipcMain.handle('activeGameDebugInput', (event, gameId, events) =>
       activeGameManager.debugInput(gameId, events),
+    )
+    ipcMain.handle('activeGameDebugSandbox', (event, gameId, action) =>
+      activeGameManager.debugSandbox(gameId, action),
     )
     ipcMain.handle('activeGameSetRollback', (event, gameId, depth, delays) =>
       activeGameManager.setGameRollback(gameId, depth, delays),
@@ -1805,6 +1819,15 @@ app.on('ready', () => {
       const mapDirPath = path.join(app.getPath('userData'), 'maps')
       const mapStore = new MapStore(mapDirPath)
       container.register(MapStore, { useValue: mapStore })
+      // Namespaced by SB_SESSION, since a dev instance removes the copies it didn't make last
+      const demoMapDirName = process.env.SB_SESSION
+        ? `demo-maps-${process.env.SB_SESSION}`
+        : 'demo-maps'
+      const demoMapCopies = new DemoMapCopies(
+        path.join(app.getPath('userData'), demoMapDirName),
+        logger,
+      )
+      container.register(DemoMapCopies, { useValue: demoMapCopies })
 
       const replayDirPath = path.join(app.getPath('userData'), 'replays')
       const replayStore = new ReplayStore(replayDirPath)
@@ -1859,7 +1882,28 @@ app.on('ready', () => {
           logger,
         })
         ipcMain.handle('localMapsReadFile', (_, filePath) => localMapFiles.read(filePath))
+        ipcMain.handle('localMapsCopyForDemo', (_, filePath) =>
+          demoMapCopies.copy(filePath, p => localMapFiles.read(p)),
+        )
         ipcMain.on('localMapsFollowFiles', (_, filePaths) => localMapFiles.follow(filePaths))
+
+        const activeGameManager = container.resolve(ActiveGameManager)
+        const demoMapFollower = new DemoMapFollower({
+          copy: filePath => demoMapCopies.copy(filePath, p => localMapFiles.read(p)),
+          keepCopy: hash => demoMapCopies.keep(hash),
+          watch: (filePath, onChanged) => watchFile(filePath, onChanged, logger),
+          onSaved: (gameId, hash, format) =>
+            activeGameManager.sendSandboxMapSaved(gameId, demoMapCopies.getPath(hash, format)),
+          logger,
+        })
+        activeGameManager.on('gameStatus', ({ id, state }) => {
+          const mapFile = state === 'playing' ? activeGameManager.getLocalMapFile(id) : undefined
+          if (mapFile) {
+            demoMapFollower.start(id, mapFile)
+          } else {
+            demoMapFollower.stop(id)
+          }
+        })
         // Files in the indexed folders, or ones read from anywhere else on this PC
         const findPathByHash = async (hash: string) =>
           (await library.findPathByHash(hash)) ?? localMapFiles.findPathByHash(hash)

@@ -6,8 +6,8 @@
 //! a key as well as from a click.
 
 use egui::{
-    Align, Align2, Area, Color32, Context, Id, Order, Pos2, Rect, Response, Sense, Shape, Stroke,
-    StrokeKind, Ui, Vec2, pos2, vec2,
+    Align, Align2, Area, Color32, Context, Id, Order, Painter, Pos2, Rect, Response, Sense, Shape,
+    Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
 use crate::colors::{
@@ -141,11 +141,18 @@ pub enum MenuTone {
     Dim,
 }
 
+/// What draws a row's own icon, in a square, in the row's color.
+type IconPaint<'a> = &'a dyn Fn(&Painter, Rect, Color32);
+
 /// One row of a menu.
 #[derive(Clone, Default)]
 pub struct MenuRow<'a> {
     label: &'a str,
+    id: Option<Id>,
     glyph: Option<Glyph>,
+    icon: Option<IconPaint<'a>>,
+    /// Whether the row can't be taken now.
+    disabled: bool,
     swatch: Option<Color32>,
     tone: MenuTone,
     selected: bool,
@@ -219,6 +226,26 @@ impl<'a> MenuRow<'a> {
         self
     }
 
+    /// The id the row answers to, for a menu whose rows come and go while it is open. Without one a
+    /// row is known by its place among them.
+    pub fn id(mut self, id: Id) -> Self {
+        self.id = Some(id);
+        self
+    }
+
+    /// An icon of the caller's own in the glyph's place.
+    pub fn icon(mut self, paint: IconPaint<'a>) -> Self {
+        self.icon = Some(paint);
+        self
+    }
+
+    /// Whether the row can be taken. One that can't is dimmed, and still senses the pointer so that
+    /// its card can say why.
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.disabled = !enabled;
+        self
+    }
+
     /// The square of a player's color in front of the label, for a row that stands for a player.
     pub fn swatch(mut self, color: Color32) -> Self {
         self.swatch = Some(color);
@@ -265,29 +292,44 @@ impl<'a> MenuRow<'a> {
             glyph_size,
         } = self.size.measures();
         let width = ui.available_width();
-        let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+        let sense = match self.disabled {
+            true => Sense::hover(),
+            false => Sense::click(),
+        };
+        let (rect, response) = match self.id {
+            Some(id) => {
+                let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+                (rect, ui.interact(rect, id, sense))
+            }
+            None => ui.allocate_exact_size(vec2(width, height), sense),
+        };
         if !ui.is_rect_visible(rect) {
             return response;
         }
         let corner_radius = theme::radius(theme::RADIUS_TIGHT);
-        let lit = self.selected || response.hovered();
+        let lit = self.selected || (response.hovered() && !self.disabled);
         if lit {
             ui.painter()
                 .rect_filled(rect, corner_radius, theme::MENU_ROW_LIT);
         }
         let color = match self.tone {
+            _ if self.disabled => theme::alpha(GREY_BLUE95, theme::DISABLED_OPACITY),
             MenuTone::Danger => theme::TEXT_DANGER,
             _ if lit => BLUE99,
             MenuTone::Normal => GREY_BLUE95,
             MenuTone::Dim => GREY_BLUE70,
         };
         let mut left = rect.left() + pad_x;
-        if let Some(glyph) = self.glyph {
+        if self.glyph.is_some() || self.icon.is_some() {
             let glyph_rect = Rect::from_min_size(
                 pos2(left, rect.center().y - glyph_size * 0.5),
                 Vec2::splat(glyph_size),
             );
-            paint_glyph(ui.painter(), glyph_rect, glyph, color);
+            if let Some(paint) = self.icon {
+                paint(ui.painter(), glyph_rect, color);
+            } else if let Some(glyph) = self.glyph {
+                paint_glyph(ui.painter(), glyph_rect, glyph, color);
+            }
             left = glyph_rect.right() + gap;
         }
         if let Some(swatch) = self.swatch {

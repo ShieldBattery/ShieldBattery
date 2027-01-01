@@ -76,7 +76,12 @@ function makeManagerWithSettings() {
     get: () => new Promise(() => {}),
     syncWithGameSettingsFile: vi.fn(async () => {}),
   }
-  const manager = new ActiveGameManager({} as any, localSettings as any, scrSettings as any)
+  const manager = new ActiveGameManager(
+    {} as any,
+    {} as any,
+    localSettings as any,
+    scrSettings as any,
+  )
   manager.setServerPort(1234)
   return { manager, localSettings, scrSettings }
 }
@@ -93,6 +98,7 @@ function makeConnectableManager(mapStore: object = {}): ActiveGameManager {
   const scrSettings = { get: async () => ({}), syncWithGameSettingsFile: vi.fn(async () => {}) }
   const manager = new ActiveGameManager(
     { getPath: () => 'map.scx', ...mapStore } as any,
+    { getPath: () => 'copy.scx' } as any,
     localSettings as any,
     scrSettings as any,
   )
@@ -135,7 +141,7 @@ describe('ActiveGameManager packaged launch checks', () => {
     const localSettings = Object.assign(new EventEmitter(), {
       get: async () => ({ starcraftPath: 'C:\\StarCraft', launch32Bit: false }),
     })
-    const manager = new ActiveGameManager({} as any, localSettings as any, {} as any)
+    const manager = new ActiveGameManager({} as any, {} as any, localSettings as any, {} as any)
     manager.setServerPort(serverPort ?? undefined)
     const statuses: Array<{ state: string; extra?: unknown }> = []
     manager.on('gameStatus', status => statuses.push(status))
@@ -503,6 +509,97 @@ describe('ActiveGameManager relaunch after a crash before connecting', () => {
 
     expect(statuses.at(-1)).toMatchObject({ id: 'game-1', state: 'error' })
     expect(manager.getStatus()).toBeNull()
+  })
+})
+
+describe('ActiveGameManager map path', () => {
+  async function mapPathFor(setup: Partial<GameLaunchConfig['setup']>) {
+    const manager = makeConnectableManager()
+    const config = configFor('game-1')
+    Object.assign(config.setup, setup)
+    manager.setGameConfig(config)
+    await manager.handleGameConnected('game-1')
+    return config.setup.mapPath
+  }
+
+  it("is in the map store for one of the server's maps", async () => {
+    expect(await mapPathFor({})).toBe('map.scx')
+  })
+
+  it('is the copy made for a demo for a map file on this PC', async () => {
+    expect(await mapPathFor({ isSandbox: true, isLocalMap: true })).toBe('copy.scx')
+  })
+})
+
+describe('ActiveGameManager demo of a map file on this PC', () => {
+  const PATH = 'C:\\Maps\\Plain Title.scx'
+
+  function managerPlaying(setup: Partial<GameLaunchConfig['setup']>) {
+    const manager = makeManager()
+    const config = configFor('demo')
+    Object.assign(config.setup, setup)
+    Object.assign(config.setup.map!, { id: PATH })
+    manager.setGameConfig(config)
+    const restarts: unknown[][] = []
+    manager.on('sandboxRestart', (...args) => restarts.push(args))
+    return { manager, config, restarts }
+  }
+
+  const request = { slots: [], cheats: [], inFront: true, carriedOver: {} as any }
+
+  it('knows the file it is played on', () => {
+    const { manager, config, restarts } = managerPlaying({ isSandbox: true, isLocalMap: true })
+    const { hash, mapData } = config.setup.map as any
+    expect(manager.getLocalMapFile('demo')).toEqual({ path: PATH, hash, format: mapData.format })
+    expect(manager.getLocalMapFile('another game')).toBeUndefined()
+
+    manager.handleSandboxRestart('demo', request)
+    manager.handleSandboxRestart('another game', request)
+    expect(restarts).toEqual([['demo', PATH, request]])
+  })
+
+  it.each([
+    ["a demo of one of the server's maps", { isSandbox: true }],
+    ['a game that is not a demo', { isLocalMap: true }],
+  ])('has no file for %s', (_, setup) => {
+    const { manager, restarts } = managerPlaying(setup)
+    expect(manager.getLocalMapFile('demo')).toBeUndefined()
+    manager.handleSandboxRestart('demo', request)
+    expect(restarts).toEqual([])
+  })
+})
+
+describe('ActiveGameManager replacing a game', () => {
+  function sandboxConfigFor(gameId: string): GameLaunchConfig {
+    const config = configFor(gameId)
+    return { ...config, setup: { ...config.setup, isSandbox: true } } as GameLaunchConfig
+  }
+
+  function statusesOfReplacing(first: GameLaunchConfig, second: GameLaunchConfig) {
+    const { manager } = makeManagerWithSettings()
+    const statuses: Array<[id: string, state: string]> = []
+    manager.on('gameStatus', ({ id, state }) => statuses.push([id, state]))
+    manager.setGameConfig(first)
+    manager.setGameConfig(second)
+    return statuses
+  }
+
+  it.each([
+    ['another sandbox game', sandboxConfigFor('game-2')],
+    ['a match', configFor('game-2')],
+  ])('reports a sandbox game as gone when it is replaced by %s', (_, replacement) => {
+    expect(statusesOfReplacing(sandboxConfigFor('sandbox-1'), replacement)).toEqual([
+      ['sandbox-1', 'launching'],
+      ['sandbox-1', 'unknown'],
+      ['game-2', 'launching'],
+    ])
+  })
+
+  it('reports nothing more for a match that is replaced', () => {
+    expect(statusesOfReplacing(configFor('game-1'), configFor('game-2'))).toEqual([
+      ['game-1', 'launching'],
+      ['game-2', 'launching'],
+    ])
   })
 })
 

@@ -11,6 +11,7 @@ import { getErrorStack } from '../../common/errors'
 import { BattleNetLaunchFailure } from '../../common/games/battle-net-launch'
 import {
   GameDebugInputEvent,
+  GameDebugSandboxAction,
   GameDebugScreenshot,
   GameDebugScreenshotReply,
   GameDebugState,
@@ -19,6 +20,7 @@ import {
   GameLaunchConfig,
   isReplayLaunchConfig,
   isReplayMapInfo,
+  isSandboxLaunchConfig,
   isSeatlessLaunchConfig,
 } from '../../common/games/game-launch-config'
 import {
@@ -26,11 +28,13 @@ import {
   GameNetworkStatus,
   GameStatus,
   GraphicsDeviceLostInfo,
+  MAP_DOWNLOAD_FAILED_MESSAGE,
   ReportedGameStatus,
   statusToString,
 } from '../../common/games/game-status'
 import { NetcodeV2ServerSetup, NetcodeV2Setup } from '../../common/games/netcode-v2'
 import { GameClientPlayerResult } from '../../common/games/results'
+import { SandboxRestartRequest } from '../../common/games/sandbox-restart'
 import { GameBlockRequestFailure, InGameReportRequest, InGameReportResult } from '../../common/ipc'
 import { DEFAULT_LOCAL_SETTINGS } from '../../common/settings/default-settings'
 import { keepsReplaysAlongsideGames, LocalSettings } from '../../common/settings/local-settings'
@@ -45,6 +49,8 @@ import {
 import { SbUserId } from '../../common/users/sb-user-id'
 import { gameLogBaseName } from '../log-paths'
 import log from '../logger'
+import { DemoMapCopies } from '../map-library/demo-map-copies'
+import { DemoedMapFile } from '../map-library/demo-map-follower'
 import { applyLaunchOverridesToSettings, startsInSd } from '../scr-launch-overrides'
 import { LocalSettingsManager, ScrSettingsManager } from '../settings'
 import { isRunningUnderWine } from '../wine'
@@ -197,6 +203,7 @@ function reportedStatus(game: ActiveGameInfo): ReportedGameStatus {
     extra: game.status?.extra,
     launchErrorKind: game.status?.launchErrorKind,
     isReplay: game.config ? isReplayLaunchConfig(game.config) : false,
+    isSandbox: game.config ? isSandboxLaunchConfig(game.config) : false,
     networkStatus: game.networkStatus,
   }
 }
@@ -251,6 +258,8 @@ export type ActiveGameManagerEvents = {
   replayDiagnosticsRequested: [request: ReplayDiagnosticsRequest]
   setUserBlocked: [gameId: string, userId: SbUserId, blocked: boolean]
   reportPlayer: [gameId: string, request: InGameReportRequest]
+  /** A sandbox game asks to be started again on its map file at `mapPath`, which has changed. */
+  sandboxRestart: [gameId: string, mapPath: string, request: SandboxRestartRequest]
 }
 
 @singleton()
@@ -302,6 +311,7 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
 
   constructor(
     private mapStore: MapStore,
+    private demoMapCopies: DemoMapCopies,
     private localSettings: LocalSettingsManager,
     private scrSettings: ScrSettingsManager,
   ) {
@@ -531,6 +541,11 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
       // A previous participating game was left hanging somehow; quit it. The server only lets a
       // user hold one queue or lobby at a time, so it already considers that game over.
       this.sendQuit(current.id, current.processConnected === true)
+      if (isGameConfig(config) && current.config && isSandboxLaunchConfig(current.config)) {
+        // A replaced game is no longer tracked, so its exit goes unreported. Whoever started a
+        // sandbox game may still be waiting for it to start playing, and learns here that it won't.
+        this.setStatus(current, GameStatus.Unknown)
+      }
     }
     if (!isGameConfig(config)) {
       if (current) {
@@ -592,7 +607,7 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
       }
       log.error(`Couldn't download the map for game ${game.id}: ${getErrorStack(err)}`)
       this.sendQuit(game.id, game.processConnected === true)
-      this.setStatus(game, GameStatus.Error, new Error(`Map download failed`))
+      this.setStatus(game, GameStatus.Error, new Error(MAP_DOWNLOAD_FAILED_MESSAGE))
       this.activeGame = null
     }
     this.mapStore.downloadMap(map.hash, map.mapData.format, map.mapUrl).then(outcome => {
@@ -731,7 +746,10 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     const { map } = config.setup
     config.setup.mapPath = isReplayMapInfo(map)
       ? map.path
-      : this.mapStore.getPath(map.hash, map.mapData.format)
+      : (config.setup.isLocalMap ? this.demoMapCopies : this.mapStore).getPath(
+          map.hash,
+          map.mapData.format,
+        )
 
     const local = await this.localSettings.get()
     // The stored settings should already have every field populated (via the defaults/migration
@@ -783,6 +801,7 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
       monitorBounds,
       replayNameTemplate: config.replayNameTemplate,
       language: config.language,
+      openBehind: config.openBehind === true,
       // `local` only stores the active preset *names* plus the custom pools; the DLL has no
       // preset tables of its own, so the active preset is mapped to concrete colors here and the
       // DLL only ever receives resolved hex pools.
@@ -1010,6 +1029,20 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
   }
 
   /**
+   * Asks the active sandbox game for what one of its overlay controls asks (debug game builds
+   * only), queued the way that control queues it. Fire-and-forget: there's no reply; verify via
+   * {@link debugQueryState}'s `sandbox`.
+   */
+  debugSandbox(gameId: string, action: GameDebugSandboxAction): void {
+    if (!this.gameFor(gameId)) {
+      log.verbose(`Got debugSandbox for ${gameId}, but it is not an active game`)
+      return
+    }
+
+    this.emit('gameCommand', gameId, 'debugControl', { type: 'sandbox', action })
+  }
+
+  /**
    * Changes the active game process's rollback harness depth and per-player command delays
    * mid-replay (debug game builds only). `delays` maps storm player ids to frames of delay.
    * Fire-and-forget: there's no reply; verify via the game log and the harness CSV.
@@ -1223,6 +1256,32 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     }
 
     this.emit('setUserBlocked', gameId, userId, blocked)
+  }
+
+  /**
+   * Returns the map file on this PC the game `gameId` is played on, in the version it was launched
+   * with, or `undefined` if it isn't a sandbox game on one.
+   */
+  getLocalMapFile(gameId: string): DemoedMapFile | undefined {
+    const setup = this.gameFor(gameId)?.config?.setup
+    if (!setup?.isSandbox || !setup.isLocalMap || isReplayMapInfo(setup.map)) {
+      return undefined
+    }
+    // The id of a map the server doesn't have is its file's path
+    const { id, hash, mapData } = setup.map
+    return { path: id, hash, format: mapData.format }
+  }
+
+  /** Tells a sandbox game that the map file it's played on was saved, and copied to `mapPath`. */
+  sendSandboxMapSaved(gameId: string, mapPath: string) {
+    this.emit('gameCommand', gameId, 'sandboxMapSaved', { mapPath })
+  }
+
+  handleSandboxRestart(gameId: string, request: SandboxRestartRequest) {
+    const file = this.getLocalMapFile(gameId)
+    if (file) {
+      this.emit('sandboxRestart', gameId, file.path, request)
+    }
   }
 
   handleReportPlayer(gameId: string, request: InGameReportRequest) {

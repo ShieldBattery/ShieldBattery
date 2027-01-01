@@ -46,6 +46,8 @@ import { useScrollMemory } from '../navigation/router-hooks'
 import { push, replace } from '../navigation/routing'
 import { LoadingDotsArea } from '../progress/dots'
 import { useAppDispatch } from '../redux-hooks'
+import { ServerMapDemoOptions } from '../sandbox/demo-options'
+import { SandboxPage } from '../sandbox/sandbox-page'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import { CenteredContentContainer } from '../styles/centered-container'
 import { bodyMedium, titleSmall } from '../styles/typography'
@@ -68,6 +70,7 @@ import {
   removeFromMyMaps,
   updateMap,
 } from './action-creators'
+import { DemoMapButton } from './demo-map-button'
 import { useIsKnownSave } from './known-map-saves'
 import { AddToCollectionButton } from './map-add-to-collection'
 import { MapBrowserLink } from './map-browser-link'
@@ -207,9 +210,10 @@ function MapNotFound() {
 /** The route for a map's page: `/maps/:id/:slug?/:subPage?`, with an optional `file` param. */
 export function MapPageRoute() {
   const [match, params] = useRoute('/maps/:id/:slug?/:subPage?')
-  const subPage = ALL_MAP_PAGE_SUB_PAGES.includes(params?.subPage as MapPageSubPage)
-    ? (params?.subPage as MapPageSubPage)
-    : undefined
+  const segment = params?.subPage as MapPageSubPage
+  // Only the app can start the game the demo page sets up, so anywhere else its link opens the map.
+  const isAvailable = IS_ELECTRON || segment !== MapPageSubPage.Demo
+  const subPage = ALL_MAP_PAGE_SUB_PAGES.includes(segment) && isAvailable ? segment : undefined
 
   if (!match) {
     return null
@@ -338,6 +342,14 @@ export function MapPage({ pageId, subPage, correctUrl = true }: MapPageProps) {
       ) : (
         <LoadingDotsArea />
       )
+  } else if (subPage === MapPageSubPage.Demo) {
+    content = (
+      <SandboxPage
+        mapId={file.id}
+        backUrl={urlForMapFile(family, file.id)}
+        scrollParent={scroller}
+      />
+    )
   } else if (subPage === MapPageSubPage.Games) {
     content = (
       <MapGamesPage
@@ -404,8 +416,8 @@ export function MapPage({ pageId, subPage, correctUrl = true }: MapPageProps) {
 
   return (
     <CenteredContentContainer ref={setScroller}>
-      {/* The games page has a link up to the map's page instead */}
-      {subPage === MapPageSubPage.Games ? null : <MapBrowserLink />}
+      {/* The sub-pages have a link up to the map's page instead */}
+      {subPage ? null : <MapBrowserLink />}
       {content}
     </CenteredContentContainer>
   )
@@ -934,6 +946,7 @@ const MapPage_ActionsFragment = graphql(/* GraphQL */ `
   fragment MapPage_ActionsFragment on SbMap {
     id
     name
+    kind
     listed
     isFavorited
     inLibrary
@@ -1480,6 +1493,11 @@ function MapActions({
           onClick={() => play(map.id)}
         />
       )}
+      <DemoMapButton
+        target={{ mapId: map.id }}
+        options={<ServerMapDemoOptions mapId={map.id} isUms={map.kind === MapKind.Ums} />}
+        setupUrl={urlForMapFile(family, map.id, MapPageSubPage.Demo)}
+      />
       {!map.listed && selfUser && (map.inLibrary || isOwnVersion || canManageMaps) ? (
         <OutlinedButton
           label={t('maps.publish.button', 'Publish')}

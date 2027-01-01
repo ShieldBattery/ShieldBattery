@@ -276,7 +276,7 @@ fn draw_nav_row(ui: &mut Ui, section: OptionsSection, active: bool) -> bool {
     if ui.is_rect_visible(rect) {
         // The keycap stands at the row's right end, so a long label gives way to it rather than
         // running under it.
-        let key_room = widgets::kbd_size(ui, key).x + theme::SPACE_SM;
+        let key_room = widgets::kbd_size(ui.ctx(), key).x + theme::SPACE_SM;
         let job = spec.job_truncated(&section.label(), size.x - NAV_LABEL_INSET * 2.0 - key_room);
         let galley = ui.ctx().fonts_mut(|fonts| fonts.layout_job(job));
         text::paint(

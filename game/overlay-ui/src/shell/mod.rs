@@ -46,6 +46,7 @@ use crate::netstat::{NetStatsView, render_netstat_view};
 use crate::observer::{self, ObserverView};
 use crate::options::{OptionsLists, OptionsSection, OptionsView, SettingChange};
 use crate::playback_controls::{PlaybackControlsPlacement, PlaybackView, render_playback_controls};
+use crate::sandbox::{SandboxCommand, SandboxUi, SandboxView};
 use crate::setting_toast::SettingToast;
 
 pub use capture::{InputCapture, KeyboardCapture, PointerCapture};
@@ -173,6 +174,8 @@ pub enum Intent {
         multiplier: u32,
         paused: bool,
     },
+    /// Carry out something the player asked of a sandbox game.
+    Sandbox(SandboxCommand),
 }
 
 /// What the host knows about the game this frame.
@@ -204,6 +207,9 @@ pub struct HostFrame {
     /// the minimap is drawn from it, and `None` draws no frame. The panels placed around the
     /// minimap keep clear of the corner the design reserves for it either way.
     pub minimap_rect: Option<Rect>,
+    /// Whether this is a sandbox game, which the local player plays alone with the sandbox's
+    /// controls over it.
+    pub sandbox: bool,
 }
 
 /// The disconnect surface the host wants drawn.
@@ -248,6 +254,8 @@ pub struct Views<'a> {
     /// A host that hands over none of them leaves those rows dimmed and empty, which is what they
     /// honestly are.
     pub option_lists: Option<&'a OptionsLists>,
+    /// The sandbox game's state, which a host builds for every frame of a sandbox game.
+    pub sandbox: Option<&'a SandboxView>,
 }
 
 /// One screen rect the overlay owns this frame.
@@ -358,6 +366,8 @@ pub struct Shell {
     /// Where the game took a press of the primary button since the last frame, in the overlay's
     /// points (see [`Shell::game_took_primary_press`]).
     game_primary_press: Option<Pos2>,
+    /// The sandbox's controls.
+    sandbox: SandboxUi,
     intents: Vec<Intent>,
 }
 
@@ -388,6 +398,7 @@ impl Shell {
             hotkey_activation: false,
             counting_on_screen: false,
             game_primary_press: None,
+            sandbox: SandboxUi::default(),
             intents: Vec::new(),
         }
     }
@@ -469,6 +480,11 @@ impl Shell {
     /// Which page of the options screen is on.
     pub fn options_section(&self) -> OptionsSection {
         self.options_section
+    }
+
+    /// A sandbox game's controls, for a host restoring what a player had open and in hand.
+    pub fn sandbox_controls(&mut self) -> &mut SandboxUi {
+        &mut self.sandbox
     }
 
     /// Opens or closes a menu on the alliances screen, for a host restoring what a player had open.
@@ -643,6 +659,9 @@ impl Shell {
                 self.dismiss_top_modal();
                 return true;
             }
+            if self.sandbox_keys_active() && self.sandbox.escape() {
+                return true;
+            }
             // A modal of the game's own state takes the screen ahead of the list under it, so the
             // list only answers the key while no modal is up.
             if self.top_modal().is_none() && self.observer.close_minimap_popover() {
@@ -657,6 +676,9 @@ impl Shell {
                 return self.observer.clear_selection(&mut self.intents);
             }
             return false;
+        }
+        if modifiers.is_none() && self.sandbox_keys_active() && self.sandbox.key_pressed(key) {
+            return true;
         }
         if !self.hotkeys_active() {
             return false;
@@ -673,6 +695,43 @@ impl Shell {
             Some(action) => self.apply_action(action, modifiers),
             None => false,
         }
+    }
+
+    /// Pauses or resumes a sandbox game, as the keyboard's Pause key does there, returning whether it
+    /// did. The game's own pause is left alone: a sandbox game pauses without using it up.
+    pub fn sandbox_pause_key(&mut self) -> bool {
+        if !self.sandbox_keys_active() {
+            return false;
+        }
+        self.sandbox.toggle_paused();
+        true
+    }
+
+    /// Whether a sandbox game's controls are hidden.
+    pub fn sandbox_hidden(&self) -> bool {
+        self.host.sandbox && self.sandbox.is_hidden()
+    }
+
+    /// The race whose upgrades a sandbox game's settings list, which is when the host has to say
+    /// what they are (see [`SandboxView::research`]).
+    pub fn sandbox_research_race(&self) -> Option<crate::sandbox::SpawnRace> {
+        self.sandbox.research_race().filter(|_| self.host.sandbox)
+    }
+
+    /// Whether a sandbox game's remover is in hand, which is when the host has to say what is on the
+    /// map (see [`SandboxView::units_on_map`]).
+    pub fn sandbox_removing(&self) -> bool {
+        self.host.sandbox && self.sandbox.is_removing()
+    }
+
+    /// Whether a sandbox game's own keys are the shell's: nothing of ours or of the game's is up to
+    /// take them first, and the chat box isn't being typed into.
+    fn sandbox_keys_active(&self) -> bool {
+        self.host.sandbox
+            && self.host.game_started
+            && !self.chat_box_has_keyboard()
+            && !self.host.native_dialog_open
+            && self.top_modal().is_none()
     }
 
     /// Offers the repeats of a held key whose press the shell took. A repeat only carries on an
@@ -804,6 +863,16 @@ impl Shell {
             }
             None => crate::observer::forget_on_screen_count(ctx),
         }
+        if let Some(view) = views
+            .sandbox
+            .filter(|_| self.host.sandbox && self.host.game_started)
+        {
+            let out = self.sandbox.frame(ctx, view, self.host.minimap_rect);
+            hit_rects.extend(out.hit_rects.into_iter().map(HitRect::new));
+            hit_rects.extend(out.wheel_rects.into_iter().map(HitRect::scrolling));
+            self.intents
+                .extend(out.commands.into_iter().map(Intent::Sandbox));
+        }
 
         // Taken whether or not a card is drawn to take it: a choice made for a card that has since
         // gone is not one to carry over to the next.
@@ -912,7 +981,22 @@ impl Shell {
             self.intents.push(Intent::OpenObjectives);
         }
         if let Some(paused) = outcome.set_paused {
-            self.intents.push(Intent::SetPaused(paused));
+            self.set_paused(paused);
+        }
+        if outcome.sandbox_back_to_setup {
+            self.sandbox.issue(SandboxCommand::BackToSetup);
+            if self.top_modal() == Some(id) {
+                self.dismiss_top_modal();
+            }
+        }
+    }
+
+    /// Pauses (`true`) or resumes the game the way the game's menu does, or a sandbox game the way
+    /// its own controls do.
+    fn set_paused(&mut self, paused: bool) {
+        match self.host.sandbox {
+            true => self.sandbox.issue(SandboxCommand::SetPaused(paused)),
+            false => self.intents.push(Intent::SetPaused(paused)),
         }
     }
 
@@ -990,14 +1074,14 @@ impl Shell {
             (Some(ModalId::GameMenu), Key::O) => self.open_from_menu(ModalId::Options),
             // The key works the leave button as the pointer does: it asks first where leaving is
             // asked about, and the question takes SC:R's own next key.
-            (Some(ModalId::GameMenu), Key::E) if leave_asks_first(replay) => {
+            (Some(ModalId::GameMenu), Key::E) if leave_asks_first(replay) && !self.host.sandbox => {
                 self.open_modal(ModalId::LeaveGame)
             }
             (Some(ModalId::GameMenu), Key::E) => self.quit_from(ModalId::GameMenu),
-            (Some(ModalId::GameMenu), Key::A | Key::C) if playing => {
+            (Some(ModalId::GameMenu), Key::A | Key::C) if playing && !self.host.sandbox => {
                 self.open_from_menu(ModalId::Alliances)
             }
-            (Some(ModalId::GameMenu), Key::M) if playing => {
+            (Some(ModalId::GameMenu), Key::M) if playing && !self.host.sandbox => {
                 self.intents.push(Intent::OpenObjectives)
             }
             (Some(ModalId::Alliances), Key::Enter) if !self.alliances_draft.is_empty() => {
@@ -1006,7 +1090,7 @@ impl Shell {
             }
             (Some(ModalId::GameMenu), Key::P) if self.host.pause_control.is_some() => {
                 let pausing = matches!(self.host.pause_control, Some(PauseControl::Pause { .. }));
-                self.intents.push(Intent::SetPaused(pausing));
+                self.set_paused(pausing);
             }
             (Some(ModalId::LeaveGame), Key::Q | Key::E) => self.quit_from(ModalId::LeaveGame),
             // The key SC:R opens its message history with closes it again, and so does its OK
@@ -1036,7 +1120,11 @@ impl Shell {
     /// while it does could be answered again, quitting a second time into dialogs already closing.
     fn quit_from(&mut self, id: ModalId) {
         self.modals.remove(id);
-        self.intents.push(Intent::QuitGame);
+        match self.host.sandbox {
+            // Nobody else is in a sandbox game to be told, so it simply closes.
+            true => self.sandbox.issue(SandboxCommand::Leave),
+            false => self.intents.push(Intent::QuitGame),
+        }
     }
 
     /// Whether SC:R's quit keys open the leave question. They do in every mode once the game runs,
@@ -1400,6 +1488,7 @@ mod tests {
             game_seconds: 0,
             pause_control: None,
             minimap_rect: None,
+            sandbox: false,
         });
         assert!(!shell.key_pressed(Key::A, Modifiers::NONE));
         assert_eq!(*shell.panel_prefs(), PanelPrefs::default());
@@ -1417,6 +1506,7 @@ mod tests {
                 game_seconds: 0,
                 pause_control: None,
                 minimap_rect: None,
+                sandbox: false,
             },
             HostFrame {
                 mode: Mode::Replay,
@@ -1427,6 +1517,7 @@ mod tests {
                 game_seconds: 0,
                 pause_control: None,
                 minimap_rect: None,
+                sandbox: false,
             },
             HostFrame {
                 mode: Mode::Replay,
@@ -1437,6 +1528,7 @@ mod tests {
                 game_seconds: 0,
                 pause_control: None,
                 minimap_rect: None,
+                sandbox: false,
             },
         ] {
             let mut shell = Shell::new();
@@ -1604,6 +1696,7 @@ mod tests {
             game_seconds: 0,
             pause_control: None,
             minimap_rect: None,
+            sandbox: false,
         });
         shell.open_modal(ModalId::GameMenu);
         assert!(shell.key_pressed(Key::E, Modifiers::NONE));
@@ -1868,5 +1961,57 @@ mod tests {
         shell.native_dialog_spawned(NativeDialog::ChatHistory);
         assert!(!shell.key_pressed(Key::H, Modifiers::NONE));
         assert!(shell.panel_prefs().control_groups);
+    }
+
+    fn sandbox_shell() -> Shell {
+        let mut shell = Shell::new();
+        shell.set_host(&HostFrame {
+            mode: Mode::Playing,
+            game_started: true,
+            sandbox: true,
+            ..HostFrame::default()
+        });
+        shell
+    }
+
+    #[test]
+    fn a_sandbox_menu_leaves_at_once_and_pauses_the_sandbox() {
+        let mut shell = sandbox_shell();
+        shell.host.pause_control = Some(PauseControl::Pause { left: None });
+        shell.native_dialog_spawned(NativeDialog::GameMenu);
+        assert!(shell.key_pressed(Key::P, Modifiers::NONE));
+        assert!(!shell.pending_intents().contains(&Intent::SetPaused(true)));
+        assert_eq!(
+            shell.sandbox.pending,
+            [SandboxCommand::SetPaused(true)].to_vec()
+        );
+        assert!(!shell.key_pressed(Key::A, Modifiers::NONE));
+        assert!(shell.key_pressed(Key::E, Modifiers::NONE));
+        assert_ne!(shell.top_modal(), Some(ModalId::LeaveGame));
+        assert!(!shell.pending_intents().contains(&Intent::QuitGame));
+        assert_eq!(shell.sandbox.pending.last(), Some(&SandboxCommand::Leave));
+    }
+
+    #[test]
+    fn sandbox_keys_are_the_sandboxs_only_with_nothing_else_up() {
+        let mut shell = sandbox_shell();
+        const KEYS: [Key; 4] = [Key::F6, Key::F7, Key::F8, Key::F9];
+        let taken = |shell: &mut Shell| KEYS.map(|key| shell.key_pressed(key, Modifiers::NONE));
+        assert!(shell.sandbox_pause_key());
+        assert_eq!(taken(&mut shell), [true; 4]);
+        shell.open_modal(ModalId::GameMenu);
+        assert!(!shell.sandbox_pause_key());
+        assert_eq!(taken(&mut shell), [false; 4]);
+        let mut playing = playing_shell();
+        assert!(!playing.sandbox_pause_key());
+        assert_eq!(taken(&mut playing), [false; 4]);
+        assert!(!playing.key_pressed(Key::Delete, Modifiers::NONE));
+    }
+
+    #[test]
+    fn the_key_that_switches_the_games_graphics_stays_the_games_in_a_sandbox() {
+        let mut shell = sandbox_shell();
+        assert!(!shell.key_pressed(Key::F5, Modifiers::NONE));
+        assert_eq!(shell.sandbox.pending, []);
     }
 }

@@ -36,6 +36,8 @@ atomic_enum = "0.3"
 # Decodes the base64-wrapped rally-point2 credentials (token / client key / relay cert) handed
 # over at launch. Already in the tree transitively; pinned here as a direct dep.
 base64 = "0.23"
+# Reads map files, to tell what a save of the one a sandbox game runs on changed.
+broodmap = { git = "https://github.com/ShieldBattery/broodmap", rev = "bfb4fae188750befd2ee41263b6825734a2493af" }
 bytemuck = { version = "1.23", features = ["derive"] }
 byteorder = "1.3"
 bytes = "1.10"

@@ -34,6 +34,10 @@ function summary(overrides: Partial<MapSummary> = {}): MapSummary {
     placedUnits: 30,
     playerUnits: 0,
     startLocations: 2,
+    playerStartLocations: [
+      { slot: 0, x: 288, y: 2864 },
+      { slot: 1, x: 3808, y: 912 },
+    ],
     ...overrides,
   }
 }
@@ -70,6 +74,57 @@ describe('app/map-library/map-summary/toLocalMapDetails', () => {
 
     expect(details.slots).toBe(0)
     expect(details.umsSlots).toBe(0)
+  })
+
+  test('groups the active slots into the forces that have any, as the server does', () => {
+    const details = toLocalMapDetails(
+      summary({
+        players: [
+          { controller: HUMAN, race: 0, force: 0 },
+          { controller: HUMAN, race: ANY_RACE, force: 2 },
+          { controller: COMPUTER, race: 2, force: 2 },
+          { controller: INACTIVE, race: ANY_RACE, force: 0 },
+          // Not in any force
+          { controller: HUMAN, race: 1, force: 4 },
+          // Neither a race nor a choice of one, which the game plays as Terran
+          { controller: 7, race: 4, force: 0 },
+          { controller: INACTIVE, race: ANY_RACE, force: 3 },
+          { controller: INACTIVE, race: ANY_RACE, force: 3 },
+        ],
+        forces: [
+          { name: '\u0003Zerg \u0004swarm' },
+          { name: 'Empty' },
+          { name: null },
+          { name: 'Inactive' },
+        ],
+      }),
+    )
+
+    expect(details.umsForces).toEqual([
+      {
+        name: 'Zerg swarm',
+        teamId: 1,
+        players: [
+          { id: 0, race: 'z', typeId: HUMAN, computer: false },
+          { id: 5, race: 't', typeId: 7, computer: true },
+        ],
+      },
+      {
+        name: '',
+        teamId: 3,
+        players: [
+          { id: 1, race: 'any', typeId: HUMAN, computer: false },
+          { id: 2, race: 'p', typeId: COMPUTER, computer: true },
+        ],
+      },
+    ])
+  })
+
+  test('has the start locations of the player slots', () => {
+    expect(toLocalMapDetails(summary()).startLocations).toEqual([
+      { slot: 0, x: 288, y: 2864 },
+      { slot: 1, x: 3808, y: 912 },
+    ])
   })
 })
 

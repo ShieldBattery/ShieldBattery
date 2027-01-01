@@ -153,6 +153,8 @@ rootElemPromise
             { type: 'wait', ms: 50 },
             { type: 'mouseButton', x, y, button, down: false },
           ]),
+        sandbox: (gameId, action) =>
+          new TypedIpcRenderer().invoke('activeGameDebugSandbox', gameId, action),
       }
     }
     registerDispatch(reduxStore.dispatch)

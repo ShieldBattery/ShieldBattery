@@ -33,6 +33,7 @@ import {
   openMapPublishDialog,
   removeFromMyMaps,
 } from './action-creators'
+import { MapTileDemoButton } from './demo-map-button'
 import { useLocalMapImage } from './local-map-images'
 import { LocalMapUpload } from './local-maps'
 import { urlForMapFile } from './map-family-files'
@@ -507,7 +508,10 @@ export function MapTile({
           {contents}
         </TilePickButton>
       ) : (
-        <TileLink href={urlForMapFile(map.family, map.id)}>{contents}</TileLink>
+        <>
+          <TileLink href={urlForMapFile(map.family, map.id)}>{contents}</TileLink>
+          <MapTileDemoButton target={{ mapId: map.id }} aboveChips={poolTypes.length > 0} />
+        </>
       )}
       {onRemovedFromLibrary ? (
         <LibraryFooter>
@@ -826,6 +830,7 @@ export function LocalMapTile({
   queuePositions,
   disabled = false,
   folderLabel,
+  canDemo = false,
   onActivate,
 }: {
   file: LocalMapFile
@@ -838,6 +843,8 @@ export function LocalMapTile({
   disabled?: boolean
   /** Where the file is, for listings that span folders. */
   folderLabel?: string
+  /** Whether the tile offers to try the map out. */
+  canDemo?: boolean
   onActivate: () => void
 }) {
   const { t } = useTranslation()
@@ -927,6 +934,9 @@ export function LocalMapTile({
           {signal}
         </Text>
       </TilePickButton>
+      {canDemo && readable ? (
+        <MapTileDemoButton target={{ path: file.path }} aboveChips={!!queuePositions?.length} />
+      ) : null}
     </Root>
   )
 }

@@ -19,6 +19,9 @@ const DETAILS: LocalMapDetails = {
   description: 'A map.',
   slots: 2,
   umsSlots: 2,
+  umsForces: [],
+  umsContent: false,
+  startLocations: [],
 }
 
 describe('app/map-library/local-map-files/LocalMapFiles', () => {

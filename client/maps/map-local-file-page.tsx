@@ -1,10 +1,9 @@
-import prettyBytes from 'pretty-bytes'
 import * as React from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { useClient, useQuery } from 'urql'
-import { Link } from 'wouter'
+import { Link, useRoute } from 'wouter'
 import { GameType, gameTypeToLabel } from '../../common/games/game-type'
 import {
   LocalMapFileDetails,
@@ -14,14 +13,16 @@ import {
 } from '../../common/map-library'
 import {
   MAP_LOCAL_FILE_PATH_PARAM,
+  MAP_LOCAL_FILE_SEGMENT,
   MapCatalogTab,
+  MapPageSubPage,
+  urlForLocalMapFile,
   urlForMap,
   urlForMapCatalog,
 } from '../../common/map-url'
 import {
   filterColorCodes,
   makeMapFamilyId,
-  MAX_MAP_FILE_SIZE_BYTES,
   SbMapId,
   Tileset,
   tilesetToName,
@@ -40,6 +41,9 @@ import { useLocationSearchParam } from '../navigation/router-hooks'
 import { replace } from '../navigation/routing'
 import { LoadingDotsArea } from '../progress/dots'
 import { useAppDispatch } from '../redux-hooks'
+import { DemoOptions } from '../sandbox/demo-options'
+import { localDemoMap } from '../sandbox/local-demo-map'
+import { LocalSandboxPage } from '../sandbox/sandbox-page'
 import { DURATION_LONG } from '../snackbars/snackbar-durations'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import { CenteredContentContainer } from '../styles/centered-container'
@@ -49,7 +53,9 @@ import {
   openLocalMapPreviewDialog,
   openMapPublishDialog,
 } from './action-creators'
+import { DemoMapButton } from './demo-map-button'
 import { keepNextSaveSeparate, rememberKnownSave, useKnownSave } from './known-map-saves'
+import { LocalMapFileProblem } from './local-map-file-problem'
 import { findMapToOpen, useLocalMapFile, useUploadLocalMap } from './local-maps'
 import { MapBrowserLink } from './map-browser-link'
 import { urlForMapFile } from './map-family-files'
@@ -66,7 +72,6 @@ import {
   LeftColumn,
   MapFact,
   MapFactsCard,
-  NotFoundText,
   Notice,
   PageContent,
   ProseCard,
@@ -106,9 +111,15 @@ const LocalUploadedMapQuery = graphql(/* GraphQL */ `
  */
 const NO_SUSPENSE_CONTEXT = { suspense: false }
 
-/** The route for the page of a map file on this PC: `/maps/local/file?path=…`. */
+/**
+ * The route for the page of a map file on this PC: `/maps/local/file?path=…`, or
+ * `/maps/local/file/demo?path=…` for the page that sets up a demo of it.
+ */
 export function LocalMapFilePageRoute() {
   const [path] = useLocationSearchParam(MAP_LOCAL_FILE_PATH_PARAM)
+  const [isDemoPage] = useRoute(
+    `/maps/${MapCatalogTab.Local}/${MAP_LOCAL_FILE_SEGMENT}/${MapPageSubPage.Demo}`,
+  )
 
   useEffect(() => {
     if (!path) {
@@ -116,7 +127,24 @@ export function LocalMapFilePageRoute() {
     }
   }, [path])
 
-  return path ? <LocalMapFilePage key={path} path={path} /> : null
+  if (!path) {
+    return null
+  }
+  return isDemoPage ? (
+    <LocalMapDemoPage key={path} path={path} />
+  ) : (
+    <LocalMapFilePage key={path} path={path} />
+  )
+}
+
+/** The page that sets up a demo of a map file on this PC. */
+function LocalMapDemoPage({ path }: { path: string }) {
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
+  return (
+    <CenteredContentContainer ref={setScroller}>
+      <LocalSandboxPage path={path} backUrl={urlForLocalMapFile(path)} scrollParent={scroller} />
+    </CenteredContentContainer>
+  )
 }
 
 /**
@@ -126,7 +154,6 @@ export function LocalMapFilePageRoute() {
  * server's map takes its place.
  */
 function LocalMapFilePage({ path }: { path: string }) {
-  const { t } = useTranslation()
   const client = useClient()
   const selfUserId = useSelfUser()?.id
   const read = useLocalMapFile(path)
@@ -159,27 +186,8 @@ function LocalMapFilePage({ path }: { path: string }) {
   }, [client, path, hash, selfUserId])
 
   let content: React.ReactNode
-  if (read?.status === 'missing') {
-    content = (
-      <NotFoundText>
-        {t('maps.local.fileMissing', 'This map file was moved or deleted.')}
-      </NotFoundText>
-    )
-  } else if (read?.status === 'unreadable') {
-    content = (
-      <NotFoundText>
-        {t('maps.local.fileUnreadable', "Couldn't read this file as a StarCraft map.")}
-      </NotFoundText>
-    )
-  } else if (read?.status === 'tooLarge') {
-    content = (
-      <NotFoundText>
-        {t('maps.local.mapFileSizeErrorMessage', {
-          defaultValue: 'This map file is too large. The limit is {{fileSize}}.',
-          fileSize: prettyBytes(MAX_MAP_FILE_SIZE_BYTES),
-        })}
-      </NotFoundText>
-    )
+  if (read && read.status !== 'read') {
+    content = <LocalMapFileProblem status={read.status} />
   } else if (!read || !opened) {
     content = <LoadingDotsArea />
   } else {
@@ -467,6 +475,12 @@ function LocalMapFileContent({
                 onClick={() => hostFile(file.path)}
               />
             )}
+            <DemoMapButton
+              target={{ path: file.path }}
+              options={<DemoOptions map={localDemoMap(file)} isUms={isUms} />}
+              setupUrl={urlForLocalMapFile(file.path, MapPageSubPage.Demo)}
+              disabled={!!uploading}
+            />
             <OutlinedButton
               iconStart='link'
               {...actionProps(

@@ -9,6 +9,7 @@ use serde_repr::{Deserialize_repr, Serialize_repr};
 use crate::bw;
 use crate::bw::players::{AllianceState, AssignedRace, PlayerLoseType, VictoryState};
 use crate::bw::{BwGameType, LobbyOptions};
+use crate::sandbox_position::Position;
 use crate::team_colors::{Color, TeamColorConfig, TeamColorUsage, parse_hex_color};
 
 // Structures of messages that are used to communicate with the electron app.
@@ -35,6 +36,10 @@ pub struct Settings {
     /// overlay in English.
     #[serde(default)]
     pub language: Option<String>,
+    /// Whether the game's window opens behind the one in front, without taking focus, the keyboard
+    /// or the mouse from it.
+    #[serde(default)]
+    pub open_behind: bool,
 }
 
 /// Fully-resolved custom team-color scheme, as sent by the app. Colors are `#RRGGBB` strings; the
@@ -552,6 +557,97 @@ pub struct GameSetupInfo {
     pub game_id: String,
     pub result_code: Option<String>,
     pub is_chat_restricted: Option<bool>,
+    /// A game the local user plays alone to try a map out, which the server has no record of.
+    pub is_sandbox: Option<bool>,
+    /// How a sandbox game starts. Only read when `is_sandbox` is set.
+    #[serde(default)]
+    pub sandbox_options: SandboxOptions,
+}
+
+/// How a sandbox game starts: where its players start, and what the local player starts with.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxOptions {
+    /// The start locations picked for some of the setup's players, in a game that isn't played
+    /// under the map's own settings. A player with none starts where the game's own shuffle puts
+    /// them.
+    #[serde(default)]
+    pub start_locations: Vec<SandboxStartLocation>,
+    /// The minerals and gas the local player starts with. `None` leaves the game's usual amounts.
+    pub resources: Option<u32>,
+    /// The names of the cheats that are on from the first frame. A name this build doesn't know is
+    /// left as it is here, so that it can be skipped with a warning instead of failing the setup.
+    #[serde(default)]
+    pub cheats: Vec<String>,
+    /// The computers whose AI is turned off, as indexes into [`GameSetupInfo::slots`], in a game
+    /// that isn't played under the map's own settings. Their units do only what they are told and
+    /// otherwise behave like an idle player's.
+    #[serde(default)]
+    pub computers_without_ai: Vec<u32>,
+    /// What the game goes on from, when it takes the place of one that asked to be started again
+    /// (see [`SandboxRestart`]).
+    pub carried_over: Option<CarriedOver>,
+}
+
+/// Payload of `/game/sandboxRestart`: a sandbox game asks to be started again on its map file, which
+/// changed in ways a running game can't take on, played as it is being played now.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxRestart {
+    pub slots: Vec<PlayedSlot>,
+    /// The names of the cheats that are on (see [`SandboxOptions::cheats`]).
+    pub cheats: Vec<&'static str>,
+    /// Whether the game's window is in front, as the new game's is then to be.
+    pub in_front: bool,
+    /// What the app hands to the new game as it is (see [`SandboxOptions::carried_over`]).
+    pub carried_over: CarriedOver,
+}
+
+/// How a player in one of the setup's slots is played, whatever of it was left to chance.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayedSlot {
+    /// The index into [`GameSetupInfo::slots`].
+    pub slot: u32,
+    pub race: AssignedRace,
+    /// The player slot (0-7) the map placed the start location they started at for.
+    pub start_location: Option<u32>,
+}
+
+/// What one sandbox game hands to the one started in its place.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CarriedOver {
+    /// The speed the game runs at, in quarters of the normal one.
+    pub speed: u32,
+    pub paused: bool,
+    /// The map pixel at the top left of the view.
+    pub view: [u32; 2],
+    /// The players' colors, as the index into [`GameSetupInfo::slots`] and StarCraft's number for
+    /// the color. Empty under the map's own settings, which pick them.
+    pub colors: Vec<(u32, u8)>,
+    /// What is on the map and what the players have, for the new game to go on from. Left out where
+    /// it is to start from how the map does.
+    pub position: Option<Box<Position>>,
+}
+
+/// Tells a sandbox game that the map file it runs on was saved, or was before the game had started.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxMapSaved {
+    /// The path of the copy made of the file as it is now. A version of the file always has the same
+    /// one, so for the version the game was started on it is [`GameSetupInfo::map_path`].
+    pub map_path: String,
+}
+
+/// The start location picked for one player of a sandbox game.
+#[derive(Copy, Clone, Debug, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxStartLocation {
+    /// The player's index into [`GameSetupInfo::slots`].
+    pub slot: u32,
+    /// The player slot (0-7) the map placed the start location for.
+    pub location: u32,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -631,6 +727,10 @@ impl GameServerAuth {
 }
 
 impl GameSetupInfo {
+    pub fn is_sandbox(&self) -> bool {
+        self.is_sandbox.unwrap_or(false)
+    }
+
     pub fn is_replay(&self) -> bool {
         match self.map {
             MapInfo::Replay(_) => true,
@@ -1003,6 +1103,61 @@ mod tests {
             };
             assert!(!info.spoiler_free);
         }
+    }
+
+    #[test]
+    fn sandbox_options_read_every_field() {
+        let options: SandboxOptions = serde_json::from_value(serde_json::json!({
+            "startLocations": [{ "slot": 0, "location": 3 }, { "slot": 2, "location": 1 }],
+            "resources": 5000,
+            "cheats": ["revealMap", "fastBuild", "summonDragons"],
+            "computersWithoutAi": [2],
+            "carriedOver": {
+                "speed": 8,
+                "paused": true,
+                "view": [640, 32],
+                "colors": [[0, 3], [1, 12]],
+            },
+        }))
+        .expect("valid sandbox options");
+        assert_eq!(
+            options.start_locations,
+            [
+                SandboxStartLocation {
+                    slot: 0,
+                    location: 3
+                },
+                SandboxStartLocation {
+                    slot: 2,
+                    location: 1
+                },
+            ]
+        );
+        assert_eq!(options.resources, Some(5000));
+        // A cheat this build doesn't know is kept by name, for the game to skip.
+        assert_eq!(options.cheats, ["revealMap", "fastBuild", "summonDragons"]);
+        assert_eq!(options.computers_without_ai, [2]);
+        assert_eq!(
+            options.carried_over,
+            Some(CarriedOver {
+                speed: 8,
+                paused: true,
+                view: [640, 32],
+                colors: vec![(0, 3), (1, 12)],
+                position: None,
+            })
+        );
+    }
+
+    #[test]
+    fn sandbox_options_leave_out_what_is_not_sent() {
+        let options: SandboxOptions =
+            serde_json::from_value(serde_json::json!({})).expect("valid sandbox options");
+        assert!(options.start_locations.is_empty());
+        assert_eq!(options.resources, None);
+        assert!(options.cheats.is_empty());
+        assert!(options.computers_without_ai.is_empty());
+        assert_eq!(options.carried_over, None);
     }
 
     #[test]

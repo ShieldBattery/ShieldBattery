@@ -265,6 +265,13 @@ fn handle_app_message(text: String) -> Result<MessageResult, HandleMessageError>
             let setup = parse_payload(payload, "Invalid game setup", err_input, sensitive)?;
             Ok(MessageResult::Game(GameStateMessage::SetupGame(setup)))
         }
+        "sandboxMapSaved" => {
+            let saved =
+                serde_json::from_value(payload).context(("Invalid sandbox map save", &*text))?;
+            Ok(MessageResult::Game(GameStateMessage::SandboxMapSaved(
+                saved,
+            )))
+        }
         "quit" => Ok(MessageResult::Stop),
         "cleanup_and_quit" => Ok(MessageResult::Game(GameStateMessage::CleanupQuit)),
         #[cfg(debug_assertions)]

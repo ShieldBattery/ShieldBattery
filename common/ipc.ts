@@ -11,11 +11,17 @@ import { GameDeepLink } from './deep-links'
 import { DiscordActivity } from './discord-presence'
 import { GameServerRegion, GameServerRegionLatencies } from './game-server-regions'
 import { BattleNetLaunchFailure } from './games/battle-net-launch'
-import { GameDebugInputEvent, GameDebugScreenshot, GameDebugState } from './games/game-debug'
+import {
+  GameDebugInputEvent,
+  GameDebugSandboxAction,
+  GameDebugScreenshot,
+  GameDebugState,
+} from './games/game-debug'
 import { GameLaunchConfig } from './games/game-launch-config'
 import { GraphicsDeviceLostInfo, ReportedGameStatus } from './games/game-status'
 import { NetcodeV2ServerSetup } from './games/netcode-v2'
 import { GameClientPlayerResult } from './games/results'
+import { SandboxRestartRequest } from './games/sandbox-restart'
 import { SbLobbyId } from './lobbies/sb-lobby-id'
 import {
   LocalMapFileRead,
@@ -194,6 +200,13 @@ interface IpcInvokeables {
    */
   activeGameDebugInput: (gameId: string, events: GameDebugInputEvent[]) => void
   /**
+   * Asks the active sandbox game for what one of its overlay controls asks (debug game builds
+   * only), queued the way that control queues it. Only registered in development (`isDev`).
+   * Fire-and-forget: there's no reply; verify via
+   * {@link IpcInvokeables.activeGameDebugQueryState}'s `sandbox`.
+   */
+  activeGameDebugSandbox: (gameId: string, action: GameDebugSandboxAction) => void
+  /**
    * Changes the active game process's rollback harness depth and per-player command delays
    * mid-replay (debug game builds only, in a replay launched with `SB_ROLLBACK_HARNESS` set). Only
    * registered in development (`isDev`). `delays` maps storm player ids to how many frames late
@@ -315,6 +328,12 @@ interface IpcInvokeables {
   localMapsStatus: () => Promise<LocalMapLibraryStatus>
   /** Reads the map file at `path`, which doesn't have to be in an indexed folder. */
   localMapsReadFile: (path: string) => Promise<LocalMapFileRead>
+  /**
+   * Reads the map file at `path` and copies it to where a game with `GameSetup.isLocalMap` plays it
+   * from. Launching with the hash that was read plays exactly what was read. Only the last copy made
+   * is kept, along with those a running game needs.
+   */
+  localMapsCopyForDemo: (path: string) => Promise<LocalMapFileRead>
   /**
    * Lists the folders inside `parent` that hold indexed replays, or the watched folders themselves
    * when `parent` is omitted. A `parent` that no longer holds any replays resolves to its nearest
@@ -580,6 +599,15 @@ interface IpcMainSendables {
    * `activeGameReportResult`.
    */
   activeGameReportPlayer: (gameId: string, request: InGameReportRequest) => void
+  /**
+   * The sandbox game `gameId` asks to be started again on the map file at `mapPath`, which has
+   * changed. It keeps running until another game is launched.
+   */
+  activeGameSandboxRestart: (
+    gameId: string,
+    mapPath: string,
+    request: SandboxRestartRequest,
+  ) => void
   activeGameStatus: (status: ReportedGameStatus) => void
 
   /** Sent after each region latency sweep completes, with the full region -> latency table. */

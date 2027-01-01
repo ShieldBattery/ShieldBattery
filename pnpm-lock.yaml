@@ -202,8 +202,8 @@ importers:
         specifier: ^0.1.0
         version: 0.1.0
       '@shieldbattery/broodmap':
-        specifier: ^0.3.0
-        version: 0.3.0
+        specifier: file:vendor/shieldbattery-broodmap-0.3.0-4e45e78.tgz
+        version: file:vendor/shieldbattery-broodmap-0.3.0-4e45e78.tgz
       '@shieldbattery/broodrep':
         specifier: ^0.6.0
         version: 0.6.0
@@ -3026,8 +3026,9 @@ packages:
     resolution: {integrity: sha512-QHReBH1Tf7DN2Ednvkc/7YnAp1gSspuAltX9nbPeXZE9SkS3ojjQFZBJgduDCpmeCWUoMttUO8z2A8j2MgzkHQ==}
     engines: {node: '>=22.13.1'}
 
-  '@shieldbattery/broodmap@0.3.0':
-    resolution: {integrity: sha512-Dg/vkDFP7yHe8+XUvAvFJ2KkkLfo00hkEEaPrnytmfx7N+ZeaB2z7nC6zTeY2vBvbxN5ZKXzPe2DURa0xlfcZw==}
+  '@shieldbattery/broodmap@file:vendor/shieldbattery-broodmap-0.3.0-4e45e78.tgz':
+    resolution: {integrity: sha512-+czTTFrmK+0bQQFYpwjF5BQMS4GceyswbyENpv8RevIYbmic8cQQ5qyvtCT3PT4xW/ktamzv0igAdr7BPiv7Ng==, tarball: file:vendor/shieldbattery-broodmap-0.3.0-4e45e78.tgz}
+    version: 0.3.0
     engines: {node: '>=22.13.1'}
 
   '@shieldbattery/broodrep@0.6.0':
@@ -10490,7 +10491,7 @@ snapshots:
 
   '@shieldbattery/broodcasc@0.1.0': {}
 
-  '@shieldbattery/broodmap@0.3.0': {}
+  '@shieldbattery/broodmap@file:vendor/shieldbattery-broodmap-0.3.0-4e45e78.tgz': {}
 
   '@shieldbattery/broodrep@0.6.0': {}
 
