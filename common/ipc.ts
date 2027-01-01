@@ -318,7 +318,7 @@ interface IpcInvokeables {
   replayLibrarySetBookmarked: (replayIds: number[], bookmarked: boolean) => Promise<number[]>
   /** Lists the local playlists, ordered per their manual arrangement. */
   replayLibraryListPlaylists: () => Promise<ReplayPlaylist[]>
-  /** Creates a new, empty playlist, appended after the existing ones. Returns its new id. */
+  /** Creates a new, empty playlist, placed before the existing ones. Returns its new id. */
   replayLibraryCreatePlaylist: (name: string) => Promise<number>
   replayLibraryRenamePlaylist: (id: number, name: string) => Promise<void>
   /** Deletes a playlist and its entries. */
