@@ -901,6 +901,7 @@ unsafe fn erase(bw: &BwScr, units: &[Unit], asked: &str) -> Option<usize> {
         let rng = SyncedRngEnabled::new(&bw.enable_rng);
         // Units that were already waiting to die are left to the game.
         let waiting = waiting_to_die(bw);
+        let occupied = occupied_under(bw, units);
         let mut erased = Vec::new();
         for &unit in units {
             // A unit already dying or erased is left to finish.
@@ -969,6 +970,7 @@ unsafe fn erase(bw: &BwScr, units: &[Unit], asked: &str) -> Option<usize> {
             }
         };
         drop(rng);
+        let kept = keep_occupied_under_others(bw, &occupied);
         if !erased.is_empty() {
             let left: Vec<*mut bw::Unit> = bw
                 .client_selection()
@@ -980,7 +982,8 @@ unsafe fn erase(bw: &BwScr, units: &[Unit], asked: &str) -> Option<usize> {
             bw.engine_select(&left);
         }
         debug!(
-            "Sandbox: {asked}: {} erased, {removed_at_once} taken off the map at once",
+            "Sandbox: {asked}: {} erased, {removed_at_once} taken off the map at once, {kept} tiles \
+             kept occupied by other buildings",
             erased.len(),
         );
         Some(erased.len())
@@ -1287,19 +1290,65 @@ unsafe fn tile_indexes(bw: &BwScr, (left, top, width, height): (i32, i32, i32, i
     }
 }
 
+/// The indexes of the on-map tiles under `unit`, a building.
+unsafe fn tiles_under(bw: &BwScr, unit: Unit) -> Vec<usize> {
+    let position = unit.position();
+    let position = (i32::from(position.x), i32::from(position.y));
+    unsafe { tile_indexes(bw, footprint_tiles(unit.id(), position)) }
+}
+
+/// The indexes of the tiles under the landed buildings among `units` that have the occupied flag.
+unsafe fn occupied_under(bw: &BwScr, units: &[Unit]) -> Vec<usize> {
+    unsafe {
+        let mut tiles: Vec<usize> = units
+            .iter()
+            .filter(|x| x.is_landed_building())
+            .flat_map(|&x| tiles_under(bw, x))
+            .collect();
+        let game = bw_dat::Game::from_ptr(bw.game());
+        let Some(flags) = bw.map_tile_flags_mut(game) else {
+            return Vec::new();
+        };
+        tiles.retain(|&i| flags[i] & OCCUPIED_TILE != 0);
+        tiles
+    }
+}
+
+/// Sets the occupied flag again of those of the tiles at `indexes` that a landed building stands
+/// on, and returns how many had lost it. The game frees all the tiles of a building it takes off
+/// the map, also those another building stands on: a gas building made on a geyser, or one of two
+/// placed over each other.
+unsafe fn keep_occupied_under_others(bw: &BwScr, indexes: &[usize]) -> usize {
+    if indexes.is_empty() {
+        return 0;
+    }
+    unsafe {
+        let mut tiles: Vec<usize> = bw
+            .active_units()
+            .filter(|x| x.is_landed_building() && !is_dying_or_erased(*x))
+            .flat_map(|x| tiles_under(bw, x))
+            .filter(|x| indexes.contains(x))
+            .collect();
+        tiles.sort_unstable();
+        tiles.dedup();
+        let game = bw_dat::Game::from_ptr(bw.game());
+        let Some(flags) = bw.map_tile_flags_mut(game) else {
+            return 0;
+        };
+        tiles.retain(|&i| flags[i] & OCCUPIED_TILE == 0);
+        set_occupied_at_flags(flags, &tiles, true);
+        tiles.len()
+    }
+}
+
 /// Clears the occupied flag of the tiles under `unit`, a building just made, that no other landed
 /// building stands on, and returns the indexes of the tiles it changed.
 unsafe fn free_own_footprint(bw: &BwScr, unit: Unit) -> Vec<usize> {
     unsafe {
-        let footprint_of = |unit: Unit| {
-            let position = unit.position();
-            let position = (i32::from(position.x), i32::from(position.y));
-            tile_indexes(bw, footprint_tiles(unit.id(), position))
-        };
-        let mut tiles = footprint_of(unit);
+        let mut tiles = tiles_under(bw, unit);
         for other in bw.active_units() {
             if other != unit && other.is_landed_building() {
-                let shared = footprint_of(other);
+                let shared = tiles_under(bw, other);
                 tiles.retain(|x| !shared.contains(x));
             }
         }
