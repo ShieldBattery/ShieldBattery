@@ -235,13 +235,63 @@ export async function getAllSeasonMatchmakingRatings(
   }
 }
 
+/** A season, along with a rating that could be used to seed a new one (if there is one). */
+export interface RatingSeedCandidate {
+  seasonId: SeasonId
+  resetMmr: boolean
+  /** Undefined if none of the relevant users have a rating in this season. */
+  rating?: MatchmakingRating
+}
+
+/**
+ * Picks the rating that a player's new season rating should be copied from, or `undefined` if they
+ * should start from the defaults.
+ *
+ * A player's own rating always wins, no matter how recently other accounts on the same machine have
+ * played. Those accounts are only used to place a player that has no rating of their own.
+ *
+ * @param userId the player that is getting a new rating
+ * @param candidates every season up to and including the one the rating is being created for, newest
+ *   first. Seasons with multiple ratings have one entry per rating (most recently played first),
+ *   seasons with no ratings must still be present so that their MMR resets are respected.
+ */
+export function pickRatingSeed(
+  userId: SbUserId,
+  candidates: ReadonlyArray<RatingSeedCandidate>,
+): MatchmakingRating | undefined {
+  let connectedRating: MatchmakingRating | undefined
+  let resetSeasonId: SeasonId | undefined
+
+  for (const { seasonId, resetMmr, rating } of candidates) {
+    if (resetSeasonId !== undefined && seasonId !== resetSeasonId) {
+      // Ratings from before a reset are void
+      break
+    }
+    if (resetMmr) {
+      resetSeasonId = seasonId
+    }
+
+    if (rating?.userId === userId) {
+      // Queueing creates a rating even if no game ends up being played, so a rating without games
+      // isn't something the player earned
+      if (rating.numGamesPlayed > 0) {
+        return rating
+      }
+    } else {
+      connectedRating ??= rating
+    }
+  }
+
+  return connectedRating
+}
+
 /**
  * Creates an initial matchmaking rating entry for a player, before they've played any games in that
  * matchmaking type for the season. This should only be used when we have some lock on this player
  * for that matchmaking type (for instance, they have been put in the game activity registry).
  *
- * This will try to utilize a past MMR record (from a previous season, including from users playing
- * from the same machine) if one can be found.
+ * This carries over the player's own MMR from a previous season if they have one. If they don't, it
+ * will try to utilize the MMR of other users playing from the same machine (`connectedUsers`).
  *
  * Pass `withClient` to run on an existing connection (e.g. when creating ratings for several types
  * in a row, so each one doesn't take its own connection from the pool).
@@ -255,77 +305,47 @@ export async function createInitialMatchmakingRating(
 ): Promise<MatchmakingRating> {
   const { client, done } = await db(withClient)
   try {
-    // First, try to find a previous season's MMR that hasn't been reset
-    const previousMmrs = await client.query<
+    const candidates = await client.query<
       { reset: boolean; season_id: SeasonId } & Partial<DbMatchmakingRating>
     >(sql`
-      SELECT ms.reset_mmr as reset, ms.id as season_id, mr.*
+      SELECT ms.reset_mmr as reset, mr.*, ms.id as season_id
       FROM matchmaking_seasons ms
       LEFT JOIN matchmaking_ratings mr
       ON ms.id = mr.season_id
       AND mr.user_id = ANY(${[userId, ...connectedUsers]})
       AND mr.matchmaking_type = ${matchmakingType}
-      WHERE
-        (mr.user_id = ${userId} AND ms.start_date < ${season.startDate}) OR
-        (mr.user_id != ${userId} AND ms.start_date <= ${season.startDate}) OR
-        (mr.user_id IS NULL)
+      WHERE ms.start_date <= ${season.startDate}
       ORDER BY ms.start_date DESC, mr.last_played_date DESC;
     `)
 
-    let previousMmr: MatchmakingRating | undefined
-    let foundLifetimeGames = false
-    let lifetimeGames = 0
-    for (const row of previousMmrs.rows) {
-      // row.user_id being non-null means we found a previous MMR
-      if (row.user_id) {
-        if (season.resetMmr && row.season_id !== season.id) {
-          // Special handling here to allow for smurf detection in the current season even if it's a
-          // reset season, but not allow any older MMR entries
-          break
-        }
-
+    const seed = pickRatingSeed(
+      userId,
+      candidates.rows.map(row => ({
+        seasonId: row.season_id,
+        resetMmr: row.reset,
         // NOTE(tec27): With this query either all the columns will be set or none of them will,
         // so this cast is safe
-        if (!previousMmr) {
-          previousMmr = fromDbMatchmakingRating(row as DbMatchmakingRating)
-        }
-        if (!foundLifetimeGames && row.user_id === userId) {
-          // We try to use the lifetime games only from the current account to make it less
-          // obvious when we've detected a smurf
-          lifetimeGames = row.lifetime_games!
-          foundLifetimeGames = true
-        }
+        rating: row.user_id ? fromDbMatchmakingRating(row as DbMatchmakingRating) : undefined,
+      })),
+    )
 
-        if (previousMmr && foundLifetimeGames) {
-          break
-        }
-      }
-
-      if (row.reset) {
-        // Once we find a reset season without finding a previous MMR, all MMRs past that point
-        // are void
-        break
-      }
+    const mmr: MatchmakingRating = {
+      ...DEFAULT_MATCHMAKING_RATING,
+      userId,
+      matchmakingType,
+      seasonId: season.id,
+      ...(seed
+        ? {
+            rating: seed.rating,
+            uncertainty: seed.uncertainty,
+            volatility: seed.volatility,
+            lastPlayedDate: seed.lastPlayedDate,
+            // We only use the lifetime games from the current account to make it less obvious when
+            // we've detected a smurf
+            lifetimeGames: seed.userId === userId ? seed.lifetimeGames : 0,
+          }
+        : {}),
     }
-
-    const mmr: MatchmakingRating = previousMmr
-      ? {
-          ...DEFAULT_MATCHMAKING_RATING,
-          userId,
-          matchmakingType,
-          seasonId: season.id,
-          rating: previousMmr.rating,
-          uncertainty: previousMmr.uncertainty,
-          volatility: previousMmr.volatility,
-          lastPlayedDate: previousMmr.lastPlayedDate,
-          lifetimeGames,
-        }
-      : {
-          ...DEFAULT_MATCHMAKING_RATING,
-          userId,
-          matchmakingType,
-          seasonId: season.id,
-        }
 
     const result = await client.query<DbMatchmakingRating>(sql`
       INSERT INTO matchmaking_ratings
