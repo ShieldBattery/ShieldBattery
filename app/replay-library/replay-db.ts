@@ -7,17 +7,21 @@ import Database from 'better-sqlite3/win32-x64'
 import path from 'node:path'
 import { RaceChar } from '../../common/races'
 import {
+  ReplayGameResults,
   ReplayLibraryEntry,
   ReplayLibraryFilters,
   ReplayLibraryPlayer,
+  ReplayPlayerResult,
   ReplayPlaylist,
+  ReplayResults,
 } from '../../common/replays-library'
 import { makeSbUserId } from '../../common/users/sb-user-id'
 import { reorderPlaylistEntries } from './playlist-order'
 import { deriveTeamLayout, IndexedReplay } from './replay-parser'
 import { buildReplaySqlQuery } from './replay-queries'
+import type { PendingReplay, ResultStore } from './result-scheduler'
 
-const SCHEMA_VERSION = 9
+const SCHEMA_VERSION = 10
 
 /** Max number of bind parameters per statement; keeps `IN (...)` lists within SQLite limits. */
 const MAX_IN_PARAMS = 900
@@ -37,6 +41,8 @@ interface DbReplayRow {
   team_size: number | null
   matchup: string | null
   bookmarked_at: number | null
+  /** A JSON array of `ReplayPlayerResult`s, or null until they've been worked out. */
+  player_results: string | null
 }
 
 interface DbPlayerRow {
@@ -61,7 +67,7 @@ export interface ExistingReplayInfo {
  * A better-sqlite3-backed index of local replay files. Synchronous by nature (that's how
  * better-sqlite3 works), so all methods return their results directly.
  */
-export class ReplayDb {
+export class ReplayDb implements ResultStore {
   private readonly db: SqliteDatabase
 
   private readonly getIdByPathStmt: Statement
@@ -87,7 +93,13 @@ export class ReplayDb {
   private readonly updateEntryPositionStmt: Statement
   private readonly getPlaylistsForReplayStmt: Statement
 
+  private readonly getReplaysPendingResultsStmt: Statement
+  private readonly setPlayerResultsStmt: Statement
+  private readonly getReplaysOfGameStmt: Statement
+  private readonly setResultsFromFileStmt: Statement
+
   private readonly upsertTxn: (record: IndexedReplay) => void
+  private readonly setGameResultsTxn: (games: ReadonlyArray<ReplayGameResults>) => ReplayResults[]
   private readonly deleteTxn: (paths: string[]) => void
   private readonly setBookmarkedTxn: (replayIds: number[], bookmarked: boolean) => number[]
   private readonly addToPlaylistTxn: (playlistId: number, replayIds: number[]) => number[]
@@ -121,12 +133,20 @@ export class ReplayDb {
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     // Deliberately omits `bookmarked_at`: a reparse (see `upsertTxn`) updates a row in place so the
-    // user's bookmark (and, via the stable id, playlist memberships) survive the reparse.
+    // user's bookmark (and, via the stable id, playlist memberships) survive the reparse. The
+    // results are kept as well if the file still holds the same replay, as they can take seconds to
+    // work out.
     this.updateReplayByIdStmt = this.db.prepare(`
       UPDATE replays SET
         path = ?, file_mtime = ?, file_size = ?, content_hash = ?, game_time = ?, map_name = ?,
         game_type = ?, duration_frames = ?, sb_game_id = ?, parse_error = ?, team_size = ?,
-        matchup = ?
+        matchup = ?,
+        player_results = CASE
+          WHEN content_hash IS ? AND file_size IS ? THEN player_results ELSE NULL
+        END,
+        results_from_file = CASE
+          WHEN content_hash IS ? AND file_size IS ? THEN results_from_file ELSE 0
+        END
       WHERE id = ?
     `)
     this.insertPlayerStmt = this.db.prepare(`
@@ -153,6 +173,26 @@ export class ReplayDb {
     )
     this.findReplayIdByGameIdStmt = this.db.prepare(
       'SELECT id FROM replays WHERE sb_game_id = ? ORDER BY parse_error ASC, id ASC LIMIT 1',
+    )
+
+    this.getReplaysPendingResultsStmt = this.db.prepare(`
+      SELECT id, path, content_hash AS contentHash, file_size AS fileSize
+      FROM replays
+      WHERE parse_error = 0 AND player_results IS NULL
+        AND (sb_game_id IS NULL OR results_from_file = 1)
+      ORDER BY game_time DESC
+    `)
+    this.setPlayerResultsStmt = this.db.prepare(`
+      UPDATE replays SET player_results = ?
+      WHERE id = ? AND content_hash IS ? AND file_size IS ?
+    `)
+    this.getReplaysOfGameStmt = this.db.prepare(`
+      SELECT id, content_hash AS contentHash, file_size AS fileSize
+      FROM replays
+      WHERE sb_game_id = ? AND parse_error = 0 AND player_results IS NULL
+    `)
+    this.setResultsFromFileStmt = this.db.prepare(
+      'UPDATE replays SET results_from_file = 1 WHERE id = ?',
     )
 
     this.listPlaylistsStmt = this.db.prepare(`
@@ -223,6 +263,10 @@ export class ReplayDb {
           record.parseError ? 1 : 0,
           record.teamSize,
           record.matchup,
+          record.contentHash,
+          record.fileSize,
+          record.contentHash,
+          record.fileSize,
           id,
         )
         this.deletePlayersByReplayIdStmt.run(id)
@@ -255,6 +299,29 @@ export class ReplayDb {
           p.sbUserId ?? null,
         )
       }
+    }).immediate
+
+    this.setGameResultsTxn = this.db.transaction((games: ReadonlyArray<ReplayGameResults>) => {
+      const saved: ReplayResults[] = []
+      for (const { gameId, results } of games) {
+        const resultsByUser = new Map(results?.map(r => [r.userId as number, r.result]))
+        const replays = this.getReplaysOfGameStmt.all(gameId) as Array<Omit<PendingReplay, 'path'>>
+        const playersByReplay = this.getPlayersForReplayIds(replays.map(r => r.id))
+        for (const replay of replays) {
+          const playerResults = (playersByReplay.get(replay.id) ?? []).flatMap(
+            ({ slot, sb_user_id: userId }): ReplayPlayerResult[] => {
+              const result = userId !== null ? resultsByUser.get(userId) : undefined
+              return slot !== null && result ? [{ slot, result }] : []
+            },
+          )
+          if (playerResults.length === 0) {
+            this.setResultsFromFileStmt.run(replay.id)
+          } else if (this.setPlayerResults(replay, playerResults)) {
+            saved.push({ replayId: replay.id, playerResults })
+          }
+        }
+      }
+      return saved
     }).immediate
 
     this.deleteTxn = this.db.transaction((paths: string[]) => {
@@ -443,6 +510,17 @@ export class ReplayDb {
           this.db.exec('UPDATE replays SET file_mtime = NULL WHERE parse_error = 1')
         }
 
+        if (version < 10) {
+          // Who won each replay's game. `results_from_file` marks a replay of a ShieldBattery game
+          // whose results the server can't give, and so have to be worked out from the file like
+          // any other replay's.
+          this.db.exec(`
+          ALTER TABLE replays ADD COLUMN player_results TEXT;
+          ALTER TABLE replays ADD COLUMN results_from_file INTEGER NOT NULL DEFAULT 0;
+          CREATE INDEX idx_replays_sb_game_id ON replays (sb_game_id);
+        `)
+        }
+
         if (version < SCHEMA_VERSION) {
           this.db.pragma(`user_version = ${SCHEMA_VERSION}`)
         }
@@ -564,6 +642,39 @@ export class ReplayDb {
   getIdByPath(path: string): number | undefined {
     const row = this.getIdByPathStmt.get(path) as { id: number } | undefined
     return row?.id
+  }
+
+  /**
+   * The replays whose results are to be worked out from their files, newest first. Replays of
+   * ShieldBattery games wait for the server's results instead (see `setGameResults`).
+   */
+  getReplaysPendingResults(): PendingReplay[] {
+    return this.getReplaysPendingResultsStmt.all() as PendingReplay[]
+  }
+
+  /**
+   * Saves a replay's results, unless it was reindexed with other contents since `replay` was read.
+   * Returns whether they were saved.
+   */
+  setPlayerResults(
+    { id, contentHash, fileSize }: Omit<PendingReplay, 'path'>,
+    playerResults: ReplayPlayerResult[],
+  ): boolean {
+    const info = this.setPlayerResultsStmt.run(
+      JSON.stringify(playerResults),
+      id,
+      contentHash,
+      fileSize,
+    )
+    return info.changes > 0
+  }
+
+  /**
+   * Saves the server's results for the replays of these games, returning what was saved. Replays
+   * they don't cover are left to be worked out from their files.
+   */
+  setGameResults(games: ReadonlyArray<ReplayGameResults>): ReplayResults[] {
+    return this.setGameResultsTxn(games)
   }
 
   /** Lists the local playlists, ordered per their manual arrangement. */
@@ -692,6 +803,7 @@ function rowToEntry(row: DbReplayRow, playerRows: DbPlayerRow[]): ReplayLibraryE
     sbGameId: row.sb_game_id ?? undefined,
     parseError: row.parse_error !== 0,
     players,
+    playerResults: row.player_results !== null ? JSON.parse(row.player_results) : undefined,
     bookmarkedAt: row.bookmarked_at ?? undefined,
   }
 }

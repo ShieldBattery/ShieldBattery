@@ -3217,7 +3217,8 @@
       "inspector": {
         "empty": "选择一个录像以查看详情",
         "inPlaylists": "所在播放列表",
-        "parseError": "无法读取此录像。"
+        "parseError": "无法读取此录像。",
+        "unknownWinner": "胜者未知"
       },
       "moveDown": "下移",
       "movedToRecycleBin": "录像已移至回收站",

@@ -1,6 +1,10 @@
 import { ReadonlyDeep } from 'type-fest'
 import { GameRecordJson } from '../../common/games/games'
-import { ReplayLibraryEntry, ReplayLibraryPlayer } from '../../common/replays-library'
+import {
+  ReplayLibraryEntry,
+  ReplayLibraryPlayer,
+  ReplayPlayerResult,
+} from '../../common/replays-library'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { startOfLocalDay } from '../games/day-header'
 import { PlayerTeamsDisplayPlayer } from '../games/player-teams-display'
@@ -111,13 +115,21 @@ export function getGameRecordUserIds(
  * replay's game record on this server confirms (see `getGameRecordUserIds`) and that are already
  * resolvable from the user store: an `sbUserId` comes from untrusted replay file contents and can
  * belong to an unrelated account, or to none (which a connected username would render as a
- * permanently-loading placeholder).
+ * permanently-loading placeholder). Players get their result from `playerResults`, which should be
+ * left out when it isn't to be shown.
  */
 export function playersToDisplayTeams(
   layout: ReplayTeamLayout,
   computerLabel: string,
-  linkedUserIds?: ReadonlySet<SbUserId>,
+  {
+    linkedUserIds,
+    playerResults,
+  }: {
+    linkedUserIds?: ReadonlySet<SbUserId>
+    playerResults?: ReadonlyArray<ReplayPlayerResult>
+  } = {},
 ): PlayerTeamsDisplayPlayer[][] {
+  const resultBySlot = new Map(playerResults?.map(r => [r.slot, r.result]))
   return layout.teams.map(team =>
     team.map(player => ({
       race: player.race,
@@ -128,6 +140,7 @@ export function playersToDisplayTeams(
         !player.isComputer && player.sbUserId !== undefined && linkedUserIds?.has(player.sbUserId)
           ? player.sbUserId
           : undefined,
+      result: resultBySlot.get(player.slot),
     })),
   )
 }

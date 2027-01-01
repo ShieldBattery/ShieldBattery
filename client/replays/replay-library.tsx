@@ -34,6 +34,7 @@ import {
   ReplayLibraryFolderListing,
   ReplayLibraryStatus,
   ReplayPlaylist,
+  ReplayResults,
 } from '../../common/replays-library'
 import { useContextMenu } from '../dom/use-context-menu'
 import {
@@ -107,6 +108,7 @@ import {
   useRememberedLibraryFolder,
   useRememberedLibraryView,
 } from './replay-library-urls'
+import { applyReplayResults, useWantedReplayResults } from './replay-results'
 import { getBulkReplayActionMenuItems, ReplaySelectionSummary } from './replay-selection-summary'
 
 const ipcRenderer = new TypedIpcRenderer()
@@ -401,7 +403,7 @@ interface ReplayListEntryProps {
   computerLabel: string
   bookmarkTitle: string
   removeBookmarkTitle: string
-  /** When true, hides the game length (a spoiler) from the row. */
+  /** When true, hides the game length and who won (spoilers) from the row. */
   spoilerFree: boolean
   /** Called on a row click; the event's modifier keys decide how the selection changes. */
   onSelect: (id: number, event: React.MouseEvent) => void
@@ -434,6 +436,8 @@ function ReplayListEntry({
     },
   })
 
+  useWantedReplayResults(entry, !spoilerFree)
+
   const bookmarked = entry.bookmarkedAt !== undefined
 
   // Unreadable replays keep the (empty) bookmark column so their cells stay aligned with real rows,
@@ -460,7 +464,9 @@ function ReplayListEntry({
     </ParseErrorPlayers>
   ) : (
     <PlayerTeamsDisplay
-      teams={playersToDisplayTeams(getReplayDisplayTeams(entry.players), computerLabel)}
+      teams={playersToDisplayTeams(getReplayDisplayTeams(entry.players), computerLabel, {
+        playerResults: spoilerFree ? undefined : entry.playerResults,
+      })}
     />
   )
 
@@ -632,8 +638,8 @@ export function ReplayLibrary({ view }: ReplayLibraryProps) {
   const bookmarkTitle = t('replays.library.bookmark', 'Bookmark')
   const removeBookmarkTitle = t('replays.library.removeBookmark', 'Remove bookmark')
 
-  // Remembered per-user, shared with the games and match history pages: hides the game length (a
-  // spoiler) from the list rows and the inspector.
+  // Remembered per-user, shared with the games and match history pages: hides the game length and
+  // who won (spoilers) from the list rows and the inspector.
   const [spoilerFree, setSpoilerFree] = useSpoilerFree()
   const [folderSort, setFolderSort] = useRememberedFolderSort()
 
@@ -819,8 +825,12 @@ export function ReplayLibrary({ view }: ReplayLibraryProps) {
     const handleProgress = (_event: unknown, progress: ReplayBackfillProgress | undefined) => {
       setBackfill(progress)
     }
+    const handleResults = (_event: unknown, results: ReplayResults[]) => {
+      setEntries(prev => prev && applyReplayResults(prev, results))
+    }
     ipcRenderer.on('replayLibraryChanged', handleChanged)
     ipcRenderer.on('replayLibraryBackfillProgress', handleProgress)
+    ipcRenderer.on('replayLibraryResults', handleResults)
 
     return () => {
       handleChanged.cancel()
@@ -828,6 +838,7 @@ export function ReplayLibrary({ view }: ReplayLibraryProps) {
       // equivalent to (and simpler than) tracking each handler reference for removal.
       ipcRenderer.removeAllListeners('replayLibraryChanged')
       ipcRenderer.removeAllListeners('replayLibraryBackfillProgress')
+      ipcRenderer.removeAllListeners('replayLibraryResults')
     }
   }, [initialWindow])
 
@@ -1573,6 +1584,7 @@ export function ReplayLibrary({ view }: ReplayLibraryProps) {
     sidePanel = (
       <ReplayInspector
         entry={focusedEntry}
+        spoilerFree={spoilerFree}
         alignWithFirstRow={!useFlatList}
         playlists={playlists}
         changeToken={changeToken}

@@ -232,6 +232,17 @@ export interface GetGamesQueryParams {
   hideShort?: boolean
 }
 
+/** The most games whose results can be requested at once. */
+export const MAX_BATCH_GAME_RESULTS = 40
+
+export interface GetBatchGameResultsResponse {
+  /**
+   * The requested games that exist. `results` is `null` for a game that has none (yet), e.g.
+   * because it's still being played.
+   */
+  games: Array<Pick<GameRecordJson, 'id' | 'results'>>
+}
+
 export interface GetGamesResponse {
   games: GameRecordJson[]
   maps: MapInfoJson[]

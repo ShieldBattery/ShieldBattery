@@ -199,7 +199,9 @@ describe('playersToDisplayTeams', () => {
     const layout = getReplayDisplayTeams([
       makePlayer({ slot: 0, team: 1, race: 't', name: 'raw-name', sbUserId: makeSbUserId(1) }),
     ])
-    const teams = playersToDisplayTeams(layout, computerLabel, new Set([makeSbUserId(1)]))
+    const teams = playersToDisplayTeams(layout, computerLabel, {
+      linkedUserIds: new Set([makeSbUserId(1)]),
+    })
     expect(teams[0][0].name).toBe('raw-name')
     expect(teams[0][0].userId).toBe(makeSbUserId(1))
   })
@@ -208,7 +210,9 @@ describe('playersToDisplayTeams', () => {
     const layout = getReplayDisplayTeams([
       makePlayer({ slot: 0, team: 1, race: 't', name: 'raw-name', sbUserId: makeSbUserId(1) }),
     ])
-    const teams = playersToDisplayTeams(layout, computerLabel, new Set([makeSbUserId(2)]))
+    const teams = playersToDisplayTeams(layout, computerLabel, {
+      linkedUserIds: new Set([makeSbUserId(2)]),
+    })
     expect(teams[0][0].name).toBe('raw-name')
     expect(teams[0][0].userId).toBeUndefined()
   })
@@ -217,9 +221,25 @@ describe('playersToDisplayTeams', () => {
     const layout = getReplayDisplayTeams([
       makePlayer({ slot: 0, team: 1, race: 't', name: 'bnet-name' }),
     ])
-    const teams = playersToDisplayTeams(layout, computerLabel, new Set([makeSbUserId(1)]))
+    const teams = playersToDisplayTeams(layout, computerLabel, {
+      linkedUserIds: new Set([makeSbUserId(1)]),
+    })
     expect(teams[0][0].name).toBe('bnet-name')
     expect(teams[0][0].userId).toBeUndefined()
+  })
+
+  test("gives players the result recorded for their slot, and none when there isn't one", () => {
+    const layout = getReplayDisplayTeams([
+      makePlayer({ slot: 2, team: 1, race: 't', name: 'first' }),
+      makePlayer({ slot: 5, team: 1, race: 'z', name: 'second' }),
+    ])
+    const teams = playersToDisplayTeams(layout, computerLabel, {
+      playerResults: [{ slot: 5, result: 'win' }],
+    })
+    expect(teams.flat().map(p => [p.name, p.result])).toEqual([
+      ['first', undefined],
+      ['second', 'win'],
+    ])
   })
 
   test('always shows the computer label and omits userId for computer players', () => {
@@ -233,7 +253,9 @@ describe('playersToDisplayTeams', () => {
         sbUserId: makeSbUserId(1),
       }),
     ])
-    const teams = playersToDisplayTeams(layout, computerLabel, new Set([makeSbUserId(1)]))
+    const teams = playersToDisplayTeams(layout, computerLabel, {
+      linkedUserIds: new Set([makeSbUserId(1)]),
+    })
     expect(teams[0][0].name).toBe(computerLabel)
     expect(teams[0][0].userId).toBeUndefined()
   })

@@ -42,6 +42,7 @@ import {
   playersToDisplayTeams,
   shouldShowTeamLabels,
 } from './replay-library-helpers'
+import { useWantedReplayResults } from './replay-results'
 
 const ipcRenderer = new TypedIpcRenderer()
 
@@ -76,6 +77,11 @@ const SourceBadgeBnet = styled.div`
 `
 
 const ErrorNote = styled.div`
+  ${bodyMedium};
+  color: var(--theme-on-surface-variant);
+`
+
+const UnknownWinnerNote = styled.div`
   ${bodyMedium};
   color: var(--theme-on-surface-variant);
 `
@@ -299,6 +305,8 @@ export function getAddToPlaylistMenuItems({
 
 export interface ReplayInspectorProps {
   entry: ReplayLibraryEntry | undefined
+  /** When true, hides who won. */
+  spoilerFree: boolean
   /** True when the list is day-grouped, so the panel's top should align with the first row. */
   alignWithFirstRow: boolean
   playlists: ReadonlyArray<ReplayPlaylist>
@@ -322,6 +330,7 @@ export interface ReplayInspectorProps {
 
 export function ReplayInspector({
   entry,
+  spoilerFree,
   alignWithFirstRow,
   playlists,
   changeToken,
@@ -343,6 +352,7 @@ export function ReplayInspector({
   const computerLabel = t('game.playerName.computer', 'Computer')
   const { map, status: mapStatus } = useSbGameMap(entry?.sbGameId)
   const sbGameMissing = useIsSbGameMissing(entry?.sbGameId)
+  useWantedReplayResults(entry, !spoilerFree)
   const game = useAppSelector(s => (entry?.sbGameId ? s.games.byId.get(entry.sbGameId) : undefined))
 
   const entryId = entry?.id
@@ -531,9 +541,17 @@ export function ReplayInspector({
           ) : null}
           <GameSidePanelSection>
             <PlayerTeamsDisplay
-              teams={playersToDisplayTeams(layout!, computerLabel, linkedUserIds)}
+              teams={playersToDisplayTeams(layout!, computerLabel, {
+                linkedUserIds,
+                playerResults: spoilerFree ? undefined : entry.playerResults,
+              })}
               teamLabels={teamLabels}
             />
+            {!spoilerFree && entry.playerResults?.length === 0 && entry.players.length > 1 ? (
+              <UnknownWinnerNote>
+                {t('replays.library.inspector.unknownWinner', 'Winner unknown')}
+              </UnknownWinnerNote>
+            ) : null}
           </GameSidePanelSection>
         </>
       )}

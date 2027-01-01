@@ -12,7 +12,9 @@ import {
   ReplayFileInfo,
 } from '../replay-parser'
 import { ReplayLibraryLogger, ReplayWatcher } from '../replay-watcher'
+import { ResultScheduler } from '../result-scheduler'
 import { FromWorkerMessage, ReplayDbCalls, ReplayDbWorkerData, ToWorkerMessage } from './messages'
+import { WorkerResultReader } from './result-worker-client'
 
 // Owns the SQLite index and the folder watcher, off the main thread. All the synchronous
 // better-sqlite3 work (queries plus the per-file writes a backfill does) and the WASM replay
@@ -23,7 +25,7 @@ if (isMainThread) {
   throw new Error('db-worker should not be run in the main thread')
 }
 
-const { dbPath, watchedFolders } = workerData as ReplayDbWorkerData
+const { dbPath, watchedFolders, resultsPaused } = workerData as ReplayDbWorkerData
 
 function post(message: FromWorkerMessage): void {
   parentPort!.postMessage(message)
@@ -67,9 +69,19 @@ function openReplayDb(path: string): ReplayDb {
 }
 
 const db = openReplayDb(dbPath)
+const resultScheduler = new ResultScheduler(
+  db,
+  new WorkerResultReader(),
+  logger,
+  results => post({ type: 'results', results }),
+  resultsPaused,
+)
 const watcher = new ReplayWatcher(watchedFolders, db, logger, {
   onProgress: progress => post({ type: 'backfillProgress', progress }),
-  onChange: () => post({ type: 'changed' }),
+  onChange: () => {
+    post({ type: 'changed' })
+    resultScheduler.refresh()
+  },
 })
 
 function getStatus(): ReplayLibraryStatus {
@@ -100,6 +112,7 @@ async function indexFile(path: string): Promise<number | undefined> {
 
   const record = await parseReplayFile(fileInfo).catch(() => makeParseErrorRecord(fileInfo))
   db.upsertReplay(record)
+  resultScheduler.refresh()
   return db.getIdByPath(path)
 }
 
@@ -122,6 +135,16 @@ const calls: ReplayDbCalls = {
   findReplayIdByGameId: gameId => db.findReplayIdByGameId(gameId),
   indexFile: path => indexFile(path),
   setWatchedFolders: folders => watcher.setWatchedFolders(folders),
+  prioritizeResults: replayIds => resultScheduler.prioritize(replayIds),
+  setGameResults: games => {
+    const results = db.setGameResults(games)
+    if (results.length > 0) {
+      post({ type: 'results', results })
+    }
+    // The games this didn't cover are now the scheduler's to work out
+    resultScheduler.refresh()
+  },
+  setResultsPaused: paused => resultScheduler.setPaused(paused),
 }
 
 parentPort!.on('message', (message: ToWorkerMessage) => {
@@ -137,4 +160,5 @@ parentPort!.on('message', (message: ToWorkerMessage) => {
 })
 
 watcher.start()
+resultScheduler.refresh()
 post({ type: 'ready' })

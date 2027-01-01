@@ -103,6 +103,31 @@ export async function getGameRecord(
 }
 
 /**
+ * Returns the results of the specified games, leaving out the ones that don't exist. A game's
+ * results are `null` if it has none (yet).
+ */
+export async function getGameResults(
+  gameIds: ReadonlyArray<string>,
+  withClient?: DbClient,
+): Promise<Array<Pick<GameRecord, 'id' | 'results'>>> {
+  const { client, done } = await db(withClient)
+  try {
+    const result = await client.query<Pick<DbGameRecord, 'id' | 'results'>>(sql`
+      SELECT id, results
+      FROM games
+      WHERE id = ANY(${gameIds})
+    `)
+    return result.rows.map(row => ({
+      id: row.id,
+      // Some legacy rows store an empty object instead of an array (see `convertFromDb`)
+      results: Array.isArray(row.results) ? row.results : null,
+    }))
+  } finally {
+    done()
+  }
+}
+
+/**
  * Returns whether a user took part in a game, either as a player (who has a `games_users` row) or
  * as an observer (who is recorded only in the game config's `observers`, never as a row).
  */
