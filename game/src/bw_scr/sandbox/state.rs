@@ -10,8 +10,8 @@
 //! together with what the layout leaves out but the simulation's own records depend on: the unit
 //! and sprite skin maps, which are kept by pool slot outside the pools, ShieldBattery's APM counts,
 //! the upgrades units have of their own ([`super::unit_upgrades`]), which units the map file placed
-//! ([`super::map_units`]), what its workers brought in ([`super::mining`]), and the bytes the replay
-//! recorder has recorded so far. States are taken and put back only between logic steps, where the
+//! ([`super::map_units`]), which of its mineral fields were mined out ([`super::standing`]), what its
+//! workers brought in ([`super::mining`]), and the bytes the replay recorder has recorded so far. States are taken and put back only between logic steps, where the
 //! sandbox carries out everything the player asks for.
 //!
 //! Putting a state back keeps what is the player's rather than the simulation's: where the camera
@@ -32,6 +32,7 @@ use parking_lot::Mutex;
 
 use super::map_units::{self, MapUnits};
 use super::mining::{self, Mining};
+use super::standing::{self, Watched};
 use super::unit_upgrades::{self, UnitUpgrades};
 use crate::app_messages::GameSetupInfo;
 use crate::bw::Bw;
@@ -63,6 +64,7 @@ struct SavedState {
     apm: Option<ApmStats>,
     unit_upgrades: UnitUpgrades,
     map_units: MapUnits,
+    resources: Watched,
     mining: Mining,
     /// The replay recorder's bytes up to where the snapshot's replay cursor points. The cursor
     /// alone is enough to carry on recording from a state a few frames old, whose bytes are still
@@ -81,6 +83,7 @@ impl SavedState {
             + self.apm.as_ref().map_or(0, ApmStats::heap_bytes)
             + self.unit_upgrades.heap_bytes()
             + self.map_units.heap_bytes()
+            + self.resources.heap_bytes()
             + self.mining.heap_bytes()
             + self.recorded_commands.as_ref().map_or(0, |x| x.len())
     }
@@ -201,6 +204,7 @@ impl States {
                 apm: bw.apm_stats(),
                 unit_upgrades: unit_upgrades::all(),
                 map_units: map_units::all(),
+                resources: standing::all(bw),
                 mining: mining::all(),
                 recorded_commands: recorded_commands(bw),
             })
@@ -266,6 +270,7 @@ impl States {
             }
             unit_upgrades::put_back(state.unit_upgrades.clone());
             map_units::put_back(state.map_units.clone());
+            standing::put_back(state.resources.clone());
             mining::put_back(state.mining.clone());
             if let (Some(is_paused), Some(paused)) = (&bw.is_paused, paused) {
                 is_paused.write(paused);

@@ -1525,6 +1525,7 @@ function setupDemoMining(activeGameManager: ActiveGameManager) {
   })
   activeGameManager
     .on('sandboxMining', (gameId, file, request) => demoMining.handle(gameId, file, request))
+    .on('sandboxRestart', gameId => demoMining.willBeReplaced(gameId))
     .on('gameStatus', ({ id, state }) => {
       // A demo can ask before the app is told that it's being played
       if (stringToStatus(state) > GameStatus.Playing || state === 'unknown') {
@@ -1923,7 +1924,11 @@ app.on('ready', () => {
           keepCopy: hash => demoMapCopies.keep(hash),
           watch: (filePath, onChanged) => watchFile(filePath, onChanged, logger),
           onSaved: (gameId, hash, format) =>
-            activeGameManager.sendSandboxMapSaved(gameId, demoMapCopies.getPath(hash, format)),
+            activeGameManager.sendSandboxMapSaved(
+              gameId,
+              demoMapCopies.getPath(hash, format),
+              hash,
+            ),
           logger,
         })
         activeGameManager.on('gameStatus', ({ id, state }) => {

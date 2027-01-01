@@ -5,8 +5,9 @@ import { getErrorStack } from '../../common/errors'
 import {
   MapPoint,
   MeasuredMiningBase,
-  MiningMeasureProgress,
+  MiningBase,
   RaceMining,
+  StandingOnMap,
 } from '../../common/mining-rates'
 import { ALL_ASSIGNED_RACE_CHARS, AssignedRaceChar } from '../../common/races'
 import { MeasureRequest, MiningWorkerData, MiningWorkerMessage } from './worker/messages'
@@ -48,15 +49,65 @@ export interface MiningMeasurerOptions {
   createWorker?: (data: MiningWorkerData) => MiningWorker
 }
 
-export interface MeasureMapOptions {
-  /** The base (by its town hall's place) and race to measure first. */
-  first?: { townHall: MapPoint; race: AssignedRaceChar }
+/** A map file, in the version that has this hash. */
+export interface MinedFile {
+  path: string
+  hash: string
+}
+
+/**
+ * What a running demo was told of its map's bases. It is gone with the demo, other than what was
+ * measured of the map file.
+ */
+export interface KnownToDemo {
+  /** The rates of bases the demo has or had that no map file does, by their keys. */
+  changed: Map<string, MeasuredMiningBase['races']>
+  /** The bases of the versions of the map file the demo had before. */
+  earlier: ReadonlyArray<MeasuredMiningBase>
+}
+
+/** What a running demo makes of its map file. */
+export interface DemoedMap {
+  /** Left out if everything is as the map file has it. */
+  standing?: StandingOnMap
+  known: KnownToDemo
+}
+
+/** How far a measurement is. */
+export interface MeasureProgress {
+  /** Every base, in the engine's order, with all that is known of it. */
+  bases: ReadonlyArray<MeasuredMiningBase>
+  /** Those something was measured of since the progress was last reported. */
+  measured: ReadonlyArray<MeasuredMiningBase>
+  /** How many bases there's nothing left to measure of, and those being measured again. */
+  finishedBases: number
+  /** The next one of the other bases that is measured, and all that are measured again. */
+  measuring: ReadonlyArray<MeasuredMiningBase>
+}
+
+export interface LookUpOptions {
+  demoed?: DemoedMap
   /** Stops the measurement, which then rejects with the signal's reason. */
   signal?: AbortSignal
-  /** Called with each base once all of its races are measured, those measured before first. */
-  onBase?: (base: MeasuredMiningBase) => void
-  /** Called once it's known what there is to measure, and after each `onBase` from then on. */
-  onProgress?: (progress: MiningMeasureProgress) => void
+}
+
+export interface MeasureMapOptions extends LookUpOptions {
+  /**
+   * What to measure of what isn't yet:
+   *
+   * - `everything`: every base for every race, other than those changed in a demo
+   * - `again`: only the bases that had rates before they changed, for those races. One changed in a
+   *   demo counts as having had some if none of the map file's is where it is, but others have some
+   *
+   * Either way, a base changed in a demo is only measured for `race`.
+   */
+  what?: 'everything' | 'again'
+  /** The base to measure before those that weren't measured before, by its town hall's place. */
+  first?: MapPoint
+  /** The race to measure before the others. */
+  race?: AssignedRaceChar
+  /** Called once it's known what there is to measure, and as each base is done. */
+  onProgress?: (progress: MeasureProgress) => void
 }
 
 function startWorker(workerData: MiningWorkerData): MiningWorker {
@@ -78,38 +129,90 @@ export class MiningMeasurer {
   constructor(private readonly options: MiningMeasurerOptions) {}
 
   /**
-   * Measures every base of a melee map file for every race, and returns them in the engine's order.
-   * Maps are measured one at a time, in the order they're asked for.
+   * Measures the bases of a melee map file, and returns them in the engine's order. Maps are
+   * measured one at a time, in the order they're asked for.
    */
-  measure(
-    file: { path: string; hash: string },
-    options: MeasureMapOptions = {},
-  ): Promise<MeasuredMiningBase[]> {
-    return this.enqueue(file, options, true)
+  measure(file: MinedFile, options: MeasureMapOptions = {}): Promise<MeasuredMiningBase[]> {
+    const result = this.last.then(() => {
+      options.signal?.throwIfAborted()
+      return new Measurement(this.options, file, options, true).run()
+    })
+    this.last = result.catch(() => {})
+    return result
   }
 
   /**
    * Returns the bases of a melee map file, in the engine's order, with only what was measured of
-   * them before.
+   * them before. This doesn't wait for anything that is being measured.
    */
-  lookUp(
-    file: { path: string; hash: string },
-    options: Pick<MeasureMapOptions, 'signal'> = {},
-  ): Promise<MeasuredMiningBase[]> {
-    return this.enqueue(file, options, false)
+  async lookUp(file: MinedFile, options: LookUpOptions = {}): Promise<MeasuredMiningBase[]> {
+    options.signal?.throwIfAborted()
+    return new Measurement(this.options, file, options, false).run()
   }
+}
 
-  private enqueue(
-    file: { path: string; hash: string },
-    options: MeasureMapOptions,
-    measuresMissing: boolean,
-  ): Promise<MeasuredMiningBase[]> {
-    const result = this.last.then(() => {
-      options.signal?.throwIfAborted()
-      return new Measurement(this.options, file, options, measuresMissing).run()
-    })
-    this.last = result.catch(() => {})
-    return result
+function isSamePoint(a: MapPoint, b: MapPoint): boolean {
+  return a[0] === b[0] && a[1] === b[1]
+}
+
+/** Whether one of the bases is what became of the other: they share a resource or the town hall. */
+function isSameBase(a: MiningBase, b: MiningBase): boolean {
+  const shares = (x: ReadonlyArray<MapPoint>, y: ReadonlyArray<MapPoint>) =>
+    x.some(p => y.some(q => isSamePoint(p, q)))
+  return (
+    isSamePoint(a.townHall, b.townHall) ||
+    shares(a.minerals, b.minerals) ||
+    shares(a.geysers, b.geysers)
+  )
+}
+
+function hasRates(base: MeasuredMiningBase): boolean {
+  return ALL_ASSIGNED_RACE_CHARS.some(race => !!base.races[race])
+}
+
+/** What there is to measure of a base. */
+interface BasePlan {
+  /** Whether it is measured because it changed, after it had rates. */
+  isAgain: boolean
+  /** The races to measure, the first one first. */
+  races: AssignedRaceChar[]
+  /** Whether there's nothing left to measure of it, besides what is measured again. */
+  isFinished: boolean
+  /** Whether that is so once `races` are measured. */
+  willBeFinished: boolean
+}
+
+function planBase(
+  base: MeasuredMiningBase,
+  fileBases: ReadonlyArray<MeasuredMiningBase>,
+  { what = 'everything', race: firstRace, demoed }: MeasureMapOptions,
+): BasePlan {
+  const missing = ALL_ASSIGNED_RACE_CHARS.filter(race => !base.races[race]).sort(
+    (a, b) => Number(b === firstRace) - Number(a === firstRace),
+  )
+  const earlier = demoed?.known.earlier ?? []
+  const were = (base.isChanged ? [...fileBases, ...earlier] : earlier).filter(b =>
+    isSameBase(b, base),
+  )
+
+  if (base.isChanged) {
+    const isAgain = were.length ? were.some(hasRates) : [...fileBases, ...earlier].some(hasRates)
+    const wanted = missing.filter(race => race === firstRace)
+    const races = isAgain || what === 'everything' ? wanted : []
+    return {
+      isAgain,
+      races,
+      isFinished: isAgain || !wanted.length,
+      willBeFinished: races.length === wanted.length,
+    }
+  }
+  const before = missing.filter(race => were.some(b => b.races[race]))
+  const races = what === 'everything' ? missing : before
+  return {
+    isAgain: before.length > 0,
+    races,
+    isFinished: before.length === missing.length,
+    willBeFinished: races.length === missing.length,
   }
 }
 
@@ -140,16 +243,19 @@ class Measurement {
   private readonly done: Deferred<MeasuredMiningBase[]> = createDeferred()
   private readonly workers = new Set<PoolWorker>()
   private bases: MeasuredMiningBase[] | undefined
+  private plans: BasePlan[] = []
   /** The indices of the bases, in the order to measure them in. */
   private order: number[] = []
   private jobs: MeasureRequest[] = []
   /** How many races of each base are still to be answered. */
   private missing: number[] = []
+  /** The indices of the bases something was measured of since the progress was last reported. */
+  private unreported = new Set<number>()
   private isOver = false
 
   constructor(
     private readonly measurer: MiningMeasurerOptions,
-    private readonly file: { path: string; hash: string },
+    private readonly file: MinedFile,
     private readonly options: MeasureMapOptions,
     private readonly measuresMissing: boolean,
   ) {}
@@ -180,7 +286,12 @@ class Measurement {
   private addWorker(): void {
     const { createWorker = startWorker, dbPath } = this.measurer
     const added: PoolWorker = {
-      worker: createWorker({ ...this.file, dbPath }),
+      worker: createWorker({
+        path: this.file.path,
+        hash: this.file.hash,
+        standing: this.options.demoed?.standing,
+        dbPath,
+      }),
       isReady: false,
     }
     this.workers.add(added)
@@ -228,12 +339,12 @@ class Measurement {
         return
       case 'opened':
         if (!this.measuresMissing) {
-          this.done.resolve(message.bases)
+          this.done.resolve(this.withRatesOfDemo(message.bases))
           return
         }
         worker.isReady = true
         if (!this.bases) {
-          this.plan(message.bases)
+          this.plan(this.withRatesOfDemo(message.bases), message.fileBases)
         }
         break
       case 'measured':
@@ -260,39 +371,32 @@ class Measurement {
     this.assignJobs()
   }
 
-  /** Lists what is missing, in the order to measure it in. */
-  private plan(bases: MeasuredMiningBase[]): void {
-    this.bases = bases
-    const { first } = this.options
-    const order = bases.map((_, i) => i)
-    const firstBase = first
-      ? bases.findIndex(
-          ({ townHall: [x, y] }) => x === first.townHall[0] && y === first.townHall[1],
-        )
-      : -1
-    if (firstBase !== -1) {
-      order.splice(firstBase, 1)
-      order.unshift(firstBase)
-    }
-    this.order = order
-    const races = Array.from(ALL_ASSIGNED_RACE_CHARS)
-    if (first) {
-      races.sort((a, b) => Number(b === first.race) - Number(a === first.race))
-    }
-
-    this.jobs = order.flatMap(base =>
-      races.filter(race => !bases[base].races[race]).map(race => ({ base, race })),
+  private withRatesOfDemo(bases: MeasuredMiningBase[]): MeasuredMiningBase[] {
+    const changed = this.options.demoed?.known.changed
+    return bases.map(base =>
+      base.isChanged ? { ...base, races: changed?.get(base.key) ?? {} } : base,
     )
-    this.missing = bases.map((_, i) => this.jobs.filter(job => job.base === i).length)
+  }
+
+  /** Lists what is missing, in the order to measure it in. */
+  private plan(bases: MeasuredMiningBase[], fileBases: MeasuredMiningBase[]): void {
+    this.bases = bases
+    const plans = bases.map(base => planBase(base, fileBases, this.options))
+    this.plans = plans
+    const { first } = this.options
+    const rank = (base: number) => {
+      if (plans[base].isAgain) {
+        return 0
+      }
+      return first && isSamePoint(bases[base].townHall, first) ? 1 : 2
+    }
+    this.order = bases.map((_, i) => i).sort((a, b) => rank(a) - rank(b))
+    this.jobs = this.order.flatMap(base => plans[base].races.map(race => ({ base, race })))
+    this.missing = plans.map(({ races }) => races.length)
     this.measurer.logger.verbose(
       `Measuring mining at ${this.missing.filter(count => count > 0).length} of ` +
         `${bases.length} bases of ${this.file.hash}`,
     )
-    for (const base of order) {
-      if (this.missing[base] === 0) {
-        this.options.onBase?.(bases[base])
-      }
-    }
     this.reportProgress()
   }
 
@@ -301,11 +405,15 @@ class Measurement {
     worker.job = undefined
     const bases = this.bases!
     if (rates) {
-      bases[base] = { ...bases[base], races: { ...bases[base].races, [race]: rates } }
+      const { key, races, isChanged } = bases[base]
+      bases[base] = { ...bases[base], races: { ...races, [race]: rates } }
+      if (isChanged) {
+        this.options.demoed?.known.changed.set(key, bases[base].races)
+      }
+      this.unreported.add(base)
     }
     this.missing[base] -= 1
     if (this.missing[base] === 0) {
-      this.options.onBase?.(bases[base])
       this.reportProgress()
     }
   }
@@ -337,11 +445,19 @@ class Measurement {
 
   private reportProgress(): void {
     const bases = this.bases!
-    const current = this.order.find(base => this.missing[base] > 0)
+    const unfinished = this.order.filter(base => this.missing[base] > 0)
+    const next = unfinished.find(base => !this.plans[base].isAgain)
+    const measuring = unfinished.filter(base => base === next || this.plans[base].isAgain)
+    const finished = this.plans.filter(
+      (plan, base) => plan.isFinished || (plan.willBeFinished && this.missing[base] === 0),
+    )
+    const measured = Array.from(this.unreported, base => bases[base])
+    this.unreported.clear()
     this.options.onProgress?.({
-      finishedBases: this.missing.filter(count => count === 0).length,
-      totalBases: bases.length,
-      current: current !== undefined ? bases[current] : undefined,
+      bases: [...bases],
+      measured,
+      finishedBases: finished.length,
+      measuring: measuring.map(base => bases[base]),
     })
   }
 }

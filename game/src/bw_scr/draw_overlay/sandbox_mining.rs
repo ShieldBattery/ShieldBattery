@@ -385,27 +385,28 @@ mod tests {
             town_hall: HALL,
             minerals: vec![TOP, BOTTOM],
             races: races.into_iter().filter(|_| is_measured).collect(),
+            is_changed: false,
         }
     }
 
-    /// What is known with `base` told of, while `current` is being measured.
-    fn told(base: MiningBase, current: Option<MiningBase>) -> BestRates {
-        let mut best = BestRates::NONE;
-        best.take_in(SandboxMiningUpdate {
-            state: match current {
-                Some(_) => MiningMeasureState::Measuring,
-                None => MiningMeasureState::Incomplete,
+    /// What is known with `base` told of, and whether it is being measured.
+    fn told(base: MiningBase, is_measuring: bool) -> BestRates {
+        BestRates::told(SandboxMiningUpdate {
+            request: 0,
+            state: match is_measuring {
+                true => MiningMeasureState::Measuring,
+                false => MiningMeasureState::Incomplete,
             },
             finished_bases: 0,
             total_bases: 1,
-            current,
+            measuring: is_measuring.then_some(base.town_hall).into_iter().collect(),
             bases: vec![base],
-        });
-        best
+            are_all_bases: true,
+        })
     }
 
     fn view(scene: &Scene) -> MiningView {
-        scene.view(&told(base(true), None), |_| true)
+        scene.view(&told(base(true), false), |_| true)
     }
 
     fn rates(view: &MiningView) -> Vec<FieldRate> {
@@ -481,7 +482,7 @@ mod tests {
     fn a_base_being_measured_says_so_on_its_mineral_fields() {
         let mut scene = scene();
         scene.fields[1] = mined(BOTTOM, 64.0, AssignedRace::Terran);
-        let best = told(base(false), Some(base(false)));
+        let best = told(base(false), true);
         let view = scene.view(&best, |_| true);
         assert_eq!(rates(&view), [FieldRate::Pending, live(64, None)]);
         assert!(view.bases.is_empty());
@@ -491,7 +492,7 @@ mod tests {
         };
         assert_eq!(view.measure, Some(running));
 
-        let view = scene.view(&told(base(false), None), |_| true);
+        let view = scene.view(&told(base(false), false), |_| true);
         assert_eq!(rates(&view), [live(64, None)]);
         assert_eq!(view.measure, Some(MeasureView::Offered));
     }
@@ -509,7 +510,7 @@ mod tests {
             is_seen: false,
             ..mined(GEYSER, 102.0, AssignedRace::Terran)
         };
-        let view = scene.view(&told(base(true), None), |_| false);
+        let view = scene.view(&told(base(true), false), |_| false);
         assert_eq!(rates(&view), [ahead_of(57, Some(65)), GAS_AHEAD]);
         assert!(view.bases.is_empty());
     }
@@ -588,7 +589,7 @@ mod tests {
         }
         scene.selected = Some(TOP);
         assert_eq!(
-            scene.view(&told(base(false), None), |_| true).best_spots,
+            scene.view(&told(base(false), false), |_| true).best_spots,
             None
         );
     }

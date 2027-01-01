@@ -31,6 +31,7 @@ use super::carry_over::Filed;
 use super::map_file::{PlacedUnit, UnitChanges};
 use super::unit_upgrades::UnitKey;
 use super::{energy, erase, is_dying_or_erased, percent_of, show_to_who_sees_it};
+use crate::app_messages::PlacedAt;
 use crate::bw::Bw;
 use crate::bw::unit::Unit;
 use crate::bw_scr::BwScr;
@@ -143,6 +144,16 @@ pub(super) unsafe fn placed(bw: &BwScr) -> Vec<(Placed, Option<Unit>)> {
             };
             (placed, unit)
         })
+        .collect()
+}
+
+/// The mineral fields and geysers the map file has, where the game puts them.
+pub(super) fn filed_resources() -> Vec<PlacedAt> {
+    let current = CURRENT.lock();
+    let noted = current.units.noted.iter();
+    noted
+        .filter(|x| UnitId(x.unit_id).is_resource_container())
+        .map(|x| (x.unit_id, x.x.max(0) as u16, x.y.max(0) as u16))
         .collect()
 }
 

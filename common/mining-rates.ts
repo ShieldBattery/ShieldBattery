@@ -47,30 +47,57 @@ export interface MiningBase {
 }
 
 export interface MeasuredMiningBase extends MiningBase {
-  /** A race is missing if the base couldn't be measured for it. */
+  /** A race is missing if the base wasn't or couldn't be measured for it. */
   races: Readonly<Partial<Record<AssignedRaceChar, RaceMining>>>
+  /** Whether it was made or changed in a running demo, so that the map file has no such base. */
+  isChanged?: boolean
 }
 
-export interface MiningMeasureProgress {
-  finishedBases: number
-  totalBases: number
-  /** The base being measured, the first of them if there are several. */
-  current: MiningBase | undefined
+/** A unit on a map, by its type and where its center is. */
+export type PlacedUnit = readonly [unitType: number, x: number, y: number]
+
+/**
+ * What a running demo has on its map besides units that move: mineral fields, geysers (one with a
+ * gas building on it too) and buildings, whoever owns them.
+ */
+export interface StandingOnMap {
+  /** What the map file places that isn't there. */
+  gone: ReadonlyArray<PlacedUnit>
+  /** What is there that the map file doesn't place, besides town halls. */
+  added: ReadonlyArray<PlacedUnit>
+  townHalls: ReadonlyArray<PlacedUnit>
 }
 
-/** What a running demo wants to know of how its map mines. */
-export type DemoMiningRequest =
-  /** The rates that were measured before. */
-  | { want: 'saved' }
-  /** Every rate, measuring those that are missing, from the base and race in `first` on. */
-  | { want: 'measured'; first?: { townHall: MapPoint; race: AssignedRaceChar } }
-  /** No more than was measured so far. */
-  | { want: 'nothing' }
+/** What a running demo wants to know of how its map mines, in place of what it wanted before. */
+export interface DemoMiningRequest {
+  /** What the updates about this request will have as their `request`. */
+  id: number
+  /** The path of the copy of its map file the demo has on, which a save of the file changes. */
+  mapPath: string
+  /**
+   * - `saved`: the rates that were measured before, and again those of bases that had some before
+   *   they changed
+   * - `measured`: every rate, measuring those that are missing
+   * - `nothing`: no more than was measured so far
+   */
+  want: 'saved' | 'measured' | 'nothing'
+  /** The base to measure before the others, by the place of its town hall. */
+  first?: MapPoint
+  /**
+   * The race the demo shows rates for. It is measured before the others, and is the only one a base
+   * that was changed in the demo is measured for.
+   */
+  race?: AssignedRaceChar
+  /** What stands on the map. Left out, it is as its file has it. */
+  standing?: StandingOnMap
+}
 
 /** What a running demo is told of how its map mines. */
 export interface DemoMiningUpdate {
+  /** The `id` of the request this is about. */
+  request: number
   /**
-   * - `incomplete`: some bases aren't measured, and nothing is measuring them
+   * - `incomplete`: some bases were never measured, and aren't being measured
    * - `measuring`: the bases that aren't measured yet are being measured
    * - `complete`: there's nothing left to measure
    * - `failed`: what isn't measured yet can't be
@@ -78,8 +105,14 @@ export interface DemoMiningUpdate {
   state: 'incomplete' | 'measuring' | 'complete' | 'failed'
   finishedBases: number
   totalBases: number
-  /** The base being measured. */
-  current?: MiningBase
+  /**
+   * The places of the town halls of the bases being measured: the next one of those never measured,
+   * and all that are measured again because they changed. Those can be there in any state but
+   * `failed`, and count as finished.
+   */
+  measuring: ReadonlyArray<MapPoint>
   /** The bases with something the demo wasn't told before. */
   bases: ReadonlyArray<MeasuredMiningBase>
+  /** Whether `bases` are all there are, in place of any the demo was told of before. */
+  areAllBases: boolean
 }

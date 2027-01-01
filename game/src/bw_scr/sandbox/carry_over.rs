@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use bw_dat::{Unit, UnitId, unit};
 
 use super::unit_upgrades::UnitKey;
-use super::{conditions, is_dying_or_erased, mode};
+use super::{conditions, is_dying_or_erased, mode, standing};
 use crate::bw::Bw;
 use crate::bw_scr::BwScr;
 use crate::game_thread;
@@ -79,7 +79,8 @@ pub(super) unsafe fn go_on(bw: &'static BwScr, step: &mut impl FnMut() -> usize)
     if DONE.swap(true, Ordering::Relaxed) || !is_possible(bw) || bw.game().is_null() {
         return None;
     }
-    let position = conditions::carried_over()?.position.as_ref()?;
+    let carried_over = conditions::carried_over()?;
+    let position = carried_over.position.as_ref()?;
     unsafe {
         let started = std::time::Instant::now();
         RUNNING.store(true, Ordering::Relaxed);
@@ -95,6 +96,7 @@ pub(super) unsafe fn go_on(bw: &'static BwScr, step: &mut impl FnMut() -> usize)
         computers.release();
         computers.hand_over(&theirs);
         RUNNING.store(false, Ordering::Relaxed);
+        standing::go_on_from(bw, &carried_over.mined_out);
         mode::go_on_from(bw, position);
         debug!(
             "Sandbox: went on from the position of the game before in {} ms",

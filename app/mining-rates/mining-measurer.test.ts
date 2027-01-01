@@ -1,8 +1,10 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { MeasuredMiningBase, MiningMeasureProgress, RaceMining } from '../../common/mining-rates'
+import { MeasuredMiningBase, RaceMining } from '../../common/mining-rates'
 import {
+  KnownToDemo,
   MeasureMapOptions,
+  MeasureProgress,
   MinedFileUnavailableError,
   MiningMeasurer,
   NotMeleeMapError,
@@ -46,14 +48,18 @@ function base(n: number, races: MeasuredMiningBase['races'] = {}): MeasuredMinin
   return { key: `base${n}`, townHall: [n * 100, 50], minerals: [], geysers: [], races }
 }
 
+/** A base that is at the place of `base(n)`, but that no map file has. */
+function changedBase(n: number, key: string): MeasuredMiningBase {
+  return { ...base(n), key, isChanged: true }
+}
+
 describe('app/mining-rates/mining-measurer/MiningMeasurer', () => {
   let workers: FakeWorker[]
   /** The jobs no worker has answered yet, in the order they were given. */
   let given: GivenJob[]
   let isGameRunning: boolean
   let warnings: string[]
-  let finished: string[]
-  let progress: MiningMeasureProgress[]
+  let progress: MeasureProgress[]
   let measurer: MiningMeasurer
 
   beforeEach(() => {
@@ -62,7 +68,6 @@ describe('app/mining-rates/mining-measurer/MiningMeasurer', () => {
     given = []
     isGameRunning = false
     warnings = []
-    finished = []
     progress = []
     measurer = new MiningMeasurer({
       dbPath: 'C:\\data\\mining-rates.sqlite',
@@ -83,7 +88,6 @@ describe('app/mining-rates/mining-measurer/MiningMeasurer', () => {
 
   async function measure(options: MeasureMapOptions = {}) {
     const result = measurer.measure(FILE, {
-      onBase: measured => finished.push(measured.key),
       onProgress: p => progress.push(p),
       ...options,
     })
@@ -97,11 +101,18 @@ describe('app/mining-rates/mining-measurer/MiningMeasurer', () => {
     return workers.filter(w => !w.isEnded)
   }
 
-  function open(bases: MeasuredMiningBase[]) {
+  function open(bases: MeasuredMiningBase[], fileBases = bases) {
     // Opening the first starts the others
     for (let i = 0; i < workers.length; i++) {
-      workers[i].send({ type: 'opened', bases })
+      if (!workers[i].isEnded) {
+        workers[i].send({ type: 'opened', bases, fileBases })
+      }
     }
+  }
+
+  /** The keys of the bases that are finished, in the order that was reported in. */
+  function measuredKeys() {
+    return progress.flatMap(p => p.measured.map(b => b.key))
   }
 
   /** Answers every job there is, the one given first each time, and returns them in that order. */
@@ -127,7 +138,9 @@ describe('app/mining-rates/mining-measurer/MiningMeasurer', () => {
 
   test('measures every race at every base', async () => {
     const { result } = await measure()
-    expect(workers.map(w => w.data)).toEqual([{ ...FILE, dbPath: 'C:\\data\\mining-rates.sqlite' }])
+    expect(workers.map(w => w.data)).toEqual([
+      { ...FILE, standing: undefined, dbPath: 'C:\\data\\mining-rates.sqlite' },
+    ])
 
     open([base(0), base(1)])
     expect(workers).toHaveLength(4)
@@ -135,28 +148,28 @@ describe('app/mining-rates/mining-measurer/MiningMeasurer', () => {
 
     const races = { p: RATES, t: RATES, z: RATES }
     await expect(result).resolves.toEqual([base(0, races), base(1, races)])
-    expect(finished).toEqual(['base0', 'base1'])
+    expect(measuredKeys()).toEqual(['base0', 'base1'])
     expect(running()).toEqual([])
-    expect(progress.map(p => [p.finishedBases, p.totalBases, p.current?.key])).toEqual([
-      [0, 2, 'base0'],
-      [1, 2, 'base1'],
-      [2, 2, undefined],
+    expect(progress.map(p => [p.finishedBases, p.measuring.map(b => b.key)])).toEqual([
+      [0, ['base0']],
+      [1, ['base1']],
+      [2, []],
     ])
   })
 
   test('starts with the base and race asked for', async () => {
     isGameRunning = true
-    await measure({ first: { townHall: [200, 50], race: 'z' } })
+    await measure({ first: [200, 50], race: 'z' })
     open([base(0), base(1), base(2)])
     expect(answerAll()).toEqual(['2z', '2p', '2t', '0z', '0p', '0t', '1z', '1p', '1t'])
-    expect(finished).toEqual(['base2', 'base0', 'base1'])
+    expect(measuredKeys()).toEqual(['base2', 'base0', 'base1'])
   })
 
   test('only measures what is missing', async () => {
     const races = { p: RATES, t: RATES, z: RATES }
     const { result } = await measure()
     open([base(0, races), base(1, { p: RATES, z: RATES })])
-    expect(finished).toEqual(['base0'])
+    expect(progress.at(-1)?.finishedBases).toBe(1)
     expect(answerAll()).toEqual(['1t'])
     await expect(result).resolves.toEqual([base(0, races), base(1, races)])
     // One is enough for one job
@@ -218,6 +231,122 @@ describe('app/mining-rates/mining-measurer/MiningMeasurer', () => {
     expect(workers).toHaveLength(2)
   })
 
+  test('looks something up while a map is measured', async () => {
+    await measure()
+    const result = measurer.lookUp(FILE)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(workers).toHaveLength(2)
+    workers[1].send({ type: 'opened', bases: [base(0)], fileBases: [base(0)] })
+    await expect(result).resolves.toEqual([base(0)])
+  })
+
+  describe('in a demo', () => {
+    const ALL = { p: RATES, t: RATES, z: RATES }
+    let known: KnownToDemo
+
+    beforeEach(() => {
+      known = { changed: new Map(), earlier: [] }
+    })
+
+    async function measureAgain(options: MeasureMapOptions = {}) {
+      return measure({ what: 'again', race: 't', demoed: { known }, ...options })
+    }
+
+    test('hands on what stands on the map', async () => {
+      const standing = { gone: [[176, 64, 80]], added: [], townHalls: [] } as const
+      await measureAgain({ demoed: { known, standing } })
+      expect(workers[0].data.standing).toEqual(standing)
+    })
+
+    test('only measures a changed base again, for the race that is shown', async () => {
+      const { result } = await measureAgain()
+      const fileBases = [base(0), base(1, ALL), base(2, { p: RATES })]
+      const changed = changedBase(1, 'changed')
+      open([base(0), changed, base(2, { p: RATES })], fileBases)
+      expect(progress.map(p => [p.finishedBases, p.measuring])).toEqual([[1, [changed]]])
+      expect(answerAll()).toEqual(['1t'])
+      await expect(result).resolves.toEqual([
+        base(0),
+        { ...changed, races: { t: RATES } },
+        base(2, { p: RATES }),
+      ])
+      expect(progress.at(-1)).toMatchObject({ finishedBases: 1, measuring: [] })
+    })
+
+    test('has what it measured of a changed base before', async () => {
+      const fileBases = [base(0, ALL)]
+      const { result } = await measureAgain()
+      open([changedBase(0, 'changed')], fileBases)
+      answerAll()
+      await result
+
+      const { result: again } = await measureAgain()
+      open([changedBase(0, 'changed')], fileBases)
+      expect(given).toEqual([])
+      await expect(again).resolves.toEqual([{ ...changedBase(0, 'changed'), races: { t: RATES } }])
+
+      // For another race it has yet to be measured
+      await measureAgain({ race: 'z' })
+      open([changedBase(0, 'changed')], fileBases)
+      expect(answerAll()).toEqual(['0z'])
+    })
+
+    test('leaves a changed base that was never measured until everything is', async () => {
+      const fileBases = [base(0), base(1, ALL)]
+      const { result } = await measureAgain()
+      open([changedBase(0, 'changed'), base(1, ALL)], fileBases)
+      await result
+      expect(progress).toMatchObject([{ finishedBases: 1, measuring: [] }])
+
+      await measure({ race: 't', demoed: { known } })
+      open([changedBase(0, 'changed'), base(1, ALL)], fileBases)
+      expect(progress.at(-1)).toMatchObject({ finishedBases: 1, measuring: [{ key: 'changed' }] })
+      expect(answerAll()).toEqual(['0t'])
+      expect(progress.at(-1)).toMatchObject({ finishedBases: 2, measuring: [] })
+    })
+
+    test('measures a base where the map has none once others have rates', async () => {
+      const { result } = await measureAgain()
+      open([base(0), changedBase(5, 'new')], [base(0)])
+      await result
+      expect(given).toEqual([])
+
+      await measureAgain()
+      open([base(0, { z: RATES }), changedBase(5, 'new')], [base(0, { z: RATES })])
+      expect(answerAll()).toEqual(['1t'])
+    })
+
+    test('measures changed bases before the others', async () => {
+      isGameRunning = true
+      const fileBases = [base(0), base(1), base(2, ALL)]
+      await measure({ first: [100, 50], race: 't', demoed: { known } })
+      open([base(0), base(1), changedBase(2, 'changed')], fileBases)
+      expect(progress[0].measuring.map(b => b.key)).toEqual(['changed', 'base1'])
+      expect(progress[0].finishedBases).toBe(1)
+      expect(answerAll()).toEqual(['2t', '1t', '1p', '1z', '0t', '0p', '0z'])
+    })
+
+    test('measures what a save of the map file changed for the races it had', async () => {
+      known.earlier = [base(0, { t: RATES, z: RATES }), base(1)]
+      const saved = { ...base(0), key: 'saved' }
+      const { result } = await measureAgain({ race: 'z' })
+      open([saved, base(1)])
+      expect(progress[0].measuring).toEqual([saved])
+      expect(answerAll()).toEqual(['0z', '0t'])
+      await result
+      // It's the file's, which keeps it
+      expect(known.changed.size).toBe(0)
+      expect(progress.at(-1)?.finishedBases).toBe(0)
+    })
+
+    test('counts a saved base as finished if it had every rate', async () => {
+      known.earlier = [base(0, ALL)]
+      await measure({ demoed: { known } })
+      open([{ ...base(0), key: 'saved' }, base(1, ALL)])
+      expect(progress[0]).toMatchObject({ finishedBases: 2, measuring: [{ key: 'saved' }] })
+    })
+  })
+
   test('goes on without a race that a base cannot be measured for', async () => {
     isGameRunning = true
     const { result } = await measure()
@@ -226,7 +355,7 @@ describe('app/mining-rates/mining-measurer/MiningMeasurer', () => {
     answerAll()
     const [measured] = await result
     expect(Object.keys(measured.races).sort()).toEqual(['t', 'z'])
-    expect(finished).toEqual(['base0'])
+    expect(progress.at(-1)?.finishedBases).toBe(1)
     expect(warnings).toHaveLength(1)
   })
 

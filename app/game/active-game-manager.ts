@@ -52,6 +52,7 @@ import { gameLogBaseName } from '../log-paths'
 import log from '../logger'
 import { DemoMapCopies } from '../map-library/demo-map-copies'
 import { DemoedMapFile } from '../map-library/demo-map-follower'
+import { DemoedFile } from '../mining-rates/demo-mining'
 import { applyLaunchOverridesToSettings, startsInSd } from '../scr-launch-overrides'
 import { LocalSettingsManager, ScrSettingsManager } from '../settings'
 import { isRunningUnderWine } from '../wine'
@@ -121,6 +122,8 @@ interface ActiveGameInfo {
    */
   battleNetFailure?: BattleNetLaunchFailure
   config?: GameLaunchConfig
+  /** The hashes of the saved versions of its map file a sandbox game was told of, by their paths. */
+  savedMaps?: ReadonlyMap<string, string>
   /**
    * The per-session netcode v2 keypair for this game, selected from the manager's key ring once the
    * server's handoff ({@link ActiveGameManager.setNetcodeV2Setup}) names which public key it embedded
@@ -262,7 +265,7 @@ export type ActiveGameManagerEvents = {
   /** A sandbox game asks to be started again on its map file at `mapPath`, which has changed. */
   sandboxRestart: [gameId: string, mapPath: string, request: SandboxRestartRequest]
   /** A sandbox game asks how the map file it's played on mines. */
-  sandboxMining: [gameId: string, file: { path: string; hash: string }, request: DemoMiningRequest]
+  sandboxMining: [gameId: string, file: DemoedFile, request: DemoMiningRequest]
 }
 
 @singleton()
@@ -1280,8 +1283,15 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     return { path: id, hash, format: mapData.format }
   }
 
-  /** Tells a sandbox game that the map file it's played on was saved, and copied to `mapPath`. */
-  sendSandboxMapSaved(gameId: string, mapPath: string) {
+  /**
+   * Tells a sandbox game that the map file it's played on was saved, and that version of it copied
+   * to `mapPath`.
+   */
+  sendSandboxMapSaved(gameId: string, mapPath: string, hash: string) {
+    const game = this.gameFor(gameId)
+    if (game) {
+      game.savedMaps = new Map(game.savedMaps).set(mapPath, hash)
+    }
     this.emit('gameCommand', gameId, 'sandboxMapSaved', { mapPath })
   }
 
@@ -1293,11 +1303,20 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
   }
 
   handleSandboxMining(gameId: string, request: DemoMiningRequest) {
-    const setup = this.gameFor(gameId)?.config?.setup
+    const game = this.gameFor(gameId)
+    const setup = game?.config?.setup
     if (!setup?.isSandbox || !setup.mapPath || isReplayMapInfo(setup.map)) {
       return
     }
-    this.emit('sandboxMining', gameId, { path: setup.mapPath, hash: setup.map.hash }, request)
+    // The game only has copies it was told of
+    const { mapPath } = request
+    const hash = mapPath === setup.mapPath ? setup.map.hash : game?.savedMaps?.get(mapPath)
+    if (hash === undefined) {
+      log.error(`Game ${gameId} asked for the mining rates of a map file it isn't played on`)
+      return
+    }
+    const source = this.getLocalMapFile(gameId)?.path
+    this.emit('sandboxMining', gameId, { path: mapPath, hash, source }, request)
   }
 
   /** Tells a sandbox game how the map it's played on mines. */

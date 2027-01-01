@@ -631,6 +631,9 @@ pub struct CarriedOver {
     /// Whether what the map's bases can give at best is to be measured where it isn't known.
     #[serde(default)]
     pub measure_mining: bool,
+    /// The mineral fields of the map file that were mined out.
+    #[serde(default)]
+    pub mined_out: Vec<PlacedAt>,
     /// What is on the map and what the players have, for the new game to go on from. Left out where
     /// it is to start from how the map does.
     pub position: Option<Box<Position>>,
@@ -648,48 +651,78 @@ pub struct SandboxMapSaved {
 /// Payload of `/game/sandboxMining`: what a sandbox game wants to know of how its map mines, in place
 /// of what it wanted before.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(tag = "want", rename_all = "camelCase")]
-pub enum SandboxMiningRequest {
-    /// The rates that were measured before.
-    Saved,
-    /// Every rate, measuring those that are missing.
-    Measured {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        first: Option<MeasureFirst>,
-    },
-    /// No more than was measured so far.
-    Nothing,
+#[serde(rename_all = "camelCase")]
+pub struct SandboxMiningRequest {
+    /// What the updates about this have as their [`SandboxMiningUpdate::request`].
+    pub id: u32,
+    /// The path of the copy of the map file the game has on: [`GameSetupInfo::map_path`], or one it
+    /// was told of since ([`SandboxMapSaved`]).
+    pub map_path: String,
+    pub want: WantedMining,
+    /// The base to measure before the others, by its [`MiningBase::town_hall`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first: Option<MapPoint>,
+    /// The race the rates are shown for. It is measured before the others, and is the only one a
+    /// base that was changed in the game is measured for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub race: Option<AssignedRace>,
+    pub standing: StandingOnMap,
 }
 
-/// What to measure before anything else.
-#[derive(Copy, Clone, Debug, PartialEq, Serialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MeasureFirst {
-    /// The base, by its [`MiningBase::town_hall`].
-    pub town_hall: MapPoint,
-    pub race: AssignedRace,
+pub enum WantedMining {
+    /// The rates that were measured before, and again those of bases that had some before they
+    /// changed.
+    Saved,
+    /// Every rate, measuring those that are missing.
+    Measured,
+    /// No more than was measured so far.
+    Nothing,
 }
 
 /// A place on the map, in pixels from its left and top edge.
 pub type MapPoint = [i32; 2];
 
+/// A unit on the map: its type, and the map pixel its center is at.
+pub type PlacedAt = (u16, u16, u16);
+
+/// What the game has on its map besides units that move, each list sorted. A geyser with a gas
+/// building on it is a geyser.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StandingOnMap {
+    /// The mineral fields and geysers of the map file that aren't there.
+    pub gone: Vec<PlacedAt>,
+    /// The mineral fields, geysers and buildings that are and that the file doesn't have, besides
+    /// town halls.
+    pub added: Vec<PlacedAt>,
+    pub town_halls: Vec<PlacedAt>,
+}
+
 /// Tells a sandbox game how its map mines.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SandboxMiningUpdate {
+    /// The [`SandboxMiningRequest::id`] this is about.
+    pub request: u32,
     pub state: MiningMeasureState,
+    /// How many bases are measured, or are only being measured again.
     pub finished_bases: u32,
     pub total_bases: u32,
-    /// The base being measured.
-    pub current: Option<MiningBase>,
+    /// The [`MiningBase::town_hall`]s of the bases being measured: the next one of those that never
+    /// were, and, in any state but [`MiningMeasureState::Failed`], all that changed since they were.
+    pub measuring: Vec<MapPoint>,
     /// The bases with something the game wasn't told before.
     pub bases: Vec<MiningBase>,
+    /// Whether `bases` are all there are, in place of those the game was told of before.
+    pub are_all_bases: bool,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MiningMeasureState {
-    /// Some bases aren't measured, and nothing is measuring them.
+    /// Some bases never were measured, and nothing is measuring them.
     Incomplete,
     /// The bases that aren't measured yet are being measured.
     Measuring,
@@ -709,6 +742,9 @@ pub struct MiningBase {
     pub minerals: Vec<MapPoint>,
     #[serde(default)]
     pub races: HashMap<AssignedRace, RaceMining>,
+    /// Whether it was made or changed in the game, so that the map file has no such base.
+    #[serde(default)]
+    pub is_changed: bool,
 }
 
 /// How a base mines for one race.
@@ -1227,6 +1263,7 @@ mod tests {
                 "colors": [[0, 3], [1, 12]],
                 "mining": true,
                 "measureMining": true,
+                "minedOut": [[176, 3984, 100]],
             },
         }))
         .expect("valid sandbox options");
@@ -1256,6 +1293,7 @@ mod tests {
                 colors: vec![(0, 3), (1, 12)],
                 mining: true,
                 measure_mining: true,
+                mined_out: vec![(176, 3984, 100)],
                 position: None,
             })
         );
@@ -1264,27 +1302,46 @@ mod tests {
     #[test]
     fn sandbox_mining_requests_say_what_is_wanted() {
         let json = |request| serde_json::to_value(request).expect("serializable");
+        let request = SandboxMiningRequest {
+            id: 2,
+            map_path: "map.scx".into(),
+            want: WantedMining::Saved,
+            first: None,
+            race: None,
+            standing: StandingOnMap::default(),
+        };
         assert_eq!(
-            json(SandboxMiningRequest::Saved),
-            serde_json::json!({ "want": "saved" })
-        );
-        assert_eq!(
-            json(SandboxMiningRequest::Nothing),
-            serde_json::json!({ "want": "nothing" })
-        );
-        assert_eq!(
-            json(SandboxMiningRequest::Measured { first: None }),
-            serde_json::json!({ "want": "measured" })
-        );
-        let first = Some(MeasureFirst {
-            town_hall: [3808, 208],
-            race: AssignedRace::Terran,
-        });
-        assert_eq!(
-            json(SandboxMiningRequest::Measured { first }),
+            json(request.clone()),
             serde_json::json!({
+                "id": 2,
+                "mapPath": "map.scx",
+                "want": "saved",
+                "standing": { "gone": [], "added": [], "townHalls": [] },
+            })
+        );
+        assert_eq!(
+            json(SandboxMiningRequest {
+                want: WantedMining::Measured,
+                first: Some([3808, 208]),
+                race: Some(AssignedRace::Terran),
+                standing: StandingOnMap {
+                    gone: vec![(176, 3984, 100)],
+                    added: vec![(176, 3952, 100), (109, 3888, 176)],
+                    town_halls: vec![(106, 3808, 208)],
+                },
+                ..request
+            }),
+            serde_json::json!({
+                "id": 2,
+                "mapPath": "map.scx",
                 "want": "measured",
-                "first": { "townHall": [3808, 208], "race": "t" },
+                "first": [3808, 208],
+                "race": "t",
+                "standing": {
+                    "gone": [[176, 3984, 100]],
+                    "added": [[176, 3952, 100], [109, 3888, 176]],
+                    "townHalls": [[106, 3808, 208]],
+                },
             })
         );
     }
@@ -1292,21 +1349,18 @@ mod tests {
     #[test]
     fn sandbox_mining_updates_read_every_field() {
         let update: SandboxMiningUpdate = serde_json::from_value(serde_json::json!({
+            "request": 4,
             "state": "measuring",
             "finishedBases": 1,
             "totalBases": 13,
-            "current": {
-                "key": "b",
-                "townHall": [288, 208],
-                "minerals": [[96, 100]],
-                "geysers": [],
-                "races": {},
-            },
+            "measuring": [[288, 208]],
+            "areAllBases": false,
             "bases": [{
                 "key": "a",
                 "townHall": [3808, 208],
                 "minerals": [[3984, 100], [3984, 132]],
                 "geysers": [[3808, 80]],
+                "isChanged": true,
                 "races": {
                     "t": {
                         "patches": [
@@ -1326,8 +1380,11 @@ mod tests {
         .expect("valid update");
         assert_eq!(update.state, MiningMeasureState::Measuring);
         assert_eq!((update.finished_bases, update.total_bases), (1, 13));
-        assert_eq!(update.current.map(|x| x.town_hall), Some([288, 208]));
+        assert_eq!(update.request, 4);
+        assert_eq!(update.measuring, [[288, 208]]);
+        assert!(!update.are_all_bases);
         let base = &update.bases[0];
+        assert!(base.is_changed);
         assert_eq!(base.minerals, [[3984, 100], [3984, 132]]);
         let terran = &base.races[&AssignedRace::Terran];
         let rate = terran.patches[0].rate.as_ref().expect("a rate");
@@ -1335,15 +1392,6 @@ mod tests {
         assert_eq!(rate.spots, [[3888, 176]]);
         assert_eq!(terran.patches[1].rate, None);
         assert_eq!(terran.geysers[0].four_workers, 307.0);
-
-        let done: SandboxMiningUpdate = serde_json::from_value(serde_json::json!({
-            "state": "complete",
-            "finishedBases": 13,
-            "totalBases": 13,
-            "bases": [],
-        }))
-        .expect("valid update");
-        assert_eq!(done.current, None);
     }
 
     #[test]

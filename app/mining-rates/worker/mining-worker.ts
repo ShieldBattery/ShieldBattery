@@ -4,7 +4,13 @@ import { readFileSync, rmSync } from 'node:fs'
 import { isMainThread, parentPort, workerData } from 'node:worker_threads'
 import { getErrorStack } from '../../../common/errors'
 import { LocalMapKind } from '../../../common/map-library'
-import { MapPoint, MeasuredMiningBase, PatchRate, RaceMining } from '../../../common/mining-rates'
+import {
+  MapPoint,
+  MeasuredMiningBase,
+  PatchRate,
+  PlacedUnit,
+  RaceMining,
+} from '../../../common/mining-rates'
 import { AssignedRaceChar } from '../../../common/races'
 import { hashMapBytes, readMapSummary, toLocalMapInfo } from '../../map-library/map-summary'
 import { MiningRatesDb } from '../mining-rates-db'
@@ -18,7 +24,7 @@ if (isMainThread) {
   throw new Error('mining-worker should not be run in the main thread')
 }
 
-const { path, hash, dbPath } = workerData as MiningWorkerData
+const { path, hash, standing, dbPath } = workerData as MiningWorkerData
 
 const BROODLING_RACES: Readonly<Record<AssignedRaceChar, string>> = {
   t: 'terran',
@@ -73,6 +79,25 @@ function openDb(): MiningRatesDb | undefined {
   }
 }
 
+/** What a survey finds the bases of. */
+interface SurveyedBases {
+  survey: MapSurvey
+  bases: BroodlingBase[]
+  keys: string[]
+}
+
+function findBases(survey: MapSurvey): SurveyedBases {
+  const bases = JSON.parse(survey.basesJson()) as BroodlingBase[]
+  const keys = bases.map((_, i) =>
+    createHash('sha256').update(survey.baseIdentity(i)).digest('hex'),
+  )
+  return { survey, bases, keys }
+}
+
+function toFlatList(units: ReadonlyArray<PlacedUnit>): Uint16Array {
+  return Uint16Array.from(units.flat())
+}
+
 function start(): void {
   let bytes: Buffer
   try {
@@ -86,37 +111,44 @@ function start(): void {
     return
   }
 
-  let survey: MapSurvey
-  let broodlingBases: BroodlingBase[]
-  let keys: string[]
+  let ofFile: SurveyedBases
+  let surveyed: SurveyedBases
   try {
     if (toLocalMapInfo(readMapSummary(bytes)).kind !== LocalMapKind.Melee) {
       fail('notMelee', new Error('only melee maps can be measured'))
       return
     }
-    survey = new MapSurvey(bytes)
-    broodlingBases = JSON.parse(survey.basesJson()) as BroodlingBase[]
-    keys = broodlingBases.map((_, i) =>
-      createHash('sha256').update(survey.baseIdentity(i)).digest('hex'),
-    )
+    ofFile = findBases(new MapSurvey(bytes))
+    surveyed = standing
+      ? findBases(
+          ofFile.survey.asItStands(
+            toFlatList(standing.gone),
+            toFlatList(standing.added),
+            toFlatList(standing.townHalls),
+          ),
+        )
+      : ofFile
   } catch (err) {
     fail('crashed', err)
     return
   }
 
   const db = openDb()
-  const bases = broodlingBases.map((base, i): MeasuredMiningBase => ({
-    key: keys[i],
-    townHall: toMapPoint(base.depot),
-    minerals: base.minerals.map(toMapPoint),
-    geysers: base.geysers.map(toMapPoint),
-    races: db?.find(keys[i]) ?? {},
-  }))
+  const fileKeys = new Set(ofFile.keys)
+  const withKeptRates = ({ bases, keys }: SurveyedBases) =>
+    bases.map((base, i): MeasuredMiningBase => ({
+      key: keys[i],
+      townHall: toMapPoint(base.depot),
+      minerals: base.minerals.map(toMapPoint),
+      geysers: base.geysers.map(toMapPoint),
+      races: db?.find(keys[i]) ?? {},
+      isChanged: !fileKeys.has(keys[i]),
+    }))
 
   parentPort!.on('message', ({ base, race }: MeasureRequest) => {
     let rates: RaceMining
     try {
-      rates = measure(survey, base, broodlingBases[base], BROODLING_RACES[race])
+      rates = measure(surveyed.survey, base, surveyed.bases[base], BROODLING_RACES[race])
     } catch (err) {
       if (err instanceof WebAssembly.RuntimeError) {
         // The engine crashed, and its state can't be trusted anymore
@@ -127,14 +159,17 @@ function start(): void {
       return
     }
 
-    try {
-      db?.save(keys[base], race, rates)
-    } catch (err) {
-      post({ type: 'warning', message: `couldn't keep mining rates: ${getErrorStack(err)}` })
+    const key = surveyed.keys[base]
+    if (fileKeys.has(key)) {
+      try {
+        db?.save(key, race, rates)
+      } catch (err) {
+        post({ type: 'warning', message: `couldn't keep mining rates: ${getErrorStack(err)}` })
+      }
     }
     post({ type: 'measured', rates })
   })
-  post({ type: 'opened', bases })
+  post({ type: 'opened', bases: withKeptRates(surveyed), fileBases: withKeptRates(ofFile) })
 }
 
 function measure(survey: MapSurvey, index: number, base: BroodlingBase, race: string): RaceMining {

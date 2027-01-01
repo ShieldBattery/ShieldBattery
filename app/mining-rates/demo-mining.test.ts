@@ -1,10 +1,17 @@
 import { beforeEach, describe, expect, test } from 'vitest'
 import createDeferred, { Deferred } from '../../common/async/deferred'
-import { DemoMiningUpdate, MeasuredMiningBase, RaceMining } from '../../common/mining-rates'
-import { DemoMining, readDemoMiningRequest } from './demo-mining'
-import { MeasureMapOptions, NotMeleeMapError } from './mining-measurer'
+import {
+  DemoMiningRequest,
+  DemoMiningUpdate,
+  MeasuredMiningBase,
+  RaceMining,
+} from '../../common/mining-rates'
+import { DemoedFile, DemoMining, readDemoMiningRequest } from './demo-mining'
+import { MeasureMapOptions, MeasureProgress, NotMeleeMapError } from './mining-measurer'
 
-const FILE = { path: 'C:\\Maps\\map.scx', hash: 'abc' }
+const MAP_PATH = 'C:\\demo-maps\\abc\\map.scx'
+const FILE: DemoedFile = { path: MAP_PATH, hash: 'abc', source: 'C:\\Maps\\map.scx' }
+const SAVED_FILE: DemoedFile = { ...FILE, path: 'C:\\demo-maps\\def\\map.scx', hash: 'def' }
 const RATES: RaceMining = { patches: [], geysers: [] }
 const ALL_RACES = { p: RATES, t: RATES, z: RATES }
 
@@ -14,6 +21,7 @@ function base(n: number, races: MeasuredMiningBase['races'] = {}): MeasuredMinin
 
 interface Call {
   kind: 'measure' | 'lookUp'
+  file: DemoedFile
   options: MeasureMapOptions
   result: Deferred<MeasuredMiningBase[]>
 }
@@ -29,100 +37,226 @@ describe('app/mining-rates/demo-mining/DemoMining', () => {
   let told: Array<[gameId: string, update: DemoMiningUpdate]>
   let errors: string[]
   let mining: DemoMining
+  let lastId: number
 
   beforeEach(() => {
     calls = []
     told = []
     errors = []
-    const call = (kind: Call['kind'], options: MeasureMapOptions = {}) => {
+    lastId = 0
+    const call = (kind: Call['kind'], file: DemoedFile, options: MeasureMapOptions = {}) => {
       const result = createDeferred<MeasuredMiningBase[]>()
       options.signal?.addEventListener('abort', () => result.reject(options.signal!.reason))
-      calls.push({ kind, options, result })
+      calls.push({ kind, file, options, result })
       return result
     }
     mining = new DemoMining({
       measurer: {
-        measure: (_, options) => call('measure', options),
-        lookUp: (_, options) => call('lookUp', options),
+        measure: (file, options) => call('measure', file, options),
+        lookUp: (file, options) => call('lookUp', file, options),
       },
       tell: (gameId, update) => told.push([gameId, update]),
       logger: { verbose: () => {}, error: message => errors.push(message) },
     })
   })
 
-  test('tells what was measured before, and whether anything is missing', async () => {
-    mining.handle('demo', FILE, { want: 'saved' })
+  function ask(
+    want: DemoMiningRequest['want'],
+    rest: Partial<DemoMiningRequest> = {},
+    { gameId = 'demo', file = FILE }: { gameId?: string; file?: DemoedFile } = {},
+  ): Call {
+    lastId += 1
+    mining.handle(gameId, file, { id: lastId, mapPath: file.path, want, ...rest })
+    return calls.at(-1)!
+  }
+
+  function progress(
+    call: Call,
+    bases: MeasuredMiningBase[],
+    finishedBases: number,
+    rest: Partial<MeasureProgress> = {},
+  ) {
+    call.options.onProgress!({ bases, finishedBases, measured: [], measuring: [], ...rest })
+  }
+
+  test('tells what was measured before, and whether anything is missing', () => {
     const bases = [base(0, ALL_RACES), base(1, { t: RATES })]
-    calls[0].result.resolve(bases)
-    await settle()
-    expect(calls.map(c => c.kind)).toEqual(['lookUp'])
+    const call = ask('saved', { race: 't' })
+    expect(call).toMatchObject({ kind: 'measure', options: { what: 'again', race: 't' } })
+    progress(call, bases, 1)
     expect(told).toEqual([
-      ['demo', { state: 'incomplete', finishedBases: 1, totalBases: 2, bases }],
+      [
+        'demo',
+        {
+          request: 1,
+          state: 'incomplete',
+          finishedBases: 1,
+          totalBases: 2,
+          measuring: [],
+          bases,
+          areAllBases: true,
+        },
+      ],
     ])
 
-    mining.handle('demo', FILE, { want: 'saved' })
-    calls[1].result.resolve([bases[0]])
-    await settle()
-    expect(told[1][1].state).toBe('complete')
+    progress(ask('saved', { race: 'z' }), [bases[0]], 1)
+    expect(told[1][1]).toMatchObject({ request: 2, state: 'complete' })
   })
 
-  test('tells of each base as it is measured', async () => {
-    const first = { townHall: [100, 50], race: 'z' } as const
-    mining.handle('demo', FILE, { want: 'measured', first })
-    const { kind, options, result } = calls[0]
-    expect(kind).toBe('measure')
-    expect(options.first).toEqual(first)
+  test('tells of each base as it is measured', () => {
+    const call = ask('measured', { first: [100, 50], race: 'z' })
+    expect(call.options).toMatchObject({ what: 'everything', first: [100, 50], race: 'z' })
 
+    const unmeasured = [base(0), base(1)]
     const bases = [base(0, ALL_RACES), base(1, ALL_RACES)]
-    options.onProgress!({ finishedBases: 0, totalBases: 2, current: base(1) })
-    options.onBase!(bases[1])
-    options.onProgress!({ finishedBases: 1, totalBases: 2, current: base(0) })
-    options.onBase!(bases[0])
-    options.onProgress!({ finishedBases: 2, totalBases: 2, current: undefined })
-    result.resolve(bases)
-    await settle()
-    const totalBases = 2
+    progress(call, unmeasured, 0, { measuring: [unmeasured[1]] })
+    progress(call, [unmeasured[0], bases[1]], 1, {
+      measured: [bases[1]],
+      measuring: [unmeasured[0]],
+    })
+    progress(call, bases, 2, { measured: [bases[0]] })
+    const common = { request: 1, totalBases: 2 }
     expect(told.map(([, update]) => update)).toEqual([
-      { state: 'measuring', finishedBases: 0, totalBases, current: base(1), bases: [] },
-      { state: 'measuring', finishedBases: 1, totalBases, current: base(0), bases: [bases[1]] },
-      { state: 'measuring', finishedBases: 2, totalBases, current: undefined, bases: [bases[0]] },
-      { state: 'complete', finishedBases: 2, totalBases, bases: [] },
+      {
+        ...common,
+        state: 'measuring',
+        finishedBases: 0,
+        measuring: [[100, 50]],
+        bases: unmeasured,
+        areAllBases: true,
+      },
+      {
+        ...common,
+        state: 'measuring',
+        finishedBases: 1,
+        measuring: [[0, 50]],
+        bases: [bases[1]],
+        areAllBases: false,
+      },
+      {
+        ...common,
+        state: 'complete',
+        finishedBases: 2,
+        measuring: [],
+        bases: [bases[0]],
+        areAllBases: false,
+      },
     ])
   })
 
-  test('stops measuring once the demo wants no more, and says what there is', async () => {
-    mining.handle('demo', FILE, { want: 'measured' })
-    mining.handle('demo', FILE, { want: 'nothing' })
-    expect(calls[0].options.signal!.aborted).toBe(true)
-    calls[0].options.onProgress!({ finishedBases: 1, totalBases: 2, current: undefined })
-    calls[1].result.resolve([base(0, ALL_RACES), base(1)])
+  test('stops measuring once the demo wants no more', async () => {
+    const call = ask('measured')
+    ask('nothing')
+    expect(call.options.signal!.aborted).toBe(true)
+    progress(call, [base(0)], 1)
     await settle()
-    expect(told.map(([, update]) => [update.state, update.finishedBases])).toEqual([
-      ['incomplete', 1],
-    ])
+    expect(calls).toHaveLength(1)
+    expect(told).toEqual([])
     expect(errors).toEqual([])
   })
 
+  describe('when something on the map changed', () => {
+    const standing = { gone: [], added: [[109, 400, 400]], townHalls: [] } as const
+    const bases = [base(0, ALL_RACES), base(1)]
+
+    test('goes on with what it measures if that made no difference to a base', async () => {
+      const call = ask('measured')
+      progress(call, bases, 1, { measuring: [bases[1]] })
+      const compare = ask('measured', { standing })
+      expect(compare).toMatchObject({ kind: 'lookUp', options: { demoed: { standing } } })
+      progress(call, bases, 1, { measuring: [bases[1]] })
+      compare.result.resolve([base(0), base(1)])
+      await settle()
+      expect(call.options.signal!.aborted).toBe(false)
+      expect(calls).toHaveLength(2)
+      expect(told.map(([, u]) => [u.request, u.areAllBases, u.bases.length])).toEqual([
+        [1, true, 2],
+        [1, false, 0],
+        [2, true, 2],
+      ])
+    })
+
+    test('starts over if it did', async () => {
+      const call = ask('measured')
+      progress(call, bases, 1)
+      ask('measured', { standing }).result.resolve([base(0), { ...base(1), key: 'changed' }])
+      await settle()
+      expect(call.options.signal!.aborted).toBe(true)
+      expect(calls).toHaveLength(3)
+      expect(calls[2]).toMatchObject({ kind: 'measure', options: { demoed: { standing } } })
+      // It has what the demo's changed bases were measured with before
+      expect(calls[2].options.demoed!.known).toBe(call.options.demoed!.known)
+    })
+
+    test('only goes by the last change', async () => {
+      const call = ask('measured')
+      progress(call, bases, 1)
+      const first = ask('measured', { standing })
+      const second = ask('measured')
+      expect(first.options.signal!.aborted).toBe(true)
+      second.result.resolve(bases)
+      await settle()
+      expect(calls).toHaveLength(3)
+      expect(told.at(-1)![1].request).toBe(3)
+    })
+
+    test('starts over for another race, or if it could not measure', async () => {
+      progress(ask('saved', { race: 't' }), bases, 1)
+      expect(ask('saved', { race: 'z' }).kind).toBe('measure')
+      calls[1].result.reject(new Error('crashed'))
+      await settle()
+      expect(ask('saved', { race: 'z', standing }).kind).toBe('measure')
+    })
+  })
+
+  test('knows what a demo had before its map file was saved', () => {
+    const measured = base(0, ALL_RACES)
+    const first = ask('saved')
+    progress(first, [measured, { ...base(1, ALL_RACES), isChanged: true }], 2)
+    expect(first.options.demoed!.known.earlier).toEqual([])
+
+    const saved = ask('saved', {}, { file: SAVED_FILE })
+    expect(saved).toMatchObject({ kind: 'measure', file: SAVED_FILE })
+    expect(saved.options.demoed!.known.earlier).toEqual([measured])
+  })
+
+  test('hands what a demo knew to the one that replaces it, and to no other', () => {
+    const replacement = { gameId: 'replacement', file: SAVED_FILE }
+    const isHandedOn = (isReplaced: boolean, next: { gameId: string; file: DemoedFile }) => {
+      const call = ask('saved')
+      progress(call, [base(0, ALL_RACES)], 1)
+      if (isReplaced) {
+        mining.willBeReplaced('demo')
+      }
+      mining.stop('demo')
+      const { known } = ask('saved', {}, next).options.demoed!
+      mining.stop(next.gameId)
+      return known === call.options.demoed!.known
+    }
+    expect(isHandedOn(true, replacement)).toBe(true)
+    expect(isHandedOn(false, replacement)).toBe(false)
+    const otherFile = { ...SAVED_FILE, source: 'C:\\Maps\\other.scx' }
+    expect(isHandedOn(true, { ...replacement, file: otherFile })).toBe(false)
+  })
+
   test('stops with the demo, but not with another game', async () => {
-    mining.handle('demo', FILE, { want: 'measured' })
+    const call = ask('measured')
     mining.stop('another game')
-    expect(calls[0].options.signal!.aborted).toBe(false)
+    expect(call.options.signal!.aborted).toBe(false)
     mining.stop('demo')
-    expect(calls[0].options.signal!.aborted).toBe(true)
+    expect(call.options.signal!.aborted).toBe(true)
     await settle()
     expect(told).toEqual([])
     expect(errors).toEqual([])
   })
 
   test('tells the demo when its map cannot be measured', async () => {
-    mining.handle('demo', FILE, { want: 'measured' })
-    calls[0].result.reject(new NotMeleeMapError('only melee maps'))
+    ask('measured').result.reject(new NotMeleeMapError('only melee maps'))
     await settle()
     expect(told.map(([, update]) => update.state)).toEqual(['failed'])
     expect(errors).toEqual([])
 
-    mining.handle('demo', FILE, { want: 'measured' })
-    calls[1].result.reject(new Error('crashed'))
+    ask('measured').result.reject(new Error('crashed'))
     await settle()
     expect(told.map(([, update]) => update.state)).toEqual(['failed', 'failed'])
     expect(errors).toHaveLength(1)
@@ -130,21 +264,41 @@ describe('app/mining-rates/demo-mining/DemoMining', () => {
 })
 
 describe('app/mining-rates/demo-mining/readDemoMiningRequest', () => {
+  const ASKED = { id: 3, mapPath: MAP_PATH }
+
   test('reads what a demo can ask', () => {
-    const first = { townHall: [3808, 208], race: 't' }
-    expect(readDemoMiningRequest({ want: 'saved' })).toEqual({ want: 'saved' })
-    expect(readDemoMiningRequest({ want: 'nothing' })).toEqual({ want: 'nothing' })
-    expect(readDemoMiningRequest({ want: 'measured', first })).toEqual({ want: 'measured', first })
+    const standing = { gone: [[176, 64, 80]], added: [], townHalls: [[106, 288, 208]] }
+    for (const request of [
+      { ...ASKED, want: 'saved' },
+      { ...ASKED, want: 'nothing' },
+      { ...ASKED, want: 'measured', first: [3808, 208], race: 't', standing },
+    ]) {
+      expect(readDemoMiningRequest(request)).toEqual(request)
+    }
   })
 
   test('measures in any order if where to start is not valid', () => {
-    for (const first of [undefined, null, { townHall: [1], race: 't' }, { townHall: [1, 2] }]) {
-      expect(readDemoMiningRequest({ want: 'measured', first })).toEqual({ want: 'measured' })
+    const request = { ...ASKED, want: 'measured' }
+    for (const first of [undefined, null, [1], [1, -2], ['1', 2]]) {
+      expect(readDemoMiningRequest({ ...request, first, race: 'r' })).toEqual(request)
     }
   })
 
   test('refuses anything else', () => {
-    for (const payload of [undefined, null, {}, { want: 'everything' }]) {
+    const request = { ...ASKED, want: 'saved' }
+    const empty = { gone: [], added: [], townHalls: [] }
+    for (const payload of [
+      undefined,
+      null,
+      {},
+      { want: 'saved' },
+      { ...request, want: 'everything' },
+      { ...request, mapPath: undefined },
+      { ...request, standing: { gone: [] } },
+      { ...request, standing: { ...empty, added: [[1, 2]] } },
+      { ...request, standing: { ...empty, added: [[228, 2, 3]] } },
+      { ...request, standing: { ...empty, added: [[1, 2, 70000]] } },
+    ]) {
       expect(readDemoMiningRequest(payload)).toBeUndefined()
     }
   })

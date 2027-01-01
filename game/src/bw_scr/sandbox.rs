@@ -65,6 +65,7 @@ mod pace;
 mod possessions;
 mod reload;
 mod reveal;
+mod standing;
 mod start;
 mod state;
 mod unit_upgrades;
@@ -178,7 +179,10 @@ pub enum SandboxAction {
     StepFrame,
     /// Takes on what a save of the map file changed, or notes that the running game can't (see
     /// [`map_file`]).
-    FollowMapFile(map_file::Change),
+    FollowMapFile {
+        path: String,
+        change: map_file::Change,
+    },
     /// Starts the game again on the changed map file.
     Reload,
     /// Shows what each mineral field and gas building gives (`true`), or puts it away.
@@ -266,6 +270,7 @@ pub(super) unsafe fn apply_pending(bw: &BwScr) {
         }
         assert_cheat_flags(bw);
         reveal::keep(bw);
+        best_rates::keep_up(bw, acted);
         reload::ask_if_due(bw);
     }
 }
@@ -353,6 +358,7 @@ pub(super) fn reset_for_game_init() {
     mode::reset_for_game_init();
     map_file::reset_for_game_init();
     map_units::reset_for_game_init();
+    standing::reset_for_game_init();
     reload::reset_for_game_init();
     start::reset_for_game_init();
     control::reset_for_game_init();
@@ -684,17 +690,15 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 mode::leave_setup(bw);
                 pace::ask_for_step(bw);
             }
-            SandboxAction::FollowMapFile(change) => map_file::follow(bw, change),
+            SandboxAction::FollowMapFile { path, change } => map_file::follow(bw, path, change),
             SandboxAction::Reload => reload::press(),
             SandboxAction::ShowMining(on) => {
                 mining::show(on);
-                best_rates::shown(on);
+                if !on {
+                    best_rates::hidden();
+                }
             }
-            SandboxAction::MeasureMining { x, y } => {
-                let person = players(bw).into_iter().find(|x| x.you);
-                let race = shown_race(selected(bw), person.and_then(|x| x.race));
-                best_rates::measure(Some([x, y]), race);
-            }
+            SandboxAction::MeasureMining { x, y } => best_rates::measure(Some([x, y])),
             SandboxAction::StopMeasuring => best_rates::stop(),
         }
     }
@@ -965,6 +969,7 @@ unsafe fn erase(bw: &BwScr, units: &[Unit], asked: &str) -> Option<usize> {
                 (**unit).order_flags &= !REMOVE_WITHOUT_DEATH;
                 continue;
             }
+            standing::note_erased(unit);
             erased.push(*unit);
         }
         let removed_at_once = match bw.sandbox.order_die {
