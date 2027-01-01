@@ -9,6 +9,8 @@ export interface RetrievedRankings {
   totalCount: number
   seasonId: SeasonId
   fetchTime: Date
+  /** When the season's final ranks are due, if it has ended and they haven't been saved yet. */
+  finalRanksDueAt?: number
 }
 
 export interface SearchResults extends RetrievedRankings {
@@ -36,6 +38,7 @@ export default immerKeyedReducer(DEFAULT_LADDER_STATE, {
       lastUpdated,
       totalCount,
       season: { id: seasonId },
+      finalRanksDueAt,
     } = action.payload
 
     state.typeAndSeasonToRankings.set(`${matchmakingType}|${seasonId}`, {
@@ -44,6 +47,7 @@ export default immerKeyedReducer(DEFAULT_LADDER_STATE, {
       totalCount,
       seasonId,
       fetchTime,
+      finalRanksDueAt,
     })
   },
 
@@ -55,6 +59,7 @@ export default immerKeyedReducer(DEFAULT_LADDER_STATE, {
       lastUpdated,
       totalCount,
       season: { id: seasonId },
+      finalRanksDueAt,
     } = action.payload
 
     state.typeAndSeasonToSearchResults.set(`${matchmakingType}|${seasonId}`, {
@@ -63,6 +68,7 @@ export default immerKeyedReducer(DEFAULT_LADDER_STATE, {
       totalCount,
       seasonId,
       fetchTime,
+      finalRanksDueAt,
       searchQuery,
     })
   },

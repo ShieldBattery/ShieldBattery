@@ -1661,12 +1661,19 @@
       "whyPoints": "## ¿Por qué no usar el MMR para la clasificación?\n\nUsamos el MMR para lo que mejor hace: encontrarte partidas justas. Los puntos y las divisiones nunca influyen en con quién te emparejan. Pero el MMR no funciona bien como clasificación, por varias razones:\n\n**El MMR es una medición.** Está hecho para estimar tu nivel con la mayor precisión y rapidez posibles. Eso implica grandes cambios cuando eres nuevo y estabilidad después. Si la clasificación fuera el MMR, alguien que ganara sus primeras cinco partidas podría subir casi a lo más alto de la clasificatoria gracias a una racha de suerte. Los puntos toman esa misma estimación y la convierten en un progreso constante que puedes seguir.\n\n**Las temporadas necesitan un nuevo comienzo, pero el emparejamiento no.** Cuando empieza una temporada, los puntos de todos vuelven a 0, así que todos empiezan una nueva escalada. Tu MMR normalmente se mantiene, así que tus primeras partidas de la temporada siguen siendo justas. Si la clasificación fuera el MMR, tendríamos dos malas opciones: o una nueva temporada no cambia nada, o reiniciamos el MMR de todos y el emparejamiento es un desastre durante semanas mientras vuelve a conocer a cada jugador. (En las raras ocasiones en que reiniciamos el MMR, es para arreglar algo más grande, no porque empezó una temporada).\n\n**La clasificación debe premiar jugar la temporada.** Con solo el MMR, un jugador fuerte podría jugar unas pocas partidas, alcanzar un MMR alto y dejar de jugar para protegerlo. Con los puntos, tu posición depende de jugar realmente esta temporada. Además, el bono acumulado hace que tomarte un tiempo libre no te impida ponerte al día.\n\n**Los puntos son más fáciles de entender.** Una victoria siempre te hace subir. Tu bono amortigua las derrotas. Puedes ver exactamente cuánto te falta para la siguiente división. Los cambios de MMR dependen de valores de incertidumbre y volatilidad que la mayoría nunca ve, lo que los hace difíciles de seguir partida a partida.\n\n**Con el tiempo, coinciden.** Como los puntos siempre se acercan a unas cuatro veces tu MMR, la división de un jugador activo termina reflejando su nivel real. Los puntos son sobre todo una forma más justa y clara de mostrar dónde estás, y se reinician cada temporada para que siempre haya algo por escalar.",
       "wrapUp": "## En resumen\n\n* El **MMR** mide tu nivel y decide contra quién juegas. Se mantiene entre temporadas.\n* Los **puntos** siguen a tu MMR, se reinician cada temporada y deciden tu posición y tu división.\n* El **bono acumulado** te permite jugar a tu ritmo sin quedarte atrás.\n\n¡Nos vemos en la clasificatoria!"
     },
+    "finalRanksPending": {
+      "description": "Todavía se están contando los resultados de las últimas partidas de la temporada. La clasificación final se publicará aquí en:",
+      "due": "La clasificación final se publicará aquí en cualquier momento.",
+      "title": "{{season}} ha terminado"
+    },
     "jumpToMyRank": "Ir a mi posición · #{{rank}}",
     "lastPlayedHeader": "Última partida jugada",
     "mmrHeader": "MMR",
     "mmrValue": "{{mmr}} MMR",
     "modeLabel": "Modo",
-    "noMatchingPlayers": "No hay jugadores disponibles.",
+    "noMatchingPlayers": "No hay jugadores que coincidan.",
+    "noRankedPlayers": "Todavía no hay nadie en la clasificación.",
+    "noRankedPlayersPastSeason": "Nadie entró en la clasificación de este modo.",
     "pageHeadline": "Clasificatoria",
     "playerCount": "{{total}} jugadores",
     "playerHeader": "Jugador",

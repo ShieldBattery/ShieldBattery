@@ -83,6 +83,11 @@ export interface GetRankingsResponse {
   lastUpdated: number
   /** The season these rankings are for. */
   season: MatchmakingSeasonJson
+  /**
+   * A unix timestamp of when the season's final ranks are due to be saved. Only set if the season
+   * has ended and they haven't been saved yet, in which case `players` is empty.
+   */
+  finalRanksDueAt?: number
 }
 
 /**
