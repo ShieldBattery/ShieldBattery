@@ -182,6 +182,8 @@ pub enum GameThreadMessage {
     SandboxRestart(Box<crate::app_messages::SandboxRestart>),
     /// A sandbox game asks the app how its map mines.
     SandboxMining(crate::app_messages::SandboxMiningRequest),
+    /// A sandbox game asks the app where a building has a geyser give more.
+    SandboxGasSpots(crate::app_messages::SandboxGasSpotsRequest),
 }
 
 /// Sends a message from game thread to the async system.

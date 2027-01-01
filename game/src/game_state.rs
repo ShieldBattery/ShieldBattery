@@ -126,6 +126,7 @@ pub enum GameStateMessage {
     /// The map file a sandbox game runs on was saved with changes.
     SandboxMapSaved(crate::app_messages::SandboxMapSaved),
     SandboxMining(crate::app_messages::SandboxMiningUpdate),
+    SandboxGasSpots(crate::app_messages::SandboxGasSpotsUpdate),
     /// Debug/verification control surface command (see `crate::debug_control`); absent from
     /// release builds.
     #[cfg(debug_assertions)]
@@ -1013,6 +1014,9 @@ impl GameState {
             SandboxMining(update) => {
                 crate::bw_scr::sandbox_mining_updated(update);
             }
+            SandboxGasSpots(update) => {
+                crate::bw_scr::sandbox_gas_spots_updated(update);
+            }
             QuitIfNotStarted => {
                 if !get_bw().has_game_started() {
                     debug!("Exiting since game has not started");
@@ -1258,6 +1262,11 @@ impl GameState {
             }
             SandboxMining(request) => {
                 return app_socket::send_message(&self.ws_send, "/game/sandboxMining", request)
+                    .map(|_| ())
+                    .boxed();
+            }
+            SandboxGasSpots(request) => {
+                return app_socket::send_message(&self.ws_send, "/game/sandboxGasSpots", request)
                     .map(|_| ())
                     .boxed();
             }

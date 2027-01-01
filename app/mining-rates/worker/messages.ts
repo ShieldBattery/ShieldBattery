@@ -1,4 +1,10 @@
-import { MeasuredMiningBase, RaceMining, StandingOnMap } from '../../../common/mining-rates'
+import {
+  GasSpots,
+  MapPoint,
+  MeasuredMiningBase,
+  RaceMining,
+  StandingOnMap,
+} from '../../../common/mining-rates'
 import { AssignedRaceChar } from '../../../common/races'
 
 /** The data handed to a mining worker at construction time (via `workerData`). */
@@ -17,9 +23,19 @@ export interface MiningWorkerData {
  * one of the map file's.
  */
 export interface MeasureRequest {
+  type: 'measure'
   base: number
   race: AssignedRaceChar
 }
+
+/** Asks a mining worker where a building has the geyser at this place give more. */
+export interface FindGasSpotsRequest {
+  type: 'findGasSpots'
+  geyser: MapPoint
+  race: AssignedRaceChar
+}
+
+export type MiningWorkerRequest = MeasureRequest | FindGasSpotsRequest
 
 export type MiningWorkerMessage =
   /**
@@ -27,8 +43,11 @@ export type MiningWorkerMessage =
    * the results already kept.
    */
   | { type: 'opened'; bases: MeasuredMiningBase[]; fileBases: MeasuredMiningBase[] }
-  /** The answer to a `MeasureRequest`. `error` says why the base couldn't be measured. */
+  /** The answer to a `MeasureRequest`. */
   | { type: 'measured'; rates: RaceMining }
+  /** The answer to a `FindGasSpotsRequest`. */
+  | { type: 'gasSpotsFound'; found: GasSpots }
+  /** The answer to either, if it can't be done. */
   | { type: 'unmeasurable'; error: string }
   /** The worker can't go on. */
   | { type: 'failed'; reason: 'fileUnavailable' | 'notMelee' | 'crashed'; error: string }

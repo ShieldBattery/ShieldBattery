@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use overlay_ui::sandbox::{MeasureView, SpawnRace};
 use parking_lot::Mutex;
 
+use super::gas_spots::{self, Wanted};
 use super::{map_file, mining, players, selected, standing};
 use crate::app_messages::{
     MapPoint, MiningBase, MiningMeasureState, RaceMining, SandboxMiningRequest,
@@ -40,9 +41,9 @@ const KEPT: usize = 32;
 
 /// A version of the map file, with what stands on it in the game.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct MapNow {
-    path: String,
-    standing: StandingOnMap,
+pub(super) struct MapNow {
+    pub path: String,
+    pub standing: StandingOnMap,
 }
 
 /// What the app was asked for last.
@@ -152,6 +153,13 @@ impl BestRates {
     pub fn is_being_measured(&self, position: MapPoint) -> bool {
         self.base_with_minerals(position)
             .is_some_and(|x| self.measuring.contains(&x.town_hall))
+    }
+
+    /// Whether it is known what the geyser at `geyser` gives `race` on `map`.
+    fn knows_gas(&self, map: &MapNow, geyser: MapPoint, race: AssignedRace) -> bool {
+        let measured = self.bases.iter().filter_map(|x| x.race(Some(race)));
+        let mut geysers = measured.flat_map(|x| &x.geysers);
+        self.map.as_ref() == Some(map) && geysers.any(|x| x.position == geyser)
     }
 
     /// What the controls say of the measuring, if there is something to measure.
@@ -403,13 +411,23 @@ pub(super) unsafe fn keep_up(bw: &BwScr, acted: bool) {
     let Some(path) = map_file::path() else {
         return;
     };
-    let race = unsafe {
+    let (geyser, race) = unsafe {
         let person = players(bw).into_iter().find(|x| x.you);
-        shown_race(selected(bw), person.and_then(|x| x.race))
+        let selection = selected(bw);
+        (
+            gas_spots::selected_geyser(&selection),
+            shown_race(selection, person.and_then(|x| x.race)),
+        )
     };
     let map = MapNow { path, standing };
-    let request = BEST_RATES.lock().look(map, race, Instant::now());
+    let mut best = BEST_RATES.lock();
+    let request = best.look(map.clone(), race, Instant::now());
+    let known = geyser
+        .zip(race)
+        .filter(|&(geyser, race)| best.knows_gas(&map, geyser, race));
+    drop(best);
     request.into_iter().for_each(ask);
+    gas_spots::want(known.map(|(geyser, race)| Wanted { map, geyser, race }));
 }
 
 /// Notes that the controls have put the mining away.
@@ -437,15 +455,16 @@ fn ask(request: SandboxMiningRequest) {
     send_game_msg_to_async(GameThreadMessage::SandboxMining(request));
 }
 
-/// The race the controls show rates for: that of the worker `selection` starts with, or else the
-/// `person`'s.
+/// The race the controls show rates for: that of the worker or the gas building `selection` starts
+/// with, or else the `person`'s.
 pub(in crate::bw_scr) fn shown_race(
     selection: impl IntoIterator<Item = Unit>,
     person: Option<SpawnRace>,
 ) -> Option<AssignedRace> {
     let first = selection.into_iter().next();
     first
-        .and_then(worker_race)
+        .filter(|x| x.id().is_worker() || x.id().is_gas_building())
+        .and_then(race_of)
         .or(person.map(|race| match race {
             SpawnRace::Terran => AssignedRace::Terran,
             SpawnRace::Zerg => AssignedRace::Zerg,
@@ -455,9 +474,10 @@ pub(in crate::bw_scr) fn shown_race(
 
 /// The race of a worker, or `None` for any other unit.
 pub(in crate::bw_scr) fn worker_race(unit: Unit) -> Option<AssignedRace> {
-    if !unit.id().is_worker() {
-        return None;
-    }
+    unit.id().is_worker().then(|| race_of(unit)).flatten()
+}
+
+fn race_of(unit: Unit) -> Option<AssignedRace> {
     Some(match unit.id().primary_race()? {
         bw_dat::Race::Terran => AssignedRace::Terran,
         bw_dat::Race::Zerg => AssignedRace::Zerg,
@@ -468,6 +488,7 @@ pub(in crate::bw_scr) fn worker_race(unit: Unit) -> Option<AssignedRace> {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::app_messages::GeyserMining;
 
     const TERRAN: Option<AssignedRace> = Some(AssignedRace::Terran);
     const ZERG: Option<AssignedRace> = Some(AssignedRace::Zerg);
@@ -705,6 +726,23 @@ mod test {
         });
         assert!(!best.is_being_measured([200, 0]));
         assert_eq!(rates_of(&best), [(0, 1), (1000, 0), (2000, 1)]);
+    }
+
+    #[test]
+    fn the_gas_of_a_base_is_known_while_the_map_stands_as_it_was_measured() {
+        const GEYSER: MapPoint = [0, 128];
+        let (mut best, _) = one_of_three();
+        let mining = best.bases[0].races.get_mut(&AssignedRace::Terran);
+        mining.expect("rates").geysers.push(GeyserMining {
+            position: GEYSER,
+            three_workers: 267.0,
+            four_workers: 306.0,
+        });
+        let knows = |standing, geyser, race| best.knows_gas(&map(standing), geyser, race);
+        assert!(knows(0, GEYSER, AssignedRace::Terran));
+        assert!(!knows(0, GEYSER, AssignedRace::Zerg));
+        assert!(!knows(0, [64, 32], AssignedRace::Terran));
+        assert!(!knows(1, GEYSER, AssignedRace::Terran));
     }
 
     #[test]

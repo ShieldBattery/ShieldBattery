@@ -1,13 +1,26 @@
 import { beforeEach, describe, expect, test } from 'vitest'
 import createDeferred, { Deferred } from '../../common/async/deferred'
 import {
+  DemoGasSpotsRequest,
+  DemoGasSpotsUpdate,
   DemoMiningRequest,
   DemoMiningUpdate,
+  GasSpots,
   MeasuredMiningBase,
   RaceMining,
 } from '../../common/mining-rates'
-import { DemoedFile, DemoMining, readDemoMiningRequest } from './demo-mining'
-import { MeasureMapOptions, MeasureProgress, NotMeleeMapError } from './mining-measurer'
+import {
+  DemoedFile,
+  DemoMining,
+  readDemoGasSpotsRequest,
+  readDemoMiningRequest,
+} from './demo-mining'
+import {
+  FindGasSpotsOptions,
+  MeasureMapOptions,
+  MeasureProgress,
+  NotMeleeMapError,
+} from './mining-measurer'
 
 const MAP_PATH = 'C:\\demo-maps\\abc\\map.scx'
 const FILE: DemoedFile = { path: MAP_PATH, hash: 'abc', source: 'C:\\Maps\\map.scx' }
@@ -35,6 +48,8 @@ async function settle() {
 describe('app/mining-rates/demo-mining/DemoMining', () => {
   let calls: Call[]
   let told: Array<[gameId: string, update: DemoMiningUpdate]>
+  let searches: Array<{ options: FindGasSpotsOptions; result: Deferred<GasSpots> }>
+  let toldGasSpots: Array<[gameId: string, update: DemoGasSpotsUpdate]>
   let errors: string[]
   let mining: DemoMining
   let lastId: number
@@ -42,6 +57,8 @@ describe('app/mining-rates/demo-mining/DemoMining', () => {
   beforeEach(() => {
     calls = []
     told = []
+    searches = []
+    toldGasSpots = []
     errors = []
     lastId = 0
     const call = (kind: Call['kind'], file: DemoedFile, options: MeasureMapOptions = {}) => {
@@ -54,8 +71,15 @@ describe('app/mining-rates/demo-mining/DemoMining', () => {
       measurer: {
         measure: (file, options) => call('measure', file, options),
         lookUp: (file, options) => call('lookUp', file, options),
+        findGasSpots: (_, options) => {
+          const result = createDeferred<GasSpots>()
+          options.signal!.addEventListener('abort', () => result.reject(options.signal!.reason))
+          searches.push({ options, result })
+          return result
+        },
       },
       tell: (gameId, update) => told.push([gameId, update]),
+      tellGasSpots: (gameId, update) => toldGasSpots.push([gameId, update]),
       logger: { verbose: () => {}, error: message => errors.push(message) },
     })
   })
@@ -260,6 +284,76 @@ describe('app/mining-rates/demo-mining/DemoMining', () => {
     await settle()
     expect(told.map(([, update]) => update.state)).toEqual(['failed', 'failed'])
     expect(errors).toHaveLength(1)
+  })
+
+  describe('when asked about a geyser', () => {
+    const FOUND: GasSpots = { building: 156, spots: [{ position: [80, 64], perMinute: 306 }] }
+
+    function askAbout(geyser: DemoGasSpotsRequest['geyser']) {
+      lastId += 1
+      mining.handleGasSpots('demo', FILE, { id: lastId, mapPath: MAP_PATH, geyser, race: 'p' })
+      return searches.at(-1)!
+    }
+
+    test('tells what it found, without stopping what is measured', async () => {
+      const call = ask('measured')
+      const { options, result } = askAbout([64, 32])
+      expect(options).toMatchObject({ geyser: [64, 32], race: 'p' })
+      result.resolve(FOUND)
+      await settle()
+      expect(toldGasSpots).toEqual([['demo', { request: 2, ...FOUND }]])
+      expect(call.options.signal!.aborted).toBe(false)
+    })
+
+    test('only goes on with the last geyser, and stops with the mining or the demo', async () => {
+      const first = askAbout([64, 32])
+      const second = askAbout([640, 32])
+      expect(first.options.signal!.aborted).toBe(true)
+      expect(second.options.signal!.aborted).toBe(false)
+      mining.stop('another game')
+      expect(second.options.signal!.aborted).toBe(false)
+      ask('nothing')
+      expect(second.options.signal!.aborted).toBe(true)
+
+      const third = askAbout([64, 32])
+      mining.stop('demo')
+      expect(third.options.signal!.aborted).toBe(true)
+      await settle()
+      expect(toldGasSpots).toEqual([])
+      expect(errors).toEqual([])
+    })
+
+    test('tells nothing if it cannot find out', async () => {
+      askAbout([64, 32]).result.reject(new Error('no such geyser'))
+      await settle()
+      expect(toldGasSpots).toEqual([])
+      expect(errors).toHaveLength(1)
+    })
+  })
+})
+
+describe('app/mining-rates/demo-mining/readDemoGasSpotsRequest', () => {
+  const request = { id: 3, mapPath: MAP_PATH, geyser: [3904, 1888], race: 'p' }
+  const standing = { gone: [], added: [[156, 3808, 1824]], townHalls: [] }
+
+  test('reads what a demo can ask', () => {
+    expect(readDemoGasSpotsRequest(request)).toEqual(request)
+    expect(readDemoGasSpotsRequest({ ...request, standing })).toEqual({ ...request, standing })
+  })
+
+  test('refuses anything else', () => {
+    for (const payload of [
+      undefined,
+      null,
+      {},
+      { ...request, id: 'a' },
+      { ...request, mapPath: undefined },
+      { ...request, geyser: [1, -2] },
+      { ...request, race: 'r' },
+      { ...request, standing: { gone: [] } },
+    ]) {
+      expect(readDemoGasSpotsRequest(payload)).toBeUndefined()
+    }
   })
 })
 

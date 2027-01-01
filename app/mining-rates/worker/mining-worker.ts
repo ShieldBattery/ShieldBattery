@@ -5,6 +5,7 @@ import { isMainThread, parentPort, workerData } from 'node:worker_threads'
 import { getErrorStack } from '../../../common/errors'
 import { LocalMapKind } from '../../../common/map-library'
 import {
+  GasSpots,
   MapPoint,
   MeasuredMiningBase,
   PatchRate,
@@ -14,7 +15,13 @@ import {
 import { AssignedRaceChar } from '../../../common/races'
 import { hashMapBytes, readMapSummary, toLocalMapInfo } from '../../map-library/map-summary'
 import { MiningRatesDb } from '../mining-rates-db'
-import { MeasureRequest, MiningWorkerData, MiningWorkerMessage } from './messages'
+import {
+  FindGasSpotsRequest,
+  MeasureRequest,
+  MiningWorkerData,
+  MiningWorkerMessage,
+  MiningWorkerRequest,
+} from './messages'
 
 // Measures how the bases of one map file mine, by playing them in broodling's copy of the StarCraft
 // engine. A measurement runs a few of these at once, each with its own copy of the map, and ends
@@ -145,20 +152,8 @@ function start(): void {
       isChanged: !fileKeys.has(keys[i]),
     }))
 
-  parentPort!.on('message', ({ base, race }: MeasureRequest) => {
-    let rates: RaceMining
-    try {
-      rates = measure(surveyed.survey, base, surveyed.bases[base], BROODLING_RACES[race])
-    } catch (err) {
-      if (err instanceof WebAssembly.RuntimeError) {
-        // The engine crashed, and its state can't be trusted anymore
-        fail('crashed', err)
-      } else {
-        post({ type: 'unmeasurable', error: getErrorStack(err) ?? String(err) })
-      }
-      return
-    }
-
+  const measureBase = ({ base, race }: MeasureRequest) => {
+    const rates = measure(surveyed.survey, base, surveyed.bases[base], BROODLING_RACES[race])
     const key = surveyed.keys[base]
     if (fileKeys.has(key)) {
       try {
@@ -168,6 +163,27 @@ function start(): void {
       }
     }
     post({ type: 'measured', rates })
+  }
+  parentPort!.on('message', (request: MiningWorkerRequest) => {
+    try {
+      switch (request.type) {
+        case 'measure':
+          measureBase(request)
+          break
+        case 'findGasSpots':
+          post({ type: 'gasSpotsFound', found: findGasSpots(surveyed, request) })
+          break
+        default:
+          request satisfies never
+      }
+    } catch (err) {
+      if (err instanceof WebAssembly.RuntimeError) {
+        // The engine crashed, and its state can't be trusted anymore
+        fail('crashed', err)
+      } else {
+        post({ type: 'unmeasurable', error: getErrorStack(err) ?? String(err) })
+      }
+    }
   })
   post({ type: 'opened', bases: withKeptRates(surveyed), fileBases: withKeptRates(ofFile) })
 }
@@ -189,6 +205,25 @@ function measure(survey: MapSurvey, index: number, base: BroodlingBase, race: st
       threeWorkers: gas(i, 3),
       fourWorkers: gas(i, 4),
     })),
+  }
+}
+
+function findGasSpots(
+  { survey, bases }: SurveyedBases,
+  { geyser: [x, y], race }: FindGasSpotsRequest,
+): GasSpots {
+  const isGeyser = (point: BroodlingPoint) => point.x === x && point.y === y
+  const base = bases.findIndex(({ geysers }) => geysers.some(isGeyser))
+  if (base < 0) {
+    throw new Error(`no base has a geyser at ${x}, ${y}`)
+  }
+  const geyser = bases[base].geysers.findIndex(isGeyser)
+  const { building, spots } = JSON.parse(
+    survey.gasSpotsJson(base, BROODLING_RACES[race], geyser),
+  ) as { building: number; spots: Array<{ pos: MapPoint; per_minute: number }> }
+  return {
+    building,
+    spots: spots.map(spot => ({ position: spot.pos, perMinute: spot.per_minute })),
   }
 }
 

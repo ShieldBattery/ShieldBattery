@@ -7,7 +7,7 @@ import { GameStatus } from '../../common/games/game-status'
 import { NetcodeV2ServerSetup } from '../../common/games/netcode-v2'
 import { InGameReportRequest } from '../../common/ipc'
 import { MapDownloadOutcome } from '../../common/maps'
-import { DemoMiningRequest } from '../../common/mining-rates'
+import { DemoGasSpotsRequest, DemoMiningRequest } from '../../common/mining-rates'
 import { makeSbUserId, SbUserId } from '../../common/users/sb-user-id'
 import { ActiveGameManager } from './active-game-manager'
 import { checkStarcraftPath } from './check-starcraft-path'
@@ -573,17 +573,24 @@ describe('ActiveGameManager demo of a map file on this PC', () => {
     const asked: unknown[][] = []
     const mapPath = 'C:\\demo-maps\\abc\\map.scx'
     const request: DemoMiningRequest = { id: 1, mapPath, want: 'saved' }
+    const gasRequest: DemoGasSpotsRequest = { id: 1, mapPath, geyser: [64, 32], race: 'p' }
     const playing = (setup: Partial<GameLaunchConfig['setup']>) => {
       const { manager, config } = managerPlaying({ ...setup, mapPath })
       manager.on('sandboxMining', (...args) => asked.push(args))
       manager.handleSandboxMining('demo', request)
       manager.handleSandboxMining('another game', request)
+      manager.on('sandboxGasSpots', (...args) => asked.push(args))
+      manager.handleSandboxGasSpots('demo', gasRequest)
       return (config.setup.map as any).hash
     }
     const hash = playing({ isSandbox: true })
-    expect(asked).toEqual([['demo', { path: mapPath, hash, source: undefined }, request]])
+    const file = { path: mapPath, hash, source: undefined }
+    expect(asked).toEqual([
+      ['demo', file, request],
+      ['demo', file, gasRequest],
+    ])
     playing({})
-    expect(asked).toHaveLength(1)
+    expect(asked).toHaveLength(2)
   })
 
   it('has the mining of the version of its file that a demo has on', () => {

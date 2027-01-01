@@ -1521,10 +1521,14 @@ function setupDemoMining(activeGameManager: ActiveGameManager) {
       logger,
     }),
     tell: (gameId, update) => activeGameManager.sendSandboxMining(gameId, update),
+    tellGasSpots: (gameId, update) => activeGameManager.sendSandboxGasSpots(gameId, update),
     logger,
   })
   activeGameManager
     .on('sandboxMining', (gameId, file, request) => demoMining.handle(gameId, file, request))
+    .on('sandboxGasSpots', (gameId, file, request) =>
+      demoMining.handleGasSpots(gameId, file, request),
+    )
     .on('sandboxRestart', gameId => demoMining.willBeReplaced(gameId))
     .on('gameStatus', ({ id, state }) => {
       // A demo can ask before the app is told that it's being played

@@ -3,6 +3,7 @@ import { Worker } from 'node:worker_threads'
 import createDeferred, { Deferred } from '../../common/async/deferred'
 import { getErrorStack } from '../../common/errors'
 import {
+  GasSpots,
   MapPoint,
   MeasuredMiningBase,
   MiningBase,
@@ -10,13 +11,18 @@ import {
   StandingOnMap,
 } from '../../common/mining-rates'
 import { ALL_ASSIGNED_RACE_CHARS, AssignedRaceChar } from '../../common/races'
-import { MeasureRequest, MiningWorkerData, MiningWorkerMessage } from './worker/messages'
+import {
+  MeasureRequest,
+  MiningWorkerData,
+  MiningWorkerMessage,
+  MiningWorkerRequest,
+} from './worker/messages'
 
 /** How many threads measure while StarCraft runs, so the game keeps the rest of the PC. */
 export const MAX_THREADS_BESIDE_GAME = 2
 /**
- * How long a worker may take to read the map, or to measure one race at one base, before the
- * measurement is taken as failed. Either takes a few seconds at most, even on a slow PC.
+ * How long a worker may take to read the map, or to do one thing it's asked, before that is taken as
+ * failed. Either takes a few seconds at most, even on a slow PC.
  */
 export const RESPONSE_TIMEOUT_MS = 2 * 60 * 1000
 
@@ -31,7 +37,7 @@ export class NotMeleeMapError extends Error {}
 
 /** A thread that measures one map file. */
 export interface MiningWorker {
-  postMessage(request: MeasureRequest): void
+  postMessage(request: MiningWorkerRequest): void
   terminate(): Promise<unknown>
   on(event: 'message', listener: (message: MiningWorkerMessage) => void): this
   on(event: 'error', listener: (err: unknown) => void): this
@@ -91,6 +97,17 @@ export interface LookUpOptions {
   signal?: AbortSignal
 }
 
+export interface FindGasSpotsOptions {
+  /** The center of the geyser. */
+  geyser: MapPoint
+  /** The race of the workers and the building. */
+  race: AssignedRaceChar
+  /** What stands on the map in a running game. Left out if everything is as the file has it. */
+  standing?: StandingOnMap
+  /** Stops the search, which then rejects with the signal's reason. */
+  signal?: AbortSignal
+}
+
 export interface MeasureMapOptions extends LookUpOptions {
   /**
    * What to measure of what isn't yet:
@@ -125,6 +142,10 @@ function startWorker(workerData: MiningWorkerData): MiningWorker {
  */
 export class MiningMeasurer {
   private last: Promise<unknown> = Promise.resolve()
+  /** How many searches for spots are going on, each of which takes a thread. */
+  private searches = 0
+  /** The spots that were found, by the base, the geyser and the race. */
+  private readonly foundGasSpots = new Map<string, GasSpots>()
 
   constructor(private readonly options: MiningMeasurerOptions) {}
 
@@ -135,7 +156,7 @@ export class MiningMeasurer {
   measure(file: MinedFile, options: MeasureMapOptions = {}): Promise<MeasuredMiningBase[]> {
     const result = this.last.then(() => {
       options.signal?.throwIfAborted()
-      return new Measurement(this.options, file, options, true).run()
+      return new Measurement(this.options, file, options, () => this.maxThreads()).run()
     })
     this.last = result.catch(() => {})
     return result
@@ -147,7 +168,61 @@ export class MiningMeasurer {
    */
   async lookUp(file: MinedFile, options: LookUpOptions = {}): Promise<MeasuredMiningBase[]> {
     options.signal?.throwIfAborted()
-    return new Measurement(this.options, file, options, false).run()
+    return new Measurement(this.options, file, options).run()
+  }
+
+  /**
+   * Finds where one building has a geyser give more to three workers, without taking from the base's
+   * minerals. This doesn't wait for a measurement, which leaves a thread to it where it can. What is
+   * found is remembered, as most of what changes on a map leaves the base of the geyser as it was.
+   */
+  async findGasSpots(
+    file: MinedFile,
+    { geyser, race, standing, signal }: FindGasSpotsOptions,
+  ): Promise<GasSpots> {
+    signal?.throwIfAborted()
+    const done = createDeferred<GasSpots>()
+    const onAbort = () => done.reject(signal!.reason)
+    signal?.addEventListener('abort', onAbort)
+    this.searches += 1
+    let key: string | undefined
+    const worker = new WorkerOnMap(this.options, file, standing, {
+      onAnswer: answer => {
+        if (answer.type === 'opened') {
+          const base = answer.bases.find(b => b.geysers.some(g => isSamePoint(g, geyser)))
+          key = base && [base.key, ...geyser, race].join()
+          const found = key && this.foundGasSpots.get(key)
+          if (found) {
+            done.resolve(found)
+          } else {
+            worker.ask({ type: 'findGasSpots', geyser, race })
+          }
+        } else if (answer.type === 'gasSpotsFound') {
+          if (key) {
+            this.foundGasSpots.set(key, answer.found)
+          }
+          done.resolve(answer.found)
+        } else if (answer.type === 'unmeasurable') {
+          done.reject(new Error(answer.error))
+        }
+      },
+      onFailure: err => done.reject(err),
+    })
+    try {
+      return await done
+    } finally {
+      this.searches -= 1
+      signal?.removeEventListener('abort', onAbort)
+      worker.end()
+    }
+  }
+
+  /** How many threads a measurement may have now. */
+  private maxThreads(): number {
+    const { cpuThreads, isGameRunning } = this.options
+    const half = Math.floor(cpuThreads / 2)
+    const all = isGameRunning() ? Math.min(MAX_THREADS_BESIDE_GAME, half) : half
+    return Math.max(1, all - this.searches)
   }
 }
 
@@ -229,13 +304,85 @@ function failureError({ reason, error }: Extract<MiningWorkerMessage, { type: 'f
   }
 }
 
+/** What a worker says once it has done what it was last to do. */
+type Answer = Exclude<MiningWorkerMessage, { type: 'warning' | 'failed' }>
+
+interface WorkerListener {
+  onAnswer: (answer: Answer) => void
+  /** Called if the worker can't go on, or takes too long to. */
+  onFailure: (err: Error) => void
+}
+
+/** A worker that reads a map file, and then does what it is asked, one thing at a time. */
+class WorkerOnMap {
+  private readonly worker: MiningWorker
+  private timer: NodeJS.Timeout | undefined
+  private isEnded = false
+
+  constructor(
+    { createWorker = startWorker, dbPath, logger }: MiningMeasurerOptions,
+    { path, hash }: MinedFile,
+    standing: StandingOnMap | undefined,
+    private readonly listener: WorkerListener,
+  ) {
+    this.worker = createWorker({ path, hash, standing, dbPath })
+    this.expectAnswer()
+
+    let fatalError: unknown
+    this.worker
+      .on('message', message => {
+        if (this.isEnded) {
+          return
+        }
+        if (message.type === 'warning') {
+          logger.warning(`Measuring mining: ${message.message}`)
+        } else if (message.type === 'failed') {
+          listener.onFailure(failureError(message))
+        } else {
+          clearTimeout(this.timer)
+          listener.onAnswer(message)
+        }
+      })
+      .on('error', err => {
+        // `exit` fires after this and is the failure.
+        fatalError = err
+      })
+      .on('exit', () => {
+        if (!this.isEnded) {
+          const cause = fatalError ? `: ${getErrorStack(fatalError) ?? String(fatalError)}` : ''
+          listener.onFailure(new Error(`mining worker exited while measuring${cause}`))
+        }
+      })
+  }
+
+  ask(request: MiningWorkerRequest): void {
+    this.worker.postMessage(request)
+    this.expectAnswer()
+  }
+
+  /** Ends the worker, whatever it's in the middle of. */
+  end(): void {
+    this.isEnded = true
+    clearTimeout(this.timer)
+    this.worker.terminate().catch(() => {})
+  }
+
+  private expectAnswer(): void {
+    clearTimeout(this.timer)
+    this.timer = setTimeout(() => {
+      this.listener.onFailure(
+        new Error(`mining worker didn't respond within ${RESPONSE_TIMEOUT_MS}ms`),
+      )
+    }, RESPONSE_TIMEOUT_MS)
+  }
+}
+
 interface PoolWorker {
-  worker: MiningWorker
+  worker: WorkerOnMap
   /** Whether it has read the map, and so can measure. */
   isReady: boolean
   /** What the worker was asked to measure and hasn't answered yet. */
   job?: MeasureRequest
-  timer?: NodeJS.Timeout
 }
 
 /** One run over one map file. */
@@ -251,13 +398,16 @@ class Measurement {
   private missing: number[] = []
   /** The indices of the bases something was measured of since the progress was last reported. */
   private unreported = new Set<number>()
-  private isOver = false
 
   constructor(
     private readonly measurer: MiningMeasurerOptions,
     private readonly file: MinedFile,
     private readonly options: MeasureMapOptions,
-    private readonly measuresMissing: boolean,
+    /**
+     * How many threads it may have now. Left out, it only has what was measured before, and measures
+     * nothing.
+     */
+    private readonly maxThreads?: () => number,
   ) {}
 
   async run(): Promise<MeasuredMiningBase[]> {
@@ -269,7 +419,6 @@ class Measurement {
       this.addWorker()
       return await this.done
     } finally {
-      this.isOver = true
       signal?.removeEventListener('abort', onAbort)
       for (const worker of this.workers) {
         this.endWorker(worker)
@@ -277,98 +426,57 @@ class Measurement {
     }
   }
 
-  private maxThreads(): number {
-    const { cpuThreads, isGameRunning } = this.measurer
-    const half = Math.max(1, Math.floor(cpuThreads / 2))
-    return isGameRunning() ? Math.min(MAX_THREADS_BESIDE_GAME, half) : half
-  }
-
   private addWorker(): void {
-    const { createWorker = startWorker, dbPath } = this.measurer
     const added: PoolWorker = {
-      worker: createWorker({
-        path: this.file.path,
-        hash: this.file.hash,
-        standing: this.options.demoed?.standing,
-        dbPath,
+      worker: new WorkerOnMap(this.measurer, this.file, this.options.demoed?.standing, {
+        onAnswer: answer => this.onAnswer(added, answer),
+        onFailure: err => this.done.reject(err),
       }),
       isReady: false,
     }
     this.workers.add(added)
-    this.expectResponse(added)
-
-    let fatalError: unknown
-    added.worker
-      .on('message', message => {
-        if (!this.isOver && this.workers.has(added)) {
-          this.onMessage(added, message)
-        }
-      })
-      .on('error', err => {
-        // `exit` fires after this and fails the measurement.
-        fatalError = err
-      })
-      .on('exit', () => {
-        if (this.workers.has(added)) {
-          const cause = fatalError ? `: ${getErrorStack(fatalError) ?? String(fatalError)}` : ''
-          this.done.reject(new Error(`mining worker exited while measuring${cause}`))
-        }
-      })
   }
 
   private endWorker(worker: PoolWorker): void {
-    clearTimeout(worker.timer)
     this.workers.delete(worker)
-    worker.worker.terminate().catch(() => {})
+    worker.worker.end()
   }
 
-  private expectResponse(worker: PoolWorker): void {
-    clearTimeout(worker.timer)
-    worker.timer = setTimeout(() => {
-      this.done.reject(new Error(`mining worker didn't respond within ${RESPONSE_TIMEOUT_MS}ms`))
-    }, RESPONSE_TIMEOUT_MS)
-  }
-
-  private onMessage(worker: PoolWorker, message: MiningWorkerMessage): void {
-    switch (message.type) {
-      case 'warning':
-        this.measurer.logger.warning(`Measuring mining: ${message.message}`)
-        return
-      case 'failed':
-        this.done.reject(failureError(message))
-        return
+  private onAnswer(worker: PoolWorker, answer: Answer): void {
+    switch (answer.type) {
       case 'opened':
-        if (!this.measuresMissing) {
-          this.done.resolve(this.withRatesOfDemo(message.bases))
+        if (!this.maxThreads) {
+          this.done.resolve(this.withRatesOfDemo(answer.bases))
           return
         }
         worker.isReady = true
         if (!this.bases) {
-          this.plan(this.withRatesOfDemo(message.bases), message.fileBases)
+          this.plan(this.withRatesOfDemo(answer.bases), answer.fileBases)
         }
         break
       case 'measured':
-        this.finishJob(worker, message.rates)
+        this.finishJob(worker, answer.rates)
         break
       case 'unmeasurable': {
         const { base, race } = worker.job!
         this.measurer.logger.warning(
           `Couldn't measure the base at ${this.bases![base].townHall.join(', ')} ` +
-            `for '${race}': ${message.error}`,
+            `for '${race}': ${answer.error}`,
         )
         this.finishJob(worker, undefined)
         break
       }
+      case 'gasSpotsFound':
+        return
       default:
-        message satisfies never
+        answer satisfies never
     }
 
-    clearTimeout(worker.timer)
     if (this.missing.every(count => count === 0)) {
       this.done.resolve(this.bases!)
       return
     }
-    this.assignJobs()
+    this.assignJobs(this.maxThreads!())
   }
 
   private withRatesOfDemo(bases: MeasuredMiningBase[]): MeasuredMiningBase[] {
@@ -391,7 +499,9 @@ class Measurement {
       return first && isSamePoint(bases[base].townHall, first) ? 1 : 2
     }
     this.order = bases.map((_, i) => i).sort((a, b) => rank(a) - rank(b))
-    this.jobs = this.order.flatMap(base => plans[base].races.map(race => ({ base, race })))
+    this.jobs = this.order.flatMap(base =>
+      plans[base].races.map(race => ({ type: 'measure' as const, base, race })),
+    )
     this.missing = plans.map(({ races }) => races.length)
     this.measurer.logger.verbose(
       `Measuring mining at ${this.missing.filter(count => count > 0).length} of ` +
@@ -420,10 +530,9 @@ class Measurement {
 
   /**
    * Gives the workers that wait for one a job each, with as many workers as there may be now: that
-   * changes when a game starts or ends.
+   * changes when a game starts or ends, and with a search for spots.
    */
-  private assignJobs(): void {
-    const maxThreads = this.maxThreads()
+  private assignJobs(maxThreads: number): void {
     for (const worker of this.workers) {
       if (worker.job) {
         continue
@@ -432,8 +541,7 @@ class Measurement {
         this.endWorker(worker)
       } else if (worker.isReady) {
         worker.job = this.jobs.shift()!
-        worker.worker.postMessage(worker.job)
-        this.expectResponse(worker)
+        worker.worker.ask(worker.job)
       }
     }
     const busy = Array.from(this.workers).filter(({ job }) => job).length

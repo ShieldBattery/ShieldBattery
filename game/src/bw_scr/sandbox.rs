@@ -9,7 +9,7 @@
 //! some of its computers off ([`computer_ai`]), and its players at start locations its setup picked
 //! ([`start`]). Nobody in it is ever defeated ([`defeat`]). What its workers bring in is counted,
 //! for the controls to show ([`mining`]) beside what the app measured that they could at best
-//! ([`best_rates`]). A game on a map file that is being edited follows the file ([`map_file`]):
+//! ([`best_rates`]) and where a building has a geyser give more ([`gas_spots`]). A game on a map file that is being edited follows the file ([`map_file`]):
 //! minerals, geysers and critters change as they do there ([`map_units`]), and anything else starts
 //! the game again ([`reload`]), in the position it was in ([`carry_over`]).
 //!
@@ -55,6 +55,7 @@ mod creep;
 #[cfg(debug_assertions)]
 pub(crate) mod debug;
 mod defeat;
+mod gas_spots;
 mod map_file;
 mod map_units;
 mod mining;
@@ -79,6 +80,8 @@ use carry_over::AiHandover;
 use conditions::CheatSetting;
 pub(super) use control::intercept as intercept_command;
 pub(super) use control::{SelectGesture, draw_as_person, note_gesture, note_selected};
+pub use gas_spots::updated as gas_spots_updated;
+pub(super) use gas_spots::{best_open as best_gas_spot, selected_geyser};
 pub(super) use mining::{MinedField, PerMinute, field_of as field_of_worker, mined};
 pub use mode::Mode;
 use neutral_sight::TargetOrders;
@@ -353,6 +356,7 @@ pub(super) fn reset_for_game_init() {
     unit_upgrades::reset_for_game_init();
     mining::reset_for_game_init();
     best_rates::reset_for_game_init();
+    gas_spots::reset_for_game_init();
     computer_ai::reset_for_game_init();
     carry_over::reset_for_game_init();
     mode::reset_for_game_init();
@@ -696,6 +700,7 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 mining::show(on);
                 if !on {
                     best_rates::hidden();
+                    gas_spots::hidden();
                 }
             }
             SandboxAction::MeasureMining { x, y } => best_rates::measure(Some([x, y])),

@@ -1539,6 +1539,41 @@ fn what_the_best_spots_give_is_written_left_of_the_biggest_patch_of_them() {
     assert!((rate.center().y - row.y).abs() < 4.0, "{rate:?} at {row:?}");
 }
 
+#[test]
+fn a_building_for_gas_is_named_on_the_side_away_from_the_geyser() {
+    let (_, mut view) = demo();
+    view.units[0].footprint = (96, 64);
+    let name = view.units[0].name.clone();
+    let screen = Rect::from_min_size(pos2(0.0, 0.0), SCREEN);
+    for geyser_below in [true, false] {
+        view.mining = Some(MiningView {
+            gas_spot: Some(GasSpotView {
+                unit_id: view.units[0].unit_id,
+                position: (432, 192),
+                geyser: (528, if geyser_below { 224 } else { 160 }),
+                per_minute: 657,
+            }),
+            ..MiningView::default()
+        });
+        let texts = written(&view);
+        let rate = texts.iter().find(|x| x.0 == "657").unwrap().1;
+        // The palette may say it too.
+        let mut named = texts.iter().filter(|x| x.0 == name).map(|x| x.1);
+        let named = named
+            .find(|x| x.y_range().contains(rate.center().y))
+            .unwrap();
+        let label = named.union(rate);
+        let top = view.map_window.to_screen(screen, (432, 160));
+        let bottom = view.map_window.to_screen(screen, (432, 224));
+        assert!(named.right() < rate.left());
+        assert!(label.x_range().contains(top.x), "{label:?} at {top:?}");
+        match geyser_below {
+            true => assert!(label.bottom() < top.y && label.bottom() > top.y - 20.0),
+            false => assert!(label.top() > bottom.y && label.top() < bottom.y + 20.0),
+        }
+    }
+}
+
 /// The controls of a demo whose bases are measured as `measure` says.
 fn measuring(measure: MeasureView) -> SandboxView {
     let (_, mut view) = demo();

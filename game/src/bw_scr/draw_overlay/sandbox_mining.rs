@@ -5,12 +5,13 @@ use std::collections::HashMap;
 
 use bw_dat::Unit;
 use overlay_ui::sandbox::{
-    Ahead, BaseMinerals, BaseView, BestSpotsView, FieldRate, FieldView, MiningView,
+    Ahead, BaseMinerals, BaseView, BestSpotsView, FieldRate, FieldView, GasSpotView, MiningView,
 };
 
 use super::BwVars;
 use super::sandbox_controls::{is_seen, unit_area};
 use crate::app_messages::{MapPoint, MiningBase};
+use crate::bw::get_bw;
 use crate::bw::players::AssignedRace;
 use crate::bw_scr::sandbox::{self, BestRates, MinedField, PanelState, PerMinute};
 
@@ -100,6 +101,7 @@ pub(super) fn mining_view(bw: &BwVars, state: &PanelState) -> Option<MiningView>
         })
         .collect();
     let selection: Vec<Unit> = bw.client_selection.iter().flatten().copied().collect();
+    let gas_spot = gas_spot(&selection);
     let person = state.players.iter().find(|x| x.you);
     let selected = match selection[..] {
         [worker] if worker.id().is_worker() => unsafe { sandbox::field_of_worker(worker) },
@@ -111,7 +113,23 @@ pub(super) fn mining_view(bw: &BwVars, state: &PanelState) -> Option<MiningView>
         race: sandbox::shown_race(selection, person.and_then(|x| x.race)),
         selected: selected.map(center),
     };
-    Some(sandbox::with_best_rates(|best| scene.view(best, is_known)))
+    Some(MiningView {
+        gas_spot,
+        ..sandbox::with_best_rates(|best| scene.view(best, is_known))
+    })
+}
+
+/// Where a building has the geyser in `selection` give more.
+fn gas_spot(selection: &[Unit]) -> Option<GasSpotView> {
+    let geyser = sandbox::selected_geyser(selection)?;
+    // SAFETY: The overlay is built in the game's draw, on its main thread.
+    let (building, spot) = unsafe { sandbox::best_gas_spot(get_bw(), geyser) }?;
+    Some(GasSpotView {
+        unit_id: building.0,
+        position: (spot.position[0], spot.position[1]),
+        geyser: (geyser[0], geyser[1]),
+        per_minute: whole(spot.per_minute),
+    })
 }
 
 /// Whether `unit` is a mineral field, a geyser or a gas building.
@@ -176,6 +194,7 @@ impl Scene {
                 .collect(),
             bases: self.bases(best, is_known),
             best_spots: self.best_spots(best),
+            gas_spot: None,
             measure: best.measure_view(),
         }
     }

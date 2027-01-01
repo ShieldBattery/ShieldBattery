@@ -6,9 +6,9 @@ use egui::{Color32, Rect};
 use overlay_ui::observer::ProductionIcon;
 use overlay_ui::sandbox::{
     Ahead, BaseMinerals, BaseView, BestSpotsView, BlockedTiles, Cheat, FieldRate, FieldView,
-    MapSave, MapUnitView, MapWindow, MeasureView, MiningView, Mode, NEUTRAL_PLAYER, PlayerView,
-    Research, ResearchState, SPOT_SIZE, SandboxUi, SandboxView, SelectedUpgradeView, SelectionView,
-    SpawnRace, StateUnavailable, research_views, spawn_units,
+    GasSpotView, MapSave, MapUnitView, MapWindow, MeasureView, MiningView, Mode, NEUTRAL_PLAYER,
+    PlayerView, Research, ResearchState, SPOT_SIZE, SandboxUi, SandboxView, SelectedUpgradeView,
+    SelectionView, SpawnRace, StateUnavailable, research_views, spawn_units,
 };
 use serde::{Deserialize, Serialize};
 
@@ -201,6 +201,12 @@ impl MiningKnob {
                     .chain([(160, 104), (152, 192), (160, 192)])
                     .collect(),
                 per_minute: 65,
+            }),
+            gas_spot: geyser.is_some().then(|| GasSpotView {
+                unit_id: 156,
+                position: (400, 160),
+                geyser: (280, 93),
+                per_minute: 306,
             }),
             measure: match self {
                 MiningKnob::Nothing | MiningKnob::OneEach => Some(MeasureView::Offered),

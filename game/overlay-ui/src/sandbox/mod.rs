@@ -339,6 +339,8 @@ pub struct MiningView {
     pub bases: Vec<BaseView>,
     /// Where to send the selected worker to its mineral field from, where that makes a difference.
     pub best_spots: Option<BestSpotsView>,
+    /// Where a building has the selected geyser give more, where there is such a place.
+    pub gas_spot: Option<GasSpotView>,
     /// Whether the bases are being measured, unless there is nothing to measure.
     pub measure: Option<MeasureView>,
 }
@@ -400,6 +402,19 @@ pub enum BaseMinerals {
 pub struct BestSpotsView {
     /// The map pixels to send it from, [`SPOT_SIZE`] apart.
     pub spots: Vec<(i32, i32)>,
+    pub per_minute: u32,
+}
+
+/// A place for a building beside a geyser.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct GasSpotView {
+    /// The building, one of [`SandboxView::units`].
+    pub unit_id: u16,
+    /// The map pixel its center goes at.
+    pub position: (i32, i32),
+    /// The map pixel the center of the geyser is at.
+    pub geyser: (i32, i32),
+    /// What the geyser gives with it there and three workers.
     pub per_minute: u32,
 }
 

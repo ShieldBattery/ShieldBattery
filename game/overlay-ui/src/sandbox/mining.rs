@@ -1,6 +1,6 @@
 //! What workers bring in, written over the map: on each mineral field and geyser what it gives a
 //! minute, over each town hall what the base gets in all, and on the ground where to send the
-//! selected worker to its mineral field from.
+//! selected worker to its mineral field from, or where a building has the selected geyser give more.
 //!
 //! What would be brought in is grey, until workers bring something in. A mineral field that gives
 //! less than it could then says so in red beside its best, and one that gives that is green.
@@ -9,13 +9,14 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use egui::{
-    Color32, Context, Galley, Id, LayerId, Mesh, Order, Painter, Pos2, Rect, Shape, Stroke, Vec2,
-    pos2, vec2,
+    Color32, Context, Galley, Id, LayerId, Mesh, Order, Painter, Pos2, Rect, Shape, Stroke,
+    StrokeKind, Vec2, pos2, vec2,
 };
 
 use super::map::map_field;
 use super::{
-    Ahead, BaseMinerals, BaseView, BestSpotsView, FieldRate, MiningView, SPOT_SIZE, SandboxView,
+    Ahead, BaseMinerals, BaseView, BestSpotsView, FieldRate, GasSpotView, MiningView, SPOT_SIZE,
+    SandboxView, SpawnUnitView,
 };
 use crate::colors::BLUE10;
 use crate::kit::text::{self, BodyWeight, TextSpec};
@@ -34,6 +35,9 @@ const AMOUNT_GAP: f32 = 12.0;
 
 /// The room between the best spots and what a worker sent from them brings in.
 const BESIDE_SPOTS: f32 = 6.0;
+
+/// The room between the place for a building and what the geyser gives with one there.
+const BESIDE_GAS_SPOT: f32 = 5.0;
 
 /// The color of what is only expected.
 const AHEAD: Color32 = theme::TEXT_DIM;
@@ -116,6 +120,11 @@ pub(super) fn draw(ctx: &Context, view: &SandboxView, mining: &MiningView) {
     let look = Look::of_field();
     if let Some(best) = &mining.best_spots {
         draw_spots(&painter, &look, best, on_screen);
+    }
+    if let Some(spot) = &mining.gas_spot
+        && let Some(building) = view.unit(spot.unit_id)
+    {
+        draw_gas_spot(&painter, &look, building, spot, on_screen);
     }
     for (area, rate) in mining.fields.iter().map(|x| (on_screen(x.area), x.rate)) {
         if field.intersects(area) {
@@ -267,6 +276,42 @@ fn draw_spots(
             around.left() - BESIDE_SPOTS - size.x,
             around.center().y - size.y * 0.5,
         )
+    });
+}
+
+/// Outlines where a building has a geyser give more, and writes which one and how much above or
+/// under it, on the side that is away from what is written on the geyser.
+fn draw_gas_spot(
+    painter: &Painter,
+    look: &Look,
+    building: &SpawnUnitView,
+    spot: &GasSpotView,
+    on_screen: impl Fn([i32; 4]) -> Rect,
+) {
+    let (x, y) = spot.position;
+    let (width, height) = building.footprint;
+    let (width, height) = (i32::from(width), i32::from(height));
+    let (left, top) = (x - width / 2, y - height / 2);
+    let area = on_screen([left, top, left + width, top + height]);
+    let fill = theme::alpha(theme::TEXT_POSITIVE, 0.18);
+    painter.rect_filled(area, theme::radius(2), fill);
+    painter.add(Shape::rect_stroke(
+        area,
+        theme::radius(2),
+        Stroke::new(1.5, theme::TEXT_POSITIVE),
+        StrokeKind::Outside,
+    ));
+    let parts = [
+        Part::Note(building.name.clone(), theme::TEXT_SECONDARY),
+        Part::Icon(ResourceGlyph::Gas),
+        Part::number(spot.per_minute, theme::TEXT_POSITIVE),
+    ];
+    label(painter, look, &parts, |size| {
+        let y = match spot.geyser.1 > spot.position.1 {
+            true => area.top() - BESIDE_GAS_SPOT - size.y,
+            false => area.bottom() + BESIDE_GAS_SPOT,
+        };
+        pos2(area.center().x - size.x * 0.5, y)
     });
 }
 

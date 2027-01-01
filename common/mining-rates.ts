@@ -92,6 +92,45 @@ export interface DemoMiningRequest {
   standing?: StandingOnMap
 }
 
+/** A place for a building beside a geyser. */
+export interface GasSpot {
+  /** Where the building's center goes. */
+  position: MapPoint
+  /** What the geyser gives with the building there and 3 workers, in gas a minute at Fastest. */
+  perMinute: number
+}
+
+/** Where a building has a geyser give more. */
+export interface GasSpots {
+  /** The unit type of the building. */
+  building: number
+  /**
+   * Every place for it that makes a difference, the best one first. Some may be closed to it in the
+   * game: what has creep, and where units are, isn't taken into account.
+   */
+  spots: ReadonlyArray<GasSpot>
+}
+
+/** What a running demo wants to know of a geyser, in place of any it wanted to know of before. */
+export interface DemoGasSpotsRequest {
+  /** What the answer will have as its `request`. */
+  id: number
+  /** The path of the copy of its map file the demo has on, which a save of the file changes. */
+  mapPath: string
+  /** The center of the geyser. */
+  geyser: MapPoint
+  /** The race of the workers and the building. */
+  race: AssignedRaceChar
+  /** What stands on the map. Left out, it is as its file has it. */
+  standing?: StandingOnMap
+}
+
+/** What a running demo is told of a geyser it asked about. */
+export interface DemoGasSpotsUpdate extends GasSpots {
+  /** The `id` of the request this answers. */
+  request: number
+}
+
 /** What a running demo is told of how its map mines. */
 export interface DemoMiningUpdate {
   /** The `id` of the request this is about. */

@@ -1,5 +1,7 @@
 import { getErrorStack } from '../../common/errors'
 import {
+  DemoGasSpotsRequest,
+  DemoGasSpotsUpdate,
   DemoMiningRequest,
   DemoMiningUpdate,
   MapPoint,
@@ -84,6 +86,21 @@ export function readDemoMiningRequest(payload: any): DemoMiningRequest | undefin
   }
 }
 
+/** Reads what a demo asked of a geyser, or returns `undefined` if that isn't valid. */
+export function readDemoGasSpotsRequest(payload: any): DemoGasSpotsRequest | undefined {
+  const { id, mapPath } = payload ?? {}
+  const geyser = readMapPoint(payload?.geyser)
+  const race = ALL_ASSIGNED_RACE_CHARS.find(r => r === payload?.race)
+  const standing = readStanding(payload?.standing)
+  return Number.isInteger(id) &&
+    typeof mapPath === 'string' &&
+    geyser &&
+    race &&
+    (standing || !payload.standing)
+    ? { id, mapPath, geyser, race, ...(standing && { standing }) }
+    : undefined
+}
+
 /** The copy of a map file a demo is played on. */
 export interface DemoedFile extends MinedFile {
   /** The path of the file on this PC it was copied from, if it is of one that the demo follows. */
@@ -91,9 +108,11 @@ export interface DemoedFile extends MinedFile {
 }
 
 export interface DemoMiningOptions {
-  measurer: Pick<MiningMeasurer, 'measure' | 'lookUp'>
+  measurer: Pick<MiningMeasurer, 'measure' | 'lookUp' | 'findGasSpots'>
   /** Tells the demo `gameId` something about how its map mines. */
   tell: (gameId: string, update: DemoMiningUpdate) => void
+  /** Tells the demo `gameId` what it asked of a geyser. */
+  tellGasSpots: (gameId: string, update: DemoGasSpotsUpdate) => void
   logger: { verbose(message: string): void; error(message: string): void }
 }
 
@@ -133,6 +152,8 @@ export class DemoMining {
   private run: Run | undefined
   /** Stops finding out whether the last request makes a difference to what is being measured. */
   private comparing: AbortController | undefined
+  /** Stops the last search for where a building has a geyser give more. */
+  private searching: { gameId: string; abort: AbortController } | undefined
 
   constructor(private readonly options: DemoMiningOptions) {}
 
@@ -144,6 +165,7 @@ export class DemoMining {
     if (request.want === 'nothing') {
       run?.abort.abort()
       this.run = undefined
+      this.searching?.abort.abort()
       return
     }
     const asksForTheSame =
@@ -182,6 +204,30 @@ export class DemoMining {
       })
   }
 
+  /** Finds what the demo `gameId`, played on the map file `file`, asked of a geyser. */
+  handleGasSpots(gameId: string, file: DemoedFile, request: DemoGasSpotsRequest): void {
+    this.searching?.abort.abort()
+    const abort = new AbortController()
+    this.searching = { gameId, abort }
+    const { signal } = abort
+    const { id, geyser, race, standing } = request
+    this.options.measurer
+      .findGasSpots(file, { geyser, race, standing, signal })
+      .then(found => {
+        if (!signal.aborted) {
+          this.options.tellGasSpots(gameId, { request: id, ...found })
+        }
+      })
+      .catch(err => {
+        if (!signal.aborted) {
+          this.options.logger.error(
+            `Couldn't find where a building speeds up the geyser at ${geyser.join(', ')} ` +
+              `of ${file.hash}: ${getErrorStack(err)}`,
+          )
+        }
+      })
+  }
+
   /** Keeps what the demo `gameId` was told for the game that is started in place of it. */
   willBeReplaced(gameId: string): void {
     if (this.demo?.gameId === gameId) {
@@ -191,6 +237,10 @@ export class DemoMining {
 
   /** Stops what the demo `gameId` asked for. */
   stop(gameId: string): void {
+    if (this.searching?.gameId === gameId) {
+      this.searching.abort.abort()
+      this.searching = undefined
+    }
     if (this.demo?.gameId !== gameId) {
       return
     }

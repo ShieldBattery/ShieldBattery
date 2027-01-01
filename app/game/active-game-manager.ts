@@ -36,7 +36,12 @@ import { NetcodeV2ServerSetup, NetcodeV2Setup } from '../../common/games/netcode
 import { GameClientPlayerResult } from '../../common/games/results'
 import { SandboxRestartRequest } from '../../common/games/sandbox-restart'
 import { GameBlockRequestFailure, InGameReportRequest, InGameReportResult } from '../../common/ipc'
-import { DemoMiningRequest, DemoMiningUpdate } from '../../common/mining-rates'
+import {
+  DemoGasSpotsRequest,
+  DemoGasSpotsUpdate,
+  DemoMiningRequest,
+  DemoMiningUpdate,
+} from '../../common/mining-rates'
 import { DEFAULT_LOCAL_SETTINGS } from '../../common/settings/default-settings'
 import { keepsReplaysAlongsideGames, LocalSettings } from '../../common/settings/local-settings'
 import {
@@ -266,6 +271,8 @@ export type ActiveGameManagerEvents = {
   sandboxRestart: [gameId: string, mapPath: string, request: SandboxRestartRequest]
   /** A sandbox game asks how the map file it's played on mines. */
   sandboxMining: [gameId: string, file: DemoedFile, request: DemoMiningRequest]
+  /** A sandbox game asks where a building has a geyser of its map give more. */
+  sandboxGasSpots: [gameId: string, file: DemoedFile, request: DemoGasSpotsRequest]
 }
 
 @singleton()
@@ -1303,25 +1310,43 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
   }
 
   handleSandboxMining(gameId: string, request: DemoMiningRequest) {
+    const file = this.getDemoedFile(gameId, request.mapPath)
+    if (file) {
+      this.emit('sandboxMining', gameId, file, request)
+    }
+  }
+
+  handleSandboxGasSpots(gameId: string, request: DemoGasSpotsRequest) {
+    const file = this.getDemoedFile(gameId, request.mapPath)
+    if (file) {
+      this.emit('sandboxGasSpots', gameId, file, request)
+    }
+  }
+
+  /** The map file at `mapPath`, if the sandbox game `gameId` is or was played on that. */
+  private getDemoedFile(gameId: string, mapPath: string): DemoedFile | undefined {
     const game = this.gameFor(gameId)
     const setup = game?.config?.setup
     if (!setup?.isSandbox || !setup.mapPath || isReplayMapInfo(setup.map)) {
-      return
+      return undefined
     }
     // The game only has copies it was told of
-    const { mapPath } = request
     const hash = mapPath === setup.mapPath ? setup.map.hash : game?.savedMaps?.get(mapPath)
     if (hash === undefined) {
       log.error(`Game ${gameId} asked for the mining rates of a map file it isn't played on`)
-      return
+      return undefined
     }
-    const source = this.getLocalMapFile(gameId)?.path
-    this.emit('sandboxMining', gameId, { path: mapPath, hash, source }, request)
+    return { path: mapPath, hash, source: this.getLocalMapFile(gameId)?.path }
   }
 
   /** Tells a sandbox game how the map it's played on mines. */
   sendSandboxMining(gameId: string, update: DemoMiningUpdate) {
     this.emit('gameCommand', gameId, 'sandboxMining', update)
+  }
+
+  /** Tells a sandbox game where a building has a geyser give more. */
+  sendSandboxGasSpots(gameId: string, update: DemoGasSpotsUpdate) {
+    this.emit('gameCommand', gameId, 'sandboxGasSpots', update)
   }
 
   handleReportPlayer(gameId: string, request: InGameReportRequest) {

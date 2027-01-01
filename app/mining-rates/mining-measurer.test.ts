@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { MeasuredMiningBase, RaceMining } from '../../common/mining-rates'
+import { GasSpots, MeasuredMiningBase, RaceMining } from '../../common/mining-rates'
 import {
   KnownToDemo,
   MeasureMapOptions,
@@ -10,7 +10,7 @@ import {
   NotMeleeMapError,
   RESPONSE_TIMEOUT_MS,
 } from './mining-measurer'
-import { MeasureRequest, MiningWorkerData, MiningWorkerMessage } from './worker/messages'
+import { MiningWorkerData, MiningWorkerMessage, MiningWorkerRequest } from './worker/messages'
 
 const FILE = { path: 'C:\\Maps\\Plain Title.scx', hash: 'abc' }
 const RATES: RaceMining = { patches: [], geysers: [] }
@@ -30,8 +30,11 @@ class FakeWorker extends EventEmitter {
     super()
   }
 
-  postMessage({ base, race }: MeasureRequest) {
-    this.given.push({ worker: this, job: `${base}${race}` })
+  postMessage(request: MiningWorkerRequest) {
+    const { race } = request
+    const job =
+      request.type === 'measure' ? `${request.base}${race}` : `${request.geyser.join(',')}${race}`
+    this.given.push({ worker: this, job })
   }
 
   async terminate() {
@@ -238,6 +241,86 @@ describe('app/mining-rates/mining-measurer/MiningMeasurer', () => {
     expect(workers).toHaveLength(2)
     workers[1].send({ type: 'opened', bases: [base(0)], fileBases: [base(0)] })
     await expect(result).resolves.toEqual([base(0)])
+  })
+
+  describe('when looking for spots beside a geyser', () => {
+    const FOUND: GasSpots = { building: 156, spots: [{ position: [80, 64], perMinute: 306 }] }
+
+    async function findGasSpots(signal?: AbortSignal, race: 'p' | 't' = 'p') {
+      const result = measurer.findGasSpots(FILE, { geyser: [64, 32], race, signal })
+      // Asserted on by the tests that expect it
+      result.catch(() => {})
+      await vi.advanceTimersByTimeAsync(0)
+      return { result, worker: workers.at(-1)! }
+    }
+
+    test('finds them while a map is measured, which leaves a thread to it', async () => {
+      isGameRunning = true
+      await measure()
+      open([base(0), base(1)])
+      expect(running()).toHaveLength(2)
+
+      const { result, worker } = await findGasSpots()
+      worker.send({ type: 'opened', bases: [], fileBases: [] })
+      expect(given.pop()).toEqual({ worker, job: '64,32p' })
+      given.shift()!.worker.send({ type: 'measured', rates: RATES })
+      expect(running()).toHaveLength(2)
+      expect(running()).toContain(worker)
+
+      worker.send({ type: 'gasSpotsFound', found: FOUND })
+      await expect(result).resolves.toEqual(FOUND)
+      expect(running()).not.toContain(worker)
+      given.shift()!.worker.send({ type: 'measured', rates: RATES })
+      expect(running()).toHaveLength(2)
+    })
+
+    test('remembers them for as long as the base stays as it is', async () => {
+      const withGeyser = (key: string) => [
+        base(0),
+        { ...base(1), key, geysers: [[64, 32]] as const },
+      ]
+      const openOn = (key: string, worker: FakeWorker) =>
+        worker.send({ type: 'opened', bases: withGeyser(key), fileBases: [] })
+      const first = await findGasSpots()
+      openOn('a', first.worker)
+      first.worker.send({ type: 'gasSpotsFound', found: FOUND })
+      await first.result
+      given = []
+
+      const again = await findGasSpots()
+      openOn('a', again.worker)
+      await expect(again.result).resolves.toEqual(FOUND)
+      expect(given).toEqual([])
+      expect(running()).toEqual([])
+
+      openOn('changed', (await findGasSpots()).worker)
+      openOn('a', (await findGasSpots(undefined, 't')).worker)
+      expect(given.map(({ job }) => job)).toEqual(['64,32p', '64,32t'])
+    })
+
+    test('stops when told to', async () => {
+      const abort = new AbortController()
+      const { result } = await findGasSpots(abort.signal)
+      abort.abort()
+      await expect(result).rejects.toBe(abort.signal.reason)
+      expect(running()).toEqual([])
+    })
+
+    test('fails if the geyser or the file is no good, or the worker never answers', async () => {
+      const noGeyser = await findGasSpots()
+      noGeyser.worker.send({ type: 'opened', bases: [], fileBases: [] })
+      noGeyser.worker.send({ type: 'unmeasurable', error: 'no such geyser' })
+      await expect(noGeyser.result).rejects.toThrow('no such geyser')
+
+      const noFile = await findGasSpots()
+      noFile.worker.send({ type: 'failed', reason: 'fileUnavailable', error: 'gone' })
+      await expect(noFile.result).rejects.toThrow(MinedFileUnavailableError)
+
+      const hung = await findGasSpots()
+      await vi.advanceTimersByTimeAsync(RESPONSE_TIMEOUT_MS)
+      await expect(hung.result).rejects.toThrow("didn't respond")
+      expect(running()).toEqual([])
+    })
   })
 
   describe('in a demo', () => {

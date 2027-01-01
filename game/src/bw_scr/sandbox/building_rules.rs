@@ -11,7 +11,7 @@ use bw_dat::UnitId;
 use overlay_ui::sandbox::BlockedTiles;
 use scr_analysis::{Analysis, scarf};
 
-use super::{footprint_tiles, tile_indexes};
+use super::{OCCUPIED_TILE, footprint_tiles, tile_indexes};
 use crate::bw::{self, Bw, get_bw};
 use crate::bw_scr::{BwScr, Value};
 
@@ -32,6 +32,10 @@ type UpdatePlacementState =
 /// The tile flags of a tile player 0 doesn't see now and hasn't explored. The next players' are the
 /// bits above each.
 const UNSEEN_BY_FIRST_PLAYER: u32 = 0x0101;
+
+/// The tile flags of ground no building goes on: unbuildable, and only walkable in part.
+pub(super) const UNBUILDABLE_TILE: u32 = 0x0080_0000 | 0x2000_0000;
+const CREEP_TILE: u32 = 0x0040_0000;
 
 pub(super) struct BuildingRules {
     update_placement_state: UpdatePlacementState,
@@ -144,6 +148,36 @@ impl Drop for SeenTiles<'_> {
                 }
             }
         }
+    }
+}
+
+/// The tile flags of what keeps a building of `unit_id` off a tile: the ground, another building, and
+/// creep under one that isn't Zerg.
+pub(super) fn closed_by(unit_id: UnitId) -> u32 {
+    let is_zerg = unit_id.require_creep() || unit_id.primary_race() == Some(bw_dat::Race::Zerg);
+    match is_zerg {
+        true => UNBUILDABLE_TILE | OCCUPIED_TILE,
+        false => UNBUILDABLE_TILE | OCCUPIED_TILE | CREEP_TILE,
+    }
+}
+
+/// Whether the ground, the creep and the buildings there let a building of `unit_id`, one that needs
+/// no power, go at map pixel `position`. Units that can move out of its way are left out, other than
+/// in [`BuildingRules::blocked_tiles`].
+pub(super) unsafe fn is_open_to(bw: &BwScr, unit_id: UnitId, position: (i32, i32)) -> bool {
+    let footprint = footprint_tiles(unit_id, position);
+    let (_, _, width, height) = footprint;
+    unsafe {
+        let game = bw_dat::Game::from_ptr(bw.game());
+        let Some(flags) = bw.map_tile_flags_slice(game) else {
+            return false;
+        };
+        let tiles = tile_indexes(bw, footprint);
+        tiles.len() as i32 == width * height
+            && (tiles.iter()).all(|&tile| {
+                flags[tile] & closed_by(unit_id) == 0
+                    && (!unit_id.require_creep() || flags[tile] & CREEP_TILE != 0)
+            })
     }
 }
 

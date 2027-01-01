@@ -700,6 +700,44 @@ pub struct StandingOnMap {
     pub town_halls: Vec<PlacedAt>,
 }
 
+/// Payload of `/game/sandboxGasSpots`: a sandbox game asks where a building has one of its map's
+/// geysers give more, in place of any it asked about before.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxGasSpotsRequest {
+    /// What the answer has as its [`SandboxGasSpotsUpdate::request`].
+    pub id: u32,
+    /// See [`SandboxMiningRequest::map_path`].
+    pub map_path: String,
+    /// The center of the geyser.
+    pub geyser: MapPoint,
+    /// The race of the workers and the building.
+    pub race: AssignedRace,
+    pub standing: StandingOnMap,
+}
+
+/// Tells a sandbox game where a building has a geyser give more.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxGasSpotsUpdate {
+    /// The [`SandboxGasSpotsRequest::id`] this answers.
+    pub request: u32,
+    /// The building's unit type.
+    pub building: u16,
+    /// Every place for it that makes a difference, the best one first. Neither creep nor units were
+    /// taken into account.
+    pub spots: Vec<GasSpot>,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GasSpot {
+    /// Where the building's center goes.
+    pub position: MapPoint,
+    /// What the geyser gives with it there and three workers, in gas a minute at Fastest.
+    pub per_minute: f32,
+}
+
 /// Tells a sandbox game how its map mines.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1392,6 +1430,36 @@ mod tests {
         assert_eq!(rate.spots, [[3888, 176]]);
         assert_eq!(terran.patches[1].rate, None);
         assert_eq!(terran.geysers[0].four_workers, 307.0);
+    }
+
+    #[test]
+    fn a_sandbox_game_asks_and_is_told_of_a_geyser() {
+        let request = SandboxGasSpotsRequest {
+            id: 2,
+            map_path: "map.scx".into(),
+            geyser: [3904, 1888],
+            race: AssignedRace::Protoss,
+            standing: StandingOnMap::default(),
+        };
+        assert_eq!(
+            serde_json::to_value(request).expect("serializable"),
+            serde_json::json!({
+                "id": 2,
+                "mapPath": "map.scx",
+                "geyser": [3904, 1888],
+                "race": "p",
+                "standing": { "gone": [], "added": [], "townHalls": [] },
+            })
+        );
+        let update: SandboxGasSpotsUpdate = serde_json::from_value(serde_json::json!({
+            "request": 2,
+            "building": 156,
+            "spots": [{ "position": [3808, 1824], "perMinute": 305.5 }],
+        }))
+        .expect("valid update");
+        assert_eq!((update.request, update.building), (2, 156));
+        let spot = update.spots[0];
+        assert_eq!((spot.position, spot.per_minute), ([3808, 1824], 305.5));
     }
 
     #[test]
