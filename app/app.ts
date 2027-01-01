@@ -995,6 +995,7 @@ function setupIpc(localSettings: LocalSettingsManager, scrSettings: ScrSettingsM
   activeGameManager
     .on('gameProcessLaunching', gameId => {
       gameWindowMinimizer.gameLaunching(gameId)
+      replayLibrary?.gameLaunching(gameId)
     })
     .on('gameWindowShown', () => {
       // Waiting for the game's window keeps the app on screen (and in the foreground, so the game
@@ -1017,6 +1018,7 @@ function setupIpc(localSettings: LocalSettingsManager, scrSettings: ScrSettingsM
     })
     .on('gameProcessEnded', gameId => {
       gameWindowMinimizer.gameEnded(gameId)
+      replayLibrary?.gameEnded(gameId)
     })
     .on('gameStatus', status => {
       TypedIpcSender.from(mainWindow?.webContents).send('activeGameStatus', status)

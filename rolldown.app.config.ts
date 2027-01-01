@@ -84,6 +84,8 @@ export default defineConfig([
       // The replay library's DB, watcher and parser run in a worker thread; this is its entry,
       // loaded via `new Worker(...)` from the main bundle.
       'db-worker': path.join(ROOT, 'app/replay-library/worker/db-worker.ts'),
+      // Works out who won indexed replays, started by the index's worker when there are any to do.
+      'result-worker': path.join(ROOT, 'app/replay-library/worker/result-worker.ts'),
       // Likewise the local map index, in its own worker.
       'map-worker': path.join(ROOT, 'app/map-library/worker/map-worker.ts'),
       // The map index's file readers, started by its worker for each indexing pass.

@@ -3375,7 +3375,8 @@
       "inspector": {
         "empty": "Selecciona un replay para ver sus detalles",
         "inPlaylists": "En playlists",
-        "parseError": "No se pudo leer este replay."
+        "parseError": "No se pudo leer este replay.",
+        "unknownWinner": "Ganador desconocido"
       },
       "moveDown": "Bajar",
       "movedToRecycleBin": "Replay movido a la Papelera de reciclaje",

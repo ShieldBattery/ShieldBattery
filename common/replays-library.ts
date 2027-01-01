@@ -24,6 +24,29 @@ export interface ReplayLibraryPlayer {
   sbUserId?: SbUserId
 }
 
+/** How a replay's game ended for one of its players. */
+export interface ReplayPlayerResult {
+  /** The player's `ReplayLibraryPlayer.slot`. */
+  slot: number
+  result: 'win' | 'loss' | 'draw'
+}
+
+/** The results worked out for one indexed replay, by its index id. */
+export interface ReplayResults {
+  replayId: number
+  playerResults: ReplayPlayerResult[]
+}
+
+/** What the server answered about the game behind some ShieldBattery replays. */
+export interface ReplayGameResults {
+  gameId: string
+  /**
+   * The players' final results. Absent when the server has none to give (it holds no record of the
+   * game, or the game never got results), which leaves them to be worked out from the replay file.
+   */
+  results?: Array<{ userId: SbUserId; result: ReplayPlayerResult['result'] }>
+}
+
 /**
  * A single indexed replay, as exposed to the renderer. Everything here is derived from the local
  * replay index (no per-request parsing), and is JSON-safe (timestamps are unix ms, no `Date`/`Map`).
@@ -49,6 +72,11 @@ export interface ReplayLibraryEntry {
   /** True if the replay could not be parsed; only `path`/`fileName`/`fileSize` are meaningful then. */
   parseError: boolean
   players: ReplayLibraryPlayer[]
+  /**
+   * How the game ended for its players. Absent until it has been worked out, and empty when it was
+   * but the replay doesn't show who won.
+   */
+  playerResults?: ReplayPlayerResult[]
   /** Unix ms when this replay was bookmarked, or `undefined` if it isn't. */
   bookmarkedAt?: number
 }

@@ -16,6 +16,7 @@ import {
   findNetcodeV2EvidenceRecoveryCandidates,
   findUnreconciledGames,
   findUnreconciledV2GamesForProbe,
+  getGameResults,
   getGames,
   getGamesForUser,
   getNetcodeV2DebugInfo,
@@ -66,6 +67,24 @@ describe('games/game-models/findNetcodeV2EvidenceRecoveryCandidates', () => {
     const template = query.mock.calls[0][0]
     expect(template.text).not.toContain('AND id >')
     expect(template.values).toEqual([since, 100])
+  })
+})
+
+describe('games/game-models/getGameResults', () => {
+  test('looks every game up at once, treating malformed results as none', async () => {
+    const results = [[1, { result: 'win', race: 'p', apm: 200 }]]
+    const query = mockDbClient([
+      { id: 'a', results },
+      { id: 'b', results: {} },
+      { id: 'c', results: null },
+    ])
+    expect(await getGameResults(['a', 'b', 'c', 'd'])).toEqual([
+      { id: 'a', results },
+      { id: 'b', results: null },
+      { id: 'c', results: null },
+    ])
+    expect(query).toHaveBeenCalledTimes(1)
+    expect(query.mock.calls[0][0].values).toEqual([['a', 'b', 'c', 'd']])
   })
 })
 

@@ -28,11 +28,13 @@ import { MapDownloadOutcome, MapExtension } from './maps'
 import { ReplayChat } from './replays'
 import {
   ReplayBackfillProgress,
+  ReplayGameResults,
   ReplayLibraryEntry,
   ReplayLibraryFilters,
   ReplayLibraryFolderListing,
   ReplayLibraryStatus,
   ReplayPlaylist,
+  ReplayResults,
   ReplayTrashResult,
 } from './replays-library'
 import {
@@ -318,6 +320,16 @@ interface IpcInvokeables {
   replayLibrarySetBookmarked: (replayIds: number[], bookmarked: boolean) => Promise<number[]>
   /** Lists the local playlists, ordered per their manual arrangement. */
   replayLibraryListPlaylists: () => Promise<ReplayPlaylist[]>
+  /**
+   * Works out the results of these replays (see `ReplayLibraryEntry.playerResults`) ahead of the
+   * others in the index, in this order. They arrive as `replayLibraryResults`.
+   */
+  replayLibraryPrioritizeResults: (replayIds: number[]) => Promise<void>
+  /**
+   * Saves what the server answered about the games behind ShieldBattery replays. The results arrive
+   * back as `replayLibraryResults`; any game without them has its replays' worked out instead.
+   */
+  replayLibrarySetGameResults: (games: ReplayGameResults[]) => Promise<void>
   /** Creates a new, empty playlist, appended after the existing ones. Returns its new id. */
   replayLibraryCreatePlaylist: (name: string) => Promise<number>
   replayLibraryRenamePlaylist: (id: number, name: string) => Promise<void>
@@ -587,6 +599,12 @@ interface IpcMainSendables {
    * status fetch.
    */
   replayLibraryBackfillProgress: (progress: ReplayBackfillProgress | undefined) => void
+
+  /**
+   * Sent as results are worked out for indexed replays. They don't count as a change of the index
+   * (`replayLibraryChanged`), since they arrive steadily while there are many to get through.
+   */
+  replayLibraryResults: (results: ReplayResults[]) => void
 
   /** Sent whenever the local map index changes (files added, removed or updated). */
   localMapsChanged: () => void

@@ -48,6 +48,8 @@ export class ReplayLibraryService {
    * time) so a crashed worker respawns with the latest set, not the one it was first created with.
    */
   private watchedFolders: ReadonlyArray<string>
+  /** The game processes that are running, during which no replays' results are worked out. */
+  private readonly runningGames = new Set<string>()
 
   constructor(private readonly options: ReplayLibraryOptions) {
     this.watchedFolders = options.watchedFolders
@@ -163,7 +165,31 @@ export class ReplayLibraryService {
       ),
     )
 
+    ipcMain.handle('replayLibraryPrioritizeResults', async (_event, replayIds) =>
+      this.call('prioritizeResults', replayIds),
+    )
+    ipcMain.handle('replayLibrarySetGameResults', async (_event, games) =>
+      this.call('setGameResults', games),
+    )
+
     this.startWorker()
+  }
+
+  /** Leaves the computer to the game while one is running. */
+  gameLaunching(gameId: string): void {
+    this.runningGames.add(gameId)
+    this.updateResultsPaused()
+  }
+
+  gameEnded(gameId: string): void {
+    this.runningGames.delete(gameId)
+    this.updateResultsPaused()
+  }
+
+  private updateResultsPaused(): void {
+    this.call('setResultsPaused', this.runningGames.size > 0).catch(err => {
+      log.error(`Error pausing or resuming replay results: ${getErrorStack(err)}`)
+    })
   }
 
   /**
@@ -188,6 +214,7 @@ export class ReplayLibraryService {
     const workerData: ReplayDbWorkerData = {
       dbPath: this.options.dbPath,
       watchedFolders: [...this.watchedFolders],
+      resultsPaused: this.runningGames.size > 0,
     }
     // Its own entry in the same build output as this module, so the path holds wherever the app
     // runs from.
@@ -269,6 +296,9 @@ export class ReplayLibraryService {
         break
       case 'changed':
         this.options.getSender().send('replayLibraryChanged')
+        break
+      case 'results':
+        this.options.getSender().send('replayLibraryResults', message.results)
         break
       case 'log':
         log[message.level](message.message)

@@ -1,10 +1,13 @@
 import {
   ReplayBackfillProgress,
+  ReplayGameResults,
   ReplayLibraryEntry,
   ReplayLibraryFilters,
   ReplayLibraryFolderListing,
   ReplayLibraryStatus,
+  ReplayPlayerResult,
   ReplayPlaylist,
+  ReplayResults,
 } from '../../../common/replays-library'
 
 /** The data handed to the replay DB worker at construction time (via `workerData`). */
@@ -13,6 +16,8 @@ export interface ReplayDbWorkerData {
   dbPath: string
   /** Absolute paths of the replay folders to index (each watched recursively). */
   watchedFolders: string[]
+  /** Whether to hold off on working out replays' results, as with `setResultsPaused`. */
+  resultsPaused: boolean
 }
 
 /** A page of query results, matching `ReplayDb.query`'s return shape. */
@@ -58,6 +63,12 @@ export interface ReplayDbCalls {
    * rides the same call channel so it stays ordered with the queries the worker serves.
    */
   setWatchedFolders: (folders: string[]) => void
+  /** Works out these replays' results ahead of the others'. */
+  prioritizeResults: (replayIds: number[]) => void
+  /** Saves the server's results for the replays of these games. */
+  setGameResults: (games: ReplayGameResults[]) => void
+  /** Stops working out replays' results (e.g. while a game is running), or carries on with it. */
+  setResultsPaused: (paused: boolean) => void
 }
 
 // --- Main thread -> worker ---
@@ -104,6 +115,12 @@ export interface ChangedMessage {
   type: 'changed'
 }
 
+/** Replays' results that were just saved, forwarded to the renderer as `replayLibraryResults`. */
+export interface ResultsMessage {
+  type: 'results'
+  results: ReplayResults[]
+}
+
 /** A log line from the worker, written to the app log by the main thread (which owns the logger). */
 export interface LogMessage {
   type: 'log'
@@ -116,4 +133,30 @@ export type FromWorkerMessage =
   | CallResultMessage
   | BackfillProgressMessage
   | ChangedMessage
+  | ResultsMessage
   | LogMessage
+
+// --- DB worker -> result worker ---
+
+/** Asks the result worker who won a replay's game. */
+export interface ResultRequest {
+  id: number
+  path: string
+  /** Whether to play the game if the file doesn't show its result by itself. */
+  play: boolean
+}
+
+// --- Result worker -> DB worker ---
+
+export type ResultResponse = { id: number } & (
+  | { type: 'result'; playerResults: ReplayPlayerResult[] }
+  /** Only playing the game could tell, and the request didn't ask for that. */
+  | { type: 'needsPlaying' }
+  /** The file couldn't be read from disk. */
+  | { type: 'unreadable'; error: string }
+  /**
+   * The file's contents couldn't be parsed or played. After a `fatal` failure the worker can't be
+   * used again.
+   */
+  | { type: 'failed'; error: string; fatal: boolean }
+)

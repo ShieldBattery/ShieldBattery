@@ -14,11 +14,13 @@ import {
   GamePointsRefundErrorCode,
   GameReplayInfo,
   GET_GAMES_LIMIT,
+  GetBatchGameResultsResponse,
   GetGameResponse,
   GetGamesResponse,
   GetPendingReviewRequestsResponse,
   ManuallyResolveGameRequest,
   ManuallyResolveGameResponse,
+  MAX_BATCH_GAME_RESULTS,
   NullifyGamePointsRequest,
   NullifyGamePointsResponse,
   RecordReplayViewRequest,
@@ -80,6 +82,7 @@ import { GET_GAMES_QUERY_SCHEMA, getGameListSideData } from './game-list-data'
 import { GameLoader } from './game-loader'
 import {
   countCompletedGames,
+  getGameResults,
   getGames,
   getNetcodeV2DebugInfo,
   getNetcodeV2Session,
@@ -116,6 +119,14 @@ const gameInfoThrottle = createThrottle('gameInfo', {
 const gameResultsThrottle = createThrottle('gamesResults', {
   rate: 10,
   burst: 30,
+  window: 60000,
+})
+
+// Scrolling through a replay library asks for the results of every ShieldBattery game in it that the
+// client hasn't saved yet, a screenful at a time.
+const batchGameResultsThrottle = createThrottle('batchGameResults', {
+  rate: 60,
+  burst: 120,
   window: 60000,
 })
 
@@ -513,6 +524,25 @@ export class GameApi {
       hasMoreGames: games.length >= GET_GAMES_LIMIT,
       replays,
     }
+  }
+
+  @httpGet('/batch-results')
+  @httpBefore(throttleMiddleware(batchGameResultsThrottle, throttleByUserOrIp))
+  async getBatchResults(ctx: RouterContext): Promise<GetBatchGameResultsResponse> {
+    const {
+      query: { g: gameIds },
+    } = validateRequest(ctx, {
+      query: Joi.object<{ g: string[] }>({
+        g: Joi.array()
+          .items(Joi.string().uuid())
+          .single()
+          .min(1)
+          .max(MAX_BATCH_GAME_RESULTS)
+          .required(),
+      }).required(),
+    })
+
+    return { games: await getGameResults(gameIds) }
   }
 
   @httpGet('/:gameId')
