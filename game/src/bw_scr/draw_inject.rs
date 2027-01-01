@@ -216,8 +216,8 @@ impl RenderTarget {
             clip_rect.width() * self.w_recip,
             clip_rect.height() * self.h_recip,
         ];
-        // The overlay's screen is a whole number of points, so it can miss the shown part's
-        // edges by a sliver of a pixel.
+        // egui rounds the screen it clips to to 1/32 of a point, which can leave it a sliver of a
+        // pixel short of the shown part's edges.
         let half_x = self.bw_w_recip * 0.5;
         let half_y = self.bw_h_recip * 0.5;
         if shown[0] <= half_x
@@ -239,19 +239,19 @@ impl RenderTarget {
 /// How wide the part of a `backbuffer_width` x `height` backbuffer is that the game is shown in,
 /// given the size of the game's UI target.
 ///
-/// The UI target has the shape of the shown part, but only to the nearest pixel below: a 16:9 UI
-/// target 960 tall is 1706 wide, not 1706.67. Scaled to the backbuffer, that shortfall would make
-/// the shown part a pixel narrower than a 16:9 window and center it half a pixel in, which leaves
-/// every edge the overlay draws straddling two pixel columns. A backbuffer no wider than the UI
-/// target could have meant is shown whole.
+/// The UI target has the shape of the shown part, but its width is cut to a whole pixel at 960 tall:
+/// a 16:9 one is 1706x960, not 1706.67 wide, or that doubled to 3412x1920. Scaled to the backbuffer,
+/// that shortfall would make the shown part a pixel narrower than a 16:9 window, which puts what the
+/// overlay draws up to a pixel off across the screen. A backbuffer no wider than the UI target could
+/// have meant is shown whole.
 fn shown_width(backbuffer_width: u32, height: u32, ui_width: u32, ui_height: u32) -> u32 {
-    let ui_height = ui_height.max(1) as f32;
-    let narrowest = height as f32 * ui_width as f32 / ui_height;
-    let widest = height as f32 * (ui_width + 1) as f32 / ui_height;
+    let from_ui = height as f32 * ui_width as f32 / ui_height.max(1) as f32;
+    // What was cut off is under a pixel at 960 tall.
+    let widest = from_ui + height as f32 / 960.0;
     if backbuffer_width as f32 <= widest {
         backbuffer_width
     } else {
-        narrowest.round() as u32
+        from_ui.round() as u32
     }
 }
 
@@ -1063,9 +1063,12 @@ mod tests {
         assert_eq!(shown_width(1600, 900, 1706, 960), 1600);
         assert_eq!(shown_width(1920, 1080, 1706, 960), 1920);
         assert_eq!(shown_width(1600, 900, 1920, 1080), 1600);
+        // The same UI target at twice the size, which is short by twice as much.
+        assert_eq!(shown_width(1920, 1080, 3412, 1920), 1920);
         // SD, or the pillarbox setting: the 4:3 middle of the window.
         assert_eq!(shown_width(1600, 900, 1280, 960), 1200);
         assert_eq!(shown_width(1920, 1080, 1280, 960), 1440);
+        assert_eq!(shown_width(1920, 1080, 2560, 1920), 1440);
         // A window narrower than the UI target's shape is never asked for more than it has.
         assert_eq!(shown_width(1200, 900, 1280, 960), 1200);
     }

@@ -43,7 +43,9 @@ pub use matchup::{
     MatchupForm, MatchupOutcome, MatchupPlayerView, MatchupView, render_matchup_view,
 };
 pub use military::{MilitaryPlayerView, MilitaryView, render_military_view};
-pub use minimap::{MinimapFrameOutcome, MinimapKeys, MinimapPopover, render_minimap_frame};
+pub use minimap::{
+    MinimapFrameOutcome, MinimapKeys, MinimapPopover, clear_square, render_minimap_frame,
+};
 pub use on_screen::{
     CountTuning, OnScreenBaseView, OnScreenOutcome, OnScreenPlayerView, OnScreenUnitView,
     OnScreenView, WorkerJob, forget_on_screen_count, render_on_screen_view,
