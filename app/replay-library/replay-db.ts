@@ -77,7 +77,7 @@ export class ReplayDb {
   private readonly findReplayIdByGameIdStmt: Statement
   private readonly listPlaylistsStmt: Statement
   private readonly insertPlaylistStmt: Statement
-  private readonly getMaxPlaylistPositionStmt: Statement
+  private readonly getMinPlaylistPositionStmt: Statement
   private readonly renamePlaylistStmt: Statement
   private readonly deletePlaylistStmt: Statement
   private readonly getMaxEntryPositionStmt: Statement
@@ -165,8 +165,8 @@ export class ReplayDb {
     this.insertPlaylistStmt = this.db.prepare(
       'INSERT INTO playlists (name, position, created_at) VALUES (?, ?, ?)',
     )
-    this.getMaxPlaylistPositionStmt = this.db.prepare(
-      'SELECT MAX(position) AS maxPosition FROM playlists',
+    this.getMinPlaylistPositionStmt = this.db.prepare(
+      'SELECT MIN(position) AS minPosition FROM playlists',
     )
     this.renamePlaylistStmt = this.db.prepare('UPDATE playlists SET name = ? WHERE id = ?')
     this.deletePlaylistStmt = this.db.prepare('DELETE FROM playlists WHERE id = ?')
@@ -571,10 +571,10 @@ export class ReplayDb {
     return this.listPlaylistsStmt.all() as ReplayPlaylist[]
   }
 
-  /** Creates a new, empty playlist, appended after the existing ones. Returns its new id. */
+  /** Creates a new, empty playlist, placed before the existing ones. Returns its new id. */
   createPlaylist(name: string): number {
-    const maxPositionRow = this.getMaxPlaylistPositionStmt.get() as { maxPosition: number | null }
-    const position = maxPositionRow.maxPosition != null ? maxPositionRow.maxPosition + 1 : 0
+    const minPositionRow = this.getMinPlaylistPositionStmt.get() as { minPosition: number | null }
+    const position = minPositionRow.minPosition != null ? minPositionRow.minPosition - 1 : 0
     const info = this.insertPlaylistStmt.run(name, position, Date.now())
     return Number(info.lastInsertRowid)
   }
