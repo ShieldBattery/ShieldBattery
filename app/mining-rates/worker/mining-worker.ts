@@ -196,7 +196,12 @@ function start(): void {
       }
     }
   })
-  post({ type: 'opened', bases: withKeptRates(surveyed), fileBases: withKeptRates(ofFile) })
+  post({
+    type: 'opened',
+    bases: withKeptRates(surveyed),
+    fileBases: withKeptRates(ofFile),
+    resultsVersion: resultsVersion(),
+  })
 }
 
 /**

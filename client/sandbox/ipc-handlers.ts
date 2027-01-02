@@ -1,9 +1,11 @@
+import swallowNonBuiltins from '../../common/async/swallow-non-builtins'
 import { TypedIpcRenderer } from '../../common/ipc'
 import { dispatch } from '../dispatch-registry'
 import i18n from '../i18n/i18next'
 import logger from '../logging/logger'
 import { externalShowSnackbar } from '../snackbars/snackbar-controller-registry'
 import { LocalDemoMapError } from './local-demo-map'
+import { askMiningRatesServer } from './mining-rates-server'
 import { restartLocalSandboxGame } from './restart-local-sandbox'
 import { sandboxStartFailure, sandboxStartFailureText } from './use-start-sandbox'
 
@@ -25,5 +27,10 @@ export default function ({ ipcRenderer }: { ipcRenderer: TypedIpcRenderer }) {
         },
       }),
     )
+  })
+  ipcRenderer.on('miningRatesRequest', (_event, id, request) => {
+    askMiningRatesServer(request)
+      .then(answer => ipcRenderer.send('miningRatesAnswer', id, answer))
+      .catch(swallowNonBuiltins)
   })
 }

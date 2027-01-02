@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, Mock, test, vi } from 'vitest'
+import createDeferred, { Deferred } from '../../common/async/deferred'
 import { GasSpots, MeasuredMiningBase, RaceMining } from '../../common/mining-rates'
 import {
   KnownToDemo,
@@ -7,9 +8,11 @@ import {
   MeasureProgress,
   MinedFileUnavailableError,
   MiningMeasurer,
+  MiningMeasurerOptions,
   NotMeleeMapError,
   RESPONSE_TIMEOUT_MS,
 } from './mining-measurer'
+import { SharedMiningRates } from './shared-mining-rates'
 import { MiningWorkerData, MiningWorkerMessage, MiningWorkerRequest } from './worker/messages'
 
 const FILE = { path: 'C:\\Maps\\Plain Title.scx', hash: 'abc' }
@@ -72,10 +75,19 @@ describe('app/mining-rates/mining-measurer/MiningMeasurer', () => {
     isGameRunning = false
     warnings = []
     progress = []
-    measurer = new MiningMeasurer({
+    measurer = createMeasurer()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  function createMeasurer(shared?: MiningMeasurerOptions['shared']) {
+    return new MiningMeasurer({
       dbPath: 'C:\\data\\mining-rates.sqlite',
       cpuThreads: 8,
       isGameRunning: () => isGameRunning,
+      shared,
       logger: { verbose: () => {}, warning: message => warnings.push(message) },
       createWorker: data => {
         const worker = new FakeWorker(data, given)
@@ -83,11 +95,7 @@ describe('app/mining-rates/mining-measurer/MiningMeasurer', () => {
         return worker
       },
     })
-  })
-
-  afterEach(() => {
-    vi.useRealTimers()
-  })
+  }
 
   async function measure(options: MeasureMapOptions = {}) {
     const result = measurer.measure(FILE, {
@@ -108,7 +116,7 @@ describe('app/mining-rates/mining-measurer/MiningMeasurer', () => {
     // Opening the first starts the others
     for (let i = 0; i < workers.length; i++) {
       if (!workers[i].isEnded) {
-        workers[i].send({ type: 'opened', bases, fileBases })
+        workers[i].send({ type: 'opened', bases, fileBases, resultsVersion: 1 })
       }
     }
   }
@@ -239,8 +247,94 @@ describe('app/mining-rates/mining-measurer/MiningMeasurer', () => {
     const result = measurer.lookUp(FILE)
     await vi.advanceTimersByTimeAsync(0)
     expect(workers).toHaveLength(2)
-    workers[1].send({ type: 'opened', bases: [base(0)], fileBases: [base(0)] })
+    workers[1].send({ type: 'opened', bases: [base(0)], fileBases: [base(0)], resultsVersion: 1 })
     await expect(result).resolves.toEqual([base(0)])
+  })
+
+  describe('with what others measured', () => {
+    const OTHERS: RaceMining = { patches: [{ position: [600, 200] }], geysers: [] }
+    let found: Map<string, MeasuredMiningBase['races']>
+    let answered: Deferred<void> | undefined
+    let shared: {
+      exchange: Mock<SharedMiningRates['exchange']>
+      forget: Mock<SharedMiningRates['forget']>
+      get: (key: string) => MeasuredMiningBase['races'] | undefined
+      add: Mock<SharedMiningRates['add']>
+    }
+
+    beforeEach(() => {
+      found = new Map()
+      answered = createDeferred()
+      shared = {
+        exchange: vi.fn(() => answered),
+        forget: vi.fn(),
+        get: key => found.get(key),
+        add: vi.fn(),
+      }
+      measurer = createMeasurer(shared)
+    })
+
+    test('waits for it, and measures the rest', async () => {
+      const { result } = await measure()
+      const bases = [base(0), base(1, { z: RATES })]
+      open(bases)
+      expect(shared.exchange).toHaveBeenCalledWith(FILE.hash, 1, bases)
+      expect(given).toEqual([])
+      expect(progress).toEqual([])
+
+      found.set('base0', { p: OTHERS, t: OTHERS, z: OTHERS })
+      found.set('base1', { p: OTHERS, z: OTHERS })
+      answered!.resolve()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(progress[0].finishedBases).toBe(1)
+      expect(answerAll()).toEqual(['1t'])
+      await expect(result).resolves.toEqual([
+        base(0, { p: OTHERS, t: OTHERS, z: OTHERS }),
+        // What was measured here counts over what others did
+        base(1, { p: OTHERS, t: RATES, z: RATES }),
+      ])
+      expect(shared.add).toHaveBeenCalledExactlyOnceWith(FILE.hash, expect.anything(), { t: RATES })
+    })
+
+    test('goes on at once if it was asked for before', async () => {
+      answered = undefined
+      await measure()
+      found.set('base0', { p: OTHERS, t: OTHERS })
+      open([base(0)])
+      expect(given.map(({ job }) => job)).toEqual(['0z'])
+    })
+
+    test('can be stopped while it waits', async () => {
+      const abort = new AbortController()
+      const { result } = await measure({ signal: abort.signal })
+      open([base(0)])
+      abort.abort()
+      await expect(result).rejects.toBe(abort.signal.reason)
+      answered!.resolve()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(given).toEqual([])
+      expect(running()).toEqual([])
+    })
+
+    test('keeps bases changed in a demo to itself', async () => {
+      answered = undefined
+      await measure({ race: 'p', demoed: { known: { changed: new Map(), earlier: [] } } })
+      found.set('changed', { p: OTHERS })
+      open([changedBase(0, 'changed')], [base(0)])
+      expect(answerAll()).toEqual(['0p'])
+      expect(shared.add).not.toHaveBeenCalled()
+    })
+
+    test('sends what was measured of a file once the server has it', async () => {
+      const result = measurer.shareKept(FILE)
+      const bases = [base(0, { t: RATES })]
+      open(bases)
+      answered!.resolve()
+      await result
+      expect(shared.forget).toHaveBeenCalledBefore(shared.exchange)
+      expect(shared.exchange).toHaveBeenCalledWith(FILE.hash, 1, bases)
+      expect(running()).toEqual([])
+    })
   })
 
   describe('when looking for spots beside a geyser', () => {
@@ -261,7 +355,7 @@ describe('app/mining-rates/mining-measurer/MiningMeasurer', () => {
       expect(running()).toHaveLength(2)
 
       const { result, worker } = await findGasSpots()
-      worker.send({ type: 'opened', bases: [], fileBases: [] })
+      worker.send({ type: 'opened', bases: [], fileBases: [], resultsVersion: 1 })
       expect(given.pop()).toEqual({ worker, job: '64,32p' })
       given.shift()!.worker.send({ type: 'measured', rates: RATES })
       expect(running()).toHaveLength(2)
@@ -280,7 +374,7 @@ describe('app/mining-rates/mining-measurer/MiningMeasurer', () => {
         { ...base(1), key, geysers: [[64, 32]] as const },
       ]
       const openOn = (key: string, worker: FakeWorker) =>
-        worker.send({ type: 'opened', bases: withGeyser(key), fileBases: [] })
+        worker.send({ type: 'opened', bases: withGeyser(key), fileBases: [], resultsVersion: 1 })
       const first = await findGasSpots()
       openOn('a', first.worker)
       first.worker.send({ type: 'gasSpotsFound', found: FOUND })
@@ -308,7 +402,7 @@ describe('app/mining-rates/mining-measurer/MiningMeasurer', () => {
 
     test('fails if the geyser or the file is no good, or the worker never answers', async () => {
       const noGeyser = await findGasSpots()
-      noGeyser.worker.send({ type: 'opened', bases: [], fileBases: [] })
+      noGeyser.worker.send({ type: 'opened', bases: [], fileBases: [], resultsVersion: 1 })
       noGeyser.worker.send({ type: 'unmeasurable', error: 'no such geyser' })
       await expect(noGeyser.result).rejects.toThrow('no such geyser')
 

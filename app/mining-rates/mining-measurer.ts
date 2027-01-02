@@ -11,6 +11,7 @@ import {
   StandingOnMap,
 } from '../../common/mining-rates'
 import { ALL_ASSIGNED_RACE_CHARS, AssignedRaceChar } from '../../common/races'
+import { SharedMiningRates } from './shared-mining-rates'
 import {
   MeasureRequest,
   MiningWorkerData,
@@ -51,6 +52,8 @@ export interface MiningMeasurerOptions {
   cpuThreads: number
   /** Whether a StarCraft process is running now. */
   isGameRunning: () => boolean
+  /** What others measured, which is used as if it was measured here. Left out, nothing is shared. */
+  shared?: Pick<SharedMiningRates, 'exchange' | 'forget' | 'get' | 'add'>
   logger: { verbose(message: string): void; warning(message: string): void }
   createWorker?: (data: MiningWorkerData) => MiningWorker
 }
@@ -213,6 +216,29 @@ export class MiningMeasurer {
     } finally {
       this.searches -= 1
       signal?.removeEventListener('abort', onAbort)
+      worker.end()
+    }
+  }
+
+  /** Sends the server what was measured of a map file before the server had it. */
+  async shareKept(file: MinedFile): Promise<void> {
+    const { shared } = this.options
+    if (!shared) {
+      return
+    }
+    const done = createDeferred<void>()
+    const worker = new WorkerOnMap(this.options, file, undefined, {
+      onAnswer: answer => {
+        if (answer.type === 'opened') {
+          shared.forget(file.hash)
+          done.resolve(shared.exchange(file.hash, answer.resultsVersion, answer.fileBases))
+        }
+      },
+      onFailure: err => done.reject(err),
+    })
+    try {
+      await done
+    } finally {
       worker.end()
     }
   }
@@ -446,12 +472,19 @@ class Measurement {
     switch (answer.type) {
       case 'opened':
         if (!this.maxThreads) {
-          this.done.resolve(this.withRatesOfDemo(answer.bases))
+          this.done.resolve(this.withOtherRates(answer.bases))
           return
         }
         worker.isReady = true
         if (!this.bases) {
-          this.plan(this.withRatesOfDemo(answer.bases), answer.fileBases)
+          const { resultsVersion, fileBases } = answer
+          const exchange = this.measurer.shared?.exchange(this.file.hash, resultsVersion, fileBases)
+          if (exchange) {
+            exchange.then(() => this.start(answer)).catch(err => this.done.reject(err))
+          } else {
+            this.start(answer)
+          }
+          return
         }
         break
       case 'measured':
@@ -471,7 +504,20 @@ class Measurement {
       default:
         answer satisfies never
     }
+    this.goOn()
+  }
 
+  /** Starts measuring what is missing, now that the first worker has read the map. */
+  private start({ bases, fileBases }: Extract<Answer, { type: 'opened' }>): void {
+    if (!this.workers.size) {
+      // It was stopped in the meantime
+      return
+    }
+    this.plan(this.withOtherRates(bases), this.withOtherRates(fileBases))
+    this.goOn()
+  }
+
+  private goOn(): void {
     if (this.missing.every(count => count === 0)) {
       this.done.resolve(this.bases!)
       return
@@ -479,11 +525,16 @@ class Measurement {
     this.assignJobs(this.maxThreads!())
   }
 
-  private withRatesOfDemo(bases: MeasuredMiningBase[]): MeasuredMiningBase[] {
+  /** Adds the rates that aren't among those kept on this PC: a demo's own, and what others measured. */
+  private withOtherRates(bases: MeasuredMiningBase[]): MeasuredMiningBase[] {
     const changed = this.options.demoed?.known.changed
-    return bases.map(base =>
-      base.isChanged ? { ...base, races: changed?.get(base.key) ?? {} } : base,
-    )
+    const { shared } = this.measurer
+    return bases.map(base => ({
+      ...base,
+      races: base.isChanged
+        ? (changed?.get(base.key) ?? {})
+        : { ...shared?.get(base.key), ...base.races },
+    }))
   }
 
   /** Lists what is missing, in the order to measure it in. */
@@ -519,6 +570,8 @@ class Measurement {
       bases[base] = { ...bases[base], races: { ...races, [race]: rates } }
       if (isChanged) {
         this.options.demoed?.known.changed.set(key, bases[base].races)
+      } else {
+        this.measurer.shared?.add(this.file.hash, bases[base], { [race]: rates })
       }
       this.unreported.add(base)
     }

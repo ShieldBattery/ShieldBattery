@@ -80,6 +80,61 @@ export interface MeasuredMiningBase extends MiningBase {
   isChanged?: boolean
 }
 
+/** What is asked of the server about the bases of a map file, which it may not have. */
+export interface LookUpMiningRatesRequest {
+  /** The hash of the map file, in hex. */
+  mapHash: string
+  /** The version of what the engine measures. Rates of another one aren't given. */
+  resultsVersion: number
+  /** The keys of the bases, each with the races that don't have to be given. */
+  bases: ReadonlyArray<{ key: string; have: ReadonlyArray<AssignedRaceChar> }>
+}
+
+export interface LookUpMiningRatesResponse {
+  /** Whether the server has the map file, and so takes what is measured of it. */
+  takesRates: boolean
+  /** The bases that were asked about, in their order. */
+  bases: ReadonlyArray<{
+    key: string
+    /** The races the server has rates for. */
+    races: ReadonlyArray<AssignedRaceChar>
+    /** The rates for those of `races` that were asked for. */
+    rates: Readonly<Partial<Record<AssignedRaceChar, RaceMining>>>
+  }>
+}
+
+/** What was measured of one base of a map file, for the server to check and give to everyone. */
+export interface SendMiningRatesRequest {
+  mapHash: string
+  resultsVersion: number
+  /** The place of the base's town hall. */
+  townHall: MapPoint
+  races: Readonly<Partial<Record<AssignedRaceChar, RaceMining>>>
+}
+
+export interface SendMiningRatesResponse {
+  /**
+   * What became of the rates for each race:
+   *
+   * - `kept`: they are right, and given to everyone now
+   * - `known`: the server had some at least as good already
+   * - `refused`: they aren't what the server finds the base to give
+   */
+  outcomes: Readonly<Partial<Record<AssignedRaceChar, 'kept' | 'known' | 'refused'>>>
+}
+
+/** Something the app's main process has the page ask the server, which only the page logs in to. */
+export type MiningRatesServerRequest =
+  | { type: 'lookUp'; body: LookUpMiningRatesRequest }
+  | { type: 'send'; body: SendMiningRatesRequest }
+
+export type MiningRatesServerAnswer =
+  /** The response to the kind of request that was made. */
+  | { type: 'response'; body: LookUpMiningRatesResponse | SendMiningRatesResponse }
+  /** The server is to be asked again, no sooner than this. */
+  | { type: 'retry'; afterMs: number }
+  | { type: 'failed'; error: string }
+
 /** A unit on a map, by its type and where its center is. */
 export type PlacedUnit = readonly [unitType: number, x: number, y: number]
 

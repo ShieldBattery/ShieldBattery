@@ -40,9 +40,14 @@ export type MiningWorkerRequest = MeasureRequest | FindGasSpotsRequest
 export type MiningWorkerMessage =
   /**
    * Posted once the worker has read the map: its bases as they stand and as the file has them, with
-   * the results already kept.
+   * the results already kept. `resultsVersion` is the version of what the engine measures.
    */
-  | { type: 'opened'; bases: MeasuredMiningBase[]; fileBases: MeasuredMiningBase[] }
+  | {
+      type: 'opened'
+      bases: MeasuredMiningBase[]
+      fileBases: MeasuredMiningBase[]
+      resultsVersion: number
+    }
   /** The answer to a `MeasureRequest`. */
   | { type: 'measured'; rates: RaceMining }
   /** The answer to a `FindGasSpotsRequest`. */

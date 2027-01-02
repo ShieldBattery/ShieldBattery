@@ -76,6 +76,8 @@ import { WorkerMapFileReader } from './map-library/worker/map-reader-client'
 import { RenderedMapImage, WorkerMapImageRenderer } from './map-library/worker/map-renderer-client'
 import { DemoMining } from './mining-rates/demo-mining'
 import { MiningMeasurer } from './mining-rates/mining-measurer'
+import { PageMiningRatesServer } from './mining-rates/page-mining-rates-server'
+import { SharedMiningRates } from './mining-rates/shared-mining-rates'
 import { ReplayLibraryService, setupReplayLibrary } from './replay-library'
 import { parseReplayChat, parseReplayMetadata } from './replay-library/replay-parser'
 import { findNewestGameLog, findPreviousAppLogForShortCurrent } from './report-logs'
@@ -1507,19 +1509,36 @@ function registerHotkeys() {
   })
 }
 
-/** Has demos get how their maps mine, measured on this PC. */
+/** Has demos get how their maps mine, measured on this PC or by others. */
 function setupDemoMining(activeGameManager: ActiveGameManager) {
   // Namespaced by SB_SESSION like the map index, so dev instances don't share one file
   const dbFileName = process.env.SB_SESSION
     ? `mining-rates-${process.env.SB_SESSION}.sqlite`
     : 'mining-rates.sqlite'
-  const demoMining = new DemoMining({
-    measurer: new MiningMeasurer({
-      dbPath: path.join(app.getPath('userData'), dbFileName),
-      cpuThreads: availableParallelism(),
-      isGameRunning: () => activeGameManager.isGameRunning,
+  const dbPath = path.join(app.getPath('userData'), dbFileName)
+  const measurer = new MiningMeasurer({
+    dbPath,
+    cpuThreads: availableParallelism(),
+    isGameRunning: () => activeGameManager.isGameRunning,
+    shared: new SharedMiningRates({
+      server: new PageMiningRatesServer(ipcMain, () =>
+        TypedIpcSender.from(mainWindow?.webContents),
+      ),
       logger,
     }),
+    logger,
+  })
+  ipcMain.on('miningRatesMapUploaded', (_event, mapPath, hash) => {
+    // Without the file nothing was ever measured here
+    fsPromises
+      .access(dbPath)
+      .then(() => measurer.shareKept({ path: mapPath, hash }))
+      .catch(err => {
+        logger.verbose(`Not sending the mining rates of ${hash}: ${getErrorStack(err)}`)
+      })
+  })
+  const demoMining = new DemoMining({
+    measurer,
     tell: (gameId, update) => activeGameManager.sendSandboxMining(gameId, update),
     tellGasSpots: (gameId, update) => activeGameManager.sendSandboxGasSpots(gameId, update),
     logger,

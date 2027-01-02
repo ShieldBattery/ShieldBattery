@@ -33,6 +33,7 @@ import {
   LocalMapRootFolder,
 } from './map-library'
 import { MapDownloadOutcome, MapExtension } from './maps'
+import { MiningRatesServerAnswer, MiningRatesServerRequest } from './mining-rates'
 import { ReplayChat } from './replays'
 import {
   ReplayBackfillProgress,
@@ -529,6 +530,11 @@ interface IpcRendererSendables {
 
   gameServerRegionsSetList: (regions: GameServerRegion[]) => void
 
+  /** The answer to the `miningRatesRequest` with this `id`. */
+  miningRatesAnswer: (id: number, answer: MiningRatesServerAnswer) => void
+  /** The server has the map file at `path` since now, in the version with this hash (in hex). */
+  miningRatesMapUploaded: (path: string, hash: string) => void
+
   networkSiteConnected: () => void
 
   /**
@@ -643,6 +649,9 @@ interface IpcMainSendables {
   localMapsIndexProgress: (progress: LocalMapIndexProgress | undefined) => void
   /** Sent after a file followed with `localMapsFollowFiles` was saved, moved or deleted. */
   localMapsFollowedFileChanged: (path: string) => void
+
+  /** Has the page ask the server something, and answer with `miningRatesAnswer`. */
+  miningRatesRequest: (id: number, request: MiningRatesServerRequest) => void
 
   replaysOpen: (replayPaths: string[]) => void
 
