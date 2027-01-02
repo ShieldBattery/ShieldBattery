@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { ChatMessage, ServerChatMessageType } from '../../common/chat'
+import { ChatMessage, ClientChatMessageType, ServerChatMessageType } from '../../common/chat'
 import { DraftChatMessage } from '../../common/matchmaking'
 import { RolledOutcome } from '../../common/rolled-outcomes'
 import { SbUserId } from '../../common/users/sb-user-id'
@@ -108,4 +108,15 @@ const SERVER_ORIGIN_MESSAGE_TYPES: ReadonlySet<string> = new Set<string>([
  */
 export function isServerOriginMessage(message: SbMessage): boolean {
   return SERVER_ORIGIN_MESSAGE_TYPES.has(message.type)
+}
+
+/**
+ * Whether a message is the line for a user joining or leaving a channel on their own. The user's
+ * own "you joined" line and the kick, ban and owner-change lines aren't.
+ */
+export function isJoinLeaveMessage(message: SbMessage): boolean {
+  return (
+    message.type === ServerChatMessageType.JoinChannel ||
+    message.type === ClientChatMessageType.LeaveChannel
+  )
 }

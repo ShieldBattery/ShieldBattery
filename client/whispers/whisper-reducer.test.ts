@@ -809,6 +809,20 @@ describe('client/whispers/whisper-reducer', () => {
   })
 
   describe('@whispers/loadMessageHistory', () => {
+    test('an older page landing at the bottom of a full window moves its older edge', () => {
+      const messages = Array.from({ length: 150 }, (_, i) => textMessage(1000 + i))
+      const page = Array.from({ length: 50 }, (_, i) => serverMessage(900 + i))
+      const state = makeState({ activated: true, atBottom: true, loadingHistory: true, messages })
+
+      const result = whisperReducer(
+        state,
+        loadMessageHistoryAction(historyResponse(page), { beforeTime: 1000 }),
+      )
+
+      // Dropping the page again would leave the next request asking for the very same one.
+      expect(messageIdsOf(result)).toEqual([...page, ...messages].map(m => m.id))
+    })
+
     test('takes the older edge straight from the response instead of inferring it', () => {
       const state = makeState()
 

@@ -2,7 +2,7 @@ import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
-import { ClientChatMessageType, ServerChatMessageType } from '../../common/chat'
+import { ServerChatMessageType } from '../../common/chat'
 import { ChatDisplayMode } from '../../common/settings/account-settings'
 import { UserRelationshipJson } from '../../common/users/relationships'
 import { SbUserId } from '../../common/users/sb-user-id'
@@ -26,6 +26,7 @@ import { LocalLineMessage } from './local-line-message'
 import {
   CommonMessageType,
   CommonNewDayMessage,
+  isJoinLeaveMessage,
   isServerOriginMessage,
   SbMessage,
 } from './message-records'
@@ -78,17 +79,6 @@ function isBlockedTextMessage(
     (message.type === CommonMessageType.TextMessage ||
       message.type === ServerChatMessageType.TextMessage) &&
     blockedUsers.has(message.from)
-  )
-}
-
-/**
- * Whether a message is the line for a user joining or leaving a channel on their own. The user's
- * own "you joined" line and the kick, ban and owner-change lines aren't.
- */
-function isJoinLeaveMessage(message: SbMessage): boolean {
-  return (
-    message.type === ServerChatMessageType.JoinChannel ||
-    message.type === ClientChatMessageType.LeaveChannel
   )
 }
 
