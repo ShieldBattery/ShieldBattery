@@ -5,8 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GameLaunchConfig } from '../../common/games/game-launch-config'
 import { GameStatus } from '../../common/games/game-status'
 import { NetcodeV2ServerSetup } from '../../common/games/netcode-v2'
+import { resolveScrHotkeys } from '../../common/hotkeys/scr-hotkeys'
 import { InGameReportRequest } from '../../common/ipc'
 import { MapDownloadOutcome } from '../../common/maps'
+import { DemoGasSpotsRequest, DemoMiningRequest } from '../../common/mining-rates'
 import { makeSbUserId, SbUserId } from '../../common/users/sb-user-id'
 import { ActiveGameManager } from './active-game-manager'
 import { checkStarcraftPath } from './check-starcraft-path'
@@ -95,7 +97,11 @@ function makeConnectableManager(mapStore: object = {}): ActiveGameManager {
   const localSettings = Object.assign(new EventEmitter(), {
     get: async () => ({ starcraftPath: 'StarCraft' }),
   })
-  const scrSettings = { get: async () => ({}), syncWithGameSettingsFile: vi.fn(async () => {}) }
+  const scrSettings = {
+    get: async () => ({}),
+    getHotkeys: async () => resolveScrHotkeys({ STR_RETURN: 'q' }),
+    syncWithGameSettingsFile: vi.fn(async () => {}),
+  }
   const manager = new ActiveGameManager(
     { getPath: () => 'map.scx', ...mapStore } as any,
     { getPath: () => 'copy.scx' } as any,
@@ -486,6 +492,9 @@ describe('ActiveGameManager relaunch after a crash before connecting', () => {
     expect(commands.find(([, command]) => command === 'netcodeV2Setup')?.[2]).toMatchObject({
       clientPrivateKey: expect.any(String),
     })
+    expect(commands.find(([, command]) => command === 'settings')?.[2]).toMatchObject({
+      returnCargoKey: 'q',
+    })
     expect(manager.getStatus()?.state).toBe('configuring')
   })
 
@@ -538,7 +547,7 @@ describe('ActiveGameManager demo of a map file on this PC', () => {
     const manager = makeManager()
     const config = configFor('demo')
     Object.assign(config.setup, setup)
-    Object.assign(config.setup.map!, { id: PATH })
+    Object.assign(config.setup.map!, { id: PATH, hash: 'abc' })
     manager.setGameConfig(config)
     const restarts: unknown[][] = []
     manager.on('sandboxRestart', (...args) => restarts.push(args))
@@ -566,6 +575,45 @@ describe('ActiveGameManager demo of a map file on this PC', () => {
     expect(manager.getLocalMapFile('demo')).toBeUndefined()
     manager.handleSandboxRestart('demo', request)
     expect(restarts).toEqual([])
+  })
+
+  it("passes on what a demo asks of its map's mining, with the file it is played on", () => {
+    const asked: unknown[][] = []
+    const mapPath = 'C:\\demo-maps\\abc\\map.scx'
+    const request: DemoMiningRequest = { id: 1, mapPath, want: 'saved' }
+    const gasRequest: DemoGasSpotsRequest = { id: 1, mapPath, geyser: [64, 32], race: 'p' }
+    const playing = (setup: Partial<GameLaunchConfig['setup']>) => {
+      const { manager, config } = managerPlaying({ ...setup, mapPath })
+      manager.on('sandboxMining', (...args) => asked.push(args))
+      manager.handleSandboxMining('demo', request)
+      manager.handleSandboxMining('another game', request)
+      manager.on('sandboxGasSpots', (...args) => asked.push(args))
+      manager.handleSandboxGasSpots('demo', gasRequest)
+      return (config.setup.map as any).hash
+    }
+    const hash = playing({ isSandbox: true })
+    const file = { path: mapPath, hash, source: undefined }
+    expect(asked).toEqual([
+      ['demo', file, request],
+      ['demo', file, gasRequest],
+    ])
+    playing({})
+    expect(asked).toHaveLength(2)
+  })
+
+  it('has the mining of the version of its file that a demo has on', () => {
+    const mapPath = 'C:\\demo-maps\\abc\\map.scx'
+    const savedPath = 'C:\\demo-maps\\def\\map.scx'
+    const { manager } = managerPlaying({ isSandbox: true, isLocalMap: true, mapPath })
+    const files: unknown[] = []
+    manager.on('sandboxMining', (_, file) => files.push(file))
+    const request: DemoMiningRequest = { id: 1, mapPath: savedPath, want: 'saved' }
+    manager.handleSandboxMining('demo', request)
+    expect(files).toEqual([])
+
+    manager.sendSandboxMapSaved('demo', savedPath, 'def')
+    manager.handleSandboxMining('demo', request)
+    expect(files).toEqual([{ path: savedPath, hash: 'def', source: PATH }])
   })
 })
 

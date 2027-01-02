@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                INSERT INTO mining_rates (base_key, race, results_version, rates, updated_at)\n                VALUES ($1, $2, $3, $4, now())\n                ON CONFLICT (base_key, race) DO UPDATE\n                SET results_version = EXCLUDED.results_version, rates = EXCLUDED.rates,\n                    updated_at = EXCLUDED.updated_at\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        {
+          "Custom": {
+            "name": "race",
+            "kind": {
+              "Enum": [
+                "z",
+                "t",
+                "p",
+                "r"
+              ]
+            }
+          }
+        },
+        "Int4",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2ae336264888ad9630be791521570600aba159c3954198254b93194ee3d662bb"
+}

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT extension FROM maps WHERE hash = $1 AND kind = 'melee'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "extension",
+        "type_info": "Bpchar",
+        "origin": {
+          "Table": {
+            "table": "maps",
+            "name": "extension"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "92e8173ae6a0b331c0b8fc284b97472d681d09b5e00527769eb60e74be4bba26"
+}

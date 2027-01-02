@@ -10,6 +10,7 @@ use overlay_ui::sandbox::{
     all_research, research_views, spawn_units,
 };
 
+use super::sandbox_mining::mining_view;
 use super::{BwVars, MapView, production, stats};
 use crate::app_messages::GameSetupInfo;
 use crate::bw_scr::game_stats::TimelineSubject;
@@ -106,6 +107,7 @@ pub(super) fn build_view(
             true => units_on_map(bw, state.visions),
             false => Vec::new(),
         },
+        mining: mining_view(bw, state),
         map_window: map_window(bw.map_view, screen),
         map_size: bw.map_size,
         building_rules: state.has_building_rules.then_some(sandbox::blocked_tiles),
@@ -246,19 +248,21 @@ fn units_on_map(bw: &BwVars, visions: u8) -> Vec<MapUnitView> {
     };
     bw.active_units
         .filter(|&unit| is_removable(unit) && !sandbox::is_dying_or_erased(unit))
-        .filter(|unit| {
-            // SAFETY: The overlay is built in the game's draw, on its main thread, where every
-            // active unit's sprite is the game's own.
-            let seen =
-                |sprite: bw_dat::Sprite| unsafe { (**sprite).visibility_mask & visions != 0 };
-            !unit.is_hidden() && unit.sprite().is_some_and(seen)
-        })
+        .filter(|&unit| is_seen(unit, visions))
         .map(|unit| MapUnitView {
             id: units.to_unique_id(unit),
             area: unit_area(unit),
             is_resource: is_map_resource(unit),
         })
         .collect()
+}
+
+/// Whether one of the players of `visions` sees `unit`, which is on the map.
+pub(super) fn is_seen(unit: Unit, visions: u8) -> bool {
+    // SAFETY: The overlay is built in the game's draw, on its main thread, where every unit's sprite
+    // is the game's own.
+    let seen = |sprite: bw_dat::Sprite| unsafe { (**sprite).visibility_mask & visions != 0 };
+    !unit.is_hidden() && unit.sprite().is_some_and(seen)
 }
 
 /// Whether `unit` is something of its own to a player, rather than a part of another unit or a
@@ -272,7 +276,7 @@ fn is_removable(unit: Unit) -> bool {
 
 /// The left, top, right and bottom map pixels of the box a unit stands in: the tiles a building
 /// takes up, and the body of anything else.
-fn unit_area(unit: Unit) -> [i32; 4] {
+pub(super) fn unit_area(unit: Unit) -> [i32; 4] {
     let position = unit.position();
     let (x, y) = (i32::from(position.x), i32::from(position.y));
     if unit.id().is_building() {
@@ -355,6 +359,9 @@ pub(super) fn action_for(command: SandboxCommand) -> Option<SandboxAction> {
         SandboxCommand::SetPaused(paused) => SandboxAction::SetPaused(paused),
         SandboxCommand::StepFrame => SandboxAction::StepFrame,
         SandboxCommand::ReloadMap => SandboxAction::Reload,
+        SandboxCommand::ShowMining(on) => SandboxAction::ShowMining(on),
+        SandboxCommand::MeasureMining { near: (x, y) } => SandboxAction::MeasureMining { x, y },
+        SandboxCommand::StopMeasuring => SandboxAction::StopMeasuring,
         SandboxCommand::SetSpeed(index) => SandboxAction::SetSpeed(*SPEEDS.get(index)?),
         SandboxCommand::SetCheat { cheat, on } => match cheat_flag(cheat) {
             Some(bit) => SandboxAction::SetCheatFlag { bit, on },

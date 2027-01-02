@@ -3,6 +3,8 @@ use crate::email::MailgunClient;
 use crate::file_store::FileStore;
 use crate::maps::api::UploadThrottle;
 use crate::maps::ingest::MapIngester;
+use crate::maps::mining::MiningRates;
+use crate::maps::mining::api::MiningRatesThrottle;
 use crate::redis::RedisPool;
 use crate::schema::SbSchema;
 use crate::twitch::TwitchClient;
@@ -28,4 +30,6 @@ pub struct AppState {
     pub twitch_client: Option<Arc<TwitchClient>>,
     pub map_ingester: Arc<MapIngester>,
     pub map_upload_throttle: Arc<UploadThrottle>,
+    pub mining_rates: Arc<MiningRates>,
+    pub mining_rates_throttle: Arc<MiningRatesThrottle>,
 }

@@ -22,7 +22,7 @@ import { createReadStream } from 'node:fs'
 import fsPromises, { copyFile, mkdtemp } from 'node:fs/promises'
 import http from 'node:http'
 import type { Socket } from 'node:net'
-import { tmpdir } from 'node:os'
+import { availableParallelism, tmpdir } from 'node:os'
 import path from 'node:path'
 import { buffer } from 'node:stream/consumers'
 import { container } from 'tsyringe'
@@ -31,6 +31,7 @@ import swallowNonBuiltins from '../common/async/swallow-non-builtins'
 import { DEEP_LINK_SCHEMES } from '../common/deep-links'
 import { DISCORD_APPLICATION_IDS } from '../common/discord-presence'
 import { getErrorStack } from '../common/errors'
+import { GameStatus, stringToStatus } from '../common/games/game-status'
 import { TwitchOauthFlowResult, TypedIpcMain, TypedIpcSender } from '../common/ipc'
 import {
   LOCAL_MAP_IMAGE_PATH_PREFIX,
@@ -73,6 +74,11 @@ import { LOCAL_MAP_JPEG_QUALITY, LocalMapImages } from './map-library/map-images
 import { LocalMapTiles, MAP_TILE_JPEG_QUALITY } from './map-library/map-tiles'
 import { WorkerMapFileReader } from './map-library/worker/map-reader-client'
 import { RenderedMapImage, WorkerMapImageRenderer } from './map-library/worker/map-renderer-client'
+import { BackgroundMining } from './mining-rates/background-mining'
+import { DemoMining } from './mining-rates/demo-mining'
+import { MiningMeasurer } from './mining-rates/mining-measurer'
+import { PageMiningRatesServer } from './mining-rates/page-mining-rates-server'
+import { SharedMiningRates } from './mining-rates/shared-mining-rates'
 import { ReplayLibraryService, setupReplayLibrary } from './replay-library'
 import { parseReplayChat, parseReplayMetadata } from './replay-library/replay-parser'
 import { findNewestGameLog, findPreviousAppLogForShortCurrent } from './report-logs'
@@ -1504,6 +1510,74 @@ function registerHotkeys() {
   })
 }
 
+/**
+ * Has demos get how their maps mine, measured on this PC or by others, and maps measured without a
+ * demo when the page asks for that.
+ */
+function setupMiningRates(activeGameManager: ActiveGameManager, mapStore: MapStore) {
+  // Namespaced by SB_SESSION like the map index, so dev instances don't share one file
+  const dbFileName = process.env.SB_SESSION
+    ? `mining-rates-${process.env.SB_SESSION}.sqlite`
+    : 'mining-rates.sqlite'
+  const dbPath = path.join(app.getPath('userData'), dbFileName)
+  const shared = new SharedMiningRates({
+    server: new PageMiningRatesServer(ipcMain, () => TypedIpcSender.from(mainWindow?.webContents)),
+    logger,
+  })
+  const measurer = new MiningMeasurer({
+    dbPath,
+    cpuThreads: availableParallelism(),
+    isGameRunning: () => activeGameManager.isGameRunning,
+    shared,
+    logger,
+  })
+  ipcMain.on('miningRatesMapUploaded', (_event, mapPath, hash) => {
+    // Without the file nothing was ever measured here
+    fsPromises
+      .access(dbPath)
+      .then(() => measurer.shareKept({ path: mapPath, hash }))
+      .catch(err => {
+        logger.verbose(`Not sending the mining rates of ${hash}: ${getErrorStack(err)}`)
+      })
+  })
+
+  const backgroundMining = new BackgroundMining({
+    measurer,
+    shared,
+    tell: (hash, measuring) =>
+      TypedIpcSender.from(mainWindow?.webContents).send('miningRatesMeasuring', hash, measuring),
+    logger,
+  })
+  ipcMain.on('miningRatesMeasure', (_event, hash, format, what) => {
+    const file = { path: mapStore.getPath(hash, format), hash }
+    if (what === 'anew') {
+      backgroundMining.measureAnew(file)
+    } else {
+      backgroundMining.measureMissing(file)
+    }
+  })
+  ipcMain.on('miningRatesStopMeasuring', (_event, hash) => backgroundMining.stop(hash))
+
+  const demoMining = new DemoMining({
+    measurer,
+    tell: (gameId, update) => activeGameManager.sendSandboxMining(gameId, update),
+    tellGasSpots: (gameId, update) => activeGameManager.sendSandboxGasSpots(gameId, update),
+    logger,
+  })
+  activeGameManager
+    .on('sandboxMining', (gameId, file, request) => demoMining.handle(gameId, file, request))
+    .on('sandboxGasSpots', (gameId, file, request) =>
+      demoMining.handleGasSpots(gameId, file, request),
+    )
+    .on('sandboxRestart', gameId => demoMining.willBeReplaced(gameId))
+    .on('gameStatus', ({ id, state }) => {
+      // A demo can ask before the app is told that it's being played
+      if (stringToStatus(state) > GameStatus.Playing || state === 'unknown') {
+        demoMining.stop(id)
+      }
+    })
+}
+
 function calculateOptimalWindowSize() {
   const primaryDisplay = screen.getPrimaryDisplay()
   const { width: screenWidth, height: screenHeight } = primaryDisplay.workAreaSize
@@ -1837,6 +1911,7 @@ app.on('ready', () => {
       setupCspProtocol(currentSession(), localSettings)
       setupRefererOverrides(currentSession())
       gameServer = createGameServer(localSettings, scrSettings)
+      setupMiningRates(container.resolve(ActiveGameManager), container.resolve(MapStore))
       await createWindow()
 
       try {
@@ -1893,7 +1968,11 @@ app.on('ready', () => {
           keepCopy: hash => demoMapCopies.keep(hash),
           watch: (filePath, onChanged) => watchFile(filePath, onChanged, logger),
           onSaved: (gameId, hash, format) =>
-            activeGameManager.sendSandboxMapSaved(gameId, demoMapCopies.getPath(hash, format)),
+            activeGameManager.sendSandboxMapSaved(
+              gameId,
+              demoMapCopies.getPath(hash, format),
+              hash,
+            ),
           logger,
         })
         activeGameManager.on('gameStatus', ({ id, state }) => {

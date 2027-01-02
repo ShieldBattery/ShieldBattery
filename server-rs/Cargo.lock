@@ -1140,6 +1140,77 @@ dependencies = [
 ]
 
 [[package]]
+name = "broodling-core"
+version = "0.1.0"
+source = "git+https://github.com/ShieldBattery/broodling?rev=7ef1544583eb84a410b7f63985748b24dc4e1bc4#7ef1544583eb84a410b7f63985748b24dc4e1bc4"
+dependencies = [
+ "broodling-rules",
+ "broodling-tiles",
+]
+
+[[package]]
+name = "broodling-load"
+version = "0.1.0"
+source = "git+https://github.com/ShieldBattery/broodling?rev=7ef1544583eb84a410b7f63985748b24dc4e1bc4#7ef1544583eb84a410b7f63985748b24dc4e1bc4"
+dependencies = [
+ "broodling-core",
+ "broodling-rules",
+ "broodmap 0.3.0 (git+https://github.com/ShieldBattery/broodmap.git?rev=69aa4b6cd7f143e9e5e853489db3f6a876f4638a)",
+ "broodrep",
+ "thiserror",
+]
+
+[[package]]
+name = "broodling-rules"
+version = "0.1.0"
+source = "git+https://github.com/ShieldBattery/broodling?rev=7ef1544583eb84a410b7f63985748b24dc4e1bc4#7ef1544583eb84a410b7f63985748b24dc4e1bc4"
+
+[[package]]
+name = "broodling-scenario"
+version = "0.1.0"
+source = "git+https://github.com/ShieldBattery/broodling?rev=7ef1544583eb84a410b7f63985748b24dc4e1bc4#7ef1544583eb84a410b7f63985748b24dc4e1bc4"
+dependencies = [
+ "broodling-core",
+ "broodling-load",
+ "broodling-rules",
+ "broodmap 0.3.0 (git+https://github.com/ShieldBattery/broodmap.git?rev=69aa4b6cd7f143e9e5e853489db3f6a876f4638a)",
+ "crc32fast",
+ "flate2",
+]
+
+[[package]]
+name = "broodling-survey"
+version = "0.1.0"
+source = "git+https://github.com/ShieldBattery/broodling?rev=7ef1544583eb84a410b7f63985748b24dc4e1bc4#7ef1544583eb84a410b7f63985748b24dc4e1bc4"
+dependencies = [
+ "broodling-core",
+ "broodling-load",
+ "broodling-rules",
+ "broodling-scenario",
+ "broodmap 0.3.0 (git+https://github.com/ShieldBattery/broodmap.git?rev=69aa4b6cd7f143e9e5e853489db3f6a876f4638a)",
+]
+
+[[package]]
+name = "broodling-tiles"
+version = "0.1.0"
+source = "git+https://github.com/ShieldBattery/broodling?rev=7ef1544583eb84a410b7f63985748b24dc4e1bc4#7ef1544583eb84a410b7f63985748b24dc4e1bc4"
+
+[[package]]
+name = "broodmap"
+version = "0.3.0"
+source = "git+https://github.com/ShieldBattery/broodmap.git?rev=69aa4b6cd7f143e9e5e853489db3f6a876f4638a#69aa4b6cd7f143e9e5e853489db3f6a876f4638a"
+dependencies = [
+ "bitflags 2.13.2",
+ "bzip2",
+ "encoding_rs",
+ "explode",
+ "miniz_oxide 0.8.9",
+ "nom",
+ "smallvec",
+ "thiserror",
+]
+
+[[package]]
 name = "broodmap"
 version = "0.3.0"
 source = "git+https://github.com/ShieldBattery/broodmap?rev=bfb4fae188750befd2ee41263b6825734a2493af#bfb4fae188750befd2ee41263b6825734a2493af"
@@ -1159,7 +1230,7 @@ name = "broodmap-analysis"
 version = "0.3.0"
 source = "git+https://github.com/ShieldBattery/broodmap?rev=bfb4fae188750befd2ee41263b6825734a2493af#bfb4fae188750befd2ee41263b6825734a2493af"
 dependencies = [
- "broodmap",
+ "broodmap 0.3.0 (git+https://github.com/ShieldBattery/broodmap?rev=bfb4fae188750befd2ee41263b6825734a2493af)",
  "broodmap-formats",
  "thiserror",
 ]
@@ -1178,9 +1249,22 @@ name = "broodmap-render"
 version = "0.3.0"
 source = "git+https://github.com/ShieldBattery/broodmap?rev=bfb4fae188750befd2ee41263b6825734a2493af#bfb4fae188750befd2ee41263b6825734a2493af"
 dependencies = [
- "broodmap",
+ "broodmap 0.3.0 (git+https://github.com/ShieldBattery/broodmap?rev=bfb4fae188750befd2ee41263b6825734a2493af)",
  "broodmap-formats",
  "miniz_oxide 0.8.9",
+ "thiserror",
+]
+
+[[package]]
+name = "broodrep"
+version = "0.7.0"
+source = "git+https://github.com/ShieldBattery/broodrep.git?rev=705693f02e204860c6ff7b8f97ac8b7f10ad9a17#705693f02e204860c6ff7b8f97ac8b7f10ad9a17"
+dependencies = [
+ "byteorder",
+ "chrono",
+ "encoding_rs",
+ "explode",
+ "flate2",
  "thiserror",
 ]
 
@@ -4487,7 +4571,8 @@ dependencies = [
  "axum-prometheus",
  "base64 0.23.1",
  "bcrypt",
- "broodmap",
+ "broodling-survey",
+ "broodmap 0.3.0 (git+https://github.com/ShieldBattery/broodmap?rev=bfb4fae188750befd2ee41263b6825734a2493af)",
  "broodmap-analysis",
  "broodmap-formats",
  "broodmap-render",

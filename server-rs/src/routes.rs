@@ -47,6 +47,8 @@ use crate::graphql::schema_builder::SchemaBuilderModuleExt;
 use crate::maps::MapsModule;
 use crate::maps::api::{UploadThrottle, create_maps_api};
 use crate::maps::ingest::MapIngester;
+use crate::maps::mining::MiningRates;
+use crate::maps::mining::api::MiningRatesThrottle;
 use crate::matchmaking::api::create_matchmaking_api;
 use crate::matchmaking::config::load_matchmaker_config;
 use crate::news::NewsModule;
@@ -533,6 +535,7 @@ pub async fn create_app(
         &settings,
     ));
     tokio::spawn(map_ingester.clone().maintenance_loop());
+    let mining_rates = Arc::new(MiningRates::new(db_pool.clone(), file_store.clone()));
 
     crate::graphql::errors::describe_metrics();
     crate::redis::describe_metrics();
@@ -641,6 +644,8 @@ pub async fn create_app(
         twitch_client,
         map_ingester,
         map_upload_throttle: Arc::new(UploadThrottle::default()),
+        mining_rates,
+        mining_rates_throttle: Arc::new(MiningRatesThrottle::default()),
     };
 
     Ok(Router::new()

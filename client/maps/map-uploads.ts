@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { ReadonlyDeep } from 'type-fest'
 import { Client, useClient, useMutation } from 'urql'
 import { timeoutPromise } from '../../common/async/timeout-promise'
+import { TypedIpcRenderer } from '../../common/ipc'
 import { MapCatalogTab, urlForMap, urlForMapCatalog } from '../../common/map-url'
 import { filterColorCodes, MapInfoJson, SbMapId } from '../../common/maps'
 import { useSelfUser } from '../auth/auth-utils'
@@ -28,6 +29,8 @@ import {
 } from './known-map-saves'
 import { CatalogSort } from './map-catalog-params'
 import { hashMapFile } from './map-file-hash'
+
+const ipcRenderer = new TypedIpcRenderer()
 
 /**
  * A map file being uploaded from the catalog or the map picker, one waiting its turn to be, or one
@@ -159,6 +162,9 @@ export function useAddMapFileToLibrary(): (
             }),
       )
     })
+    if (path) {
+      ipcRenderer.send('miningRatesMapUploaded', path, uploaded.map.hash)
+    }
     if (path && selfUserId) {
       if (isNextSaveSeparate(selfUserId, path)) {
         rememberSeparateMap(selfUserId, uploaded.map.id)
@@ -216,6 +222,9 @@ export function useUploadMapVersion(): (
     }
 
     const path = pathOfFile(file)
+    if (path) {
+      ipcRenderer.send('miningRatesMapUploaded', path, hash)
+    }
     if (path && selfUserId) {
       rememberKnownSave(selfUserId, path, hash)
     }

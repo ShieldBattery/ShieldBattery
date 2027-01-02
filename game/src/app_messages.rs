@@ -40,6 +40,9 @@ pub struct Settings {
     /// or the mouse from it.
     #[serde(default)]
     pub open_behind: bool,
+    /// The key the player has Return Cargo on, or `None` from a client that doesn't send it.
+    #[serde(default)]
+    pub return_cargo_key: Option<char>,
 }
 
 /// Fully-resolved custom team-color scheme, as sent by the app. Colors are `#RRGGBB` strings; the
@@ -626,6 +629,14 @@ pub struct CarriedOver {
     /// The players' colors, as the index into [`GameSetupInfo::slots`] and StarCraft's number for
     /// the color. Empty under the map's own settings, which pick them.
     pub colors: Vec<(u32, u8)>,
+    /// Whether the controls show what each mineral field and gas building gives.
+    pub mining: bool,
+    /// Whether what the map's bases can give at best is to be measured where it isn't known.
+    #[serde(default)]
+    pub measure_mining: bool,
+    /// The mineral fields of the map file that were mined out.
+    #[serde(default)]
+    pub mined_out: Vec<PlacedAt>,
     /// What is on the map and what the players have, for the new game to go on from. Left out where
     /// it is to start from how the map does.
     pub position: Option<Box<Position>>,
@@ -638,6 +649,201 @@ pub struct SandboxMapSaved {
     /// The path of the copy made of the file as it is now. A version of the file always has the same
     /// one, so for the version the game was started on it is [`GameSetupInfo::map_path`].
     pub map_path: String,
+}
+
+/// Payload of `/game/sandboxMining`: what a sandbox game wants to know of how its map mines, in place
+/// of what it wanted before.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxMiningRequest {
+    /// What the updates about this have as their [`SandboxMiningUpdate::request`].
+    pub id: u32,
+    /// The path of the copy of the map file the game has on: [`GameSetupInfo::map_path`], or one it
+    /// was told of since ([`SandboxMapSaved`]).
+    pub map_path: String,
+    pub want: WantedMining,
+    /// The base to measure before the others, by its [`MiningBase::town_hall`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first: Option<MapPoint>,
+    /// The race the rates are shown for. It is measured before the others, and is the only one a
+    /// base that was changed in the game is measured for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub race: Option<AssignedRace>,
+    pub standing: StandingOnMap,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WantedMining {
+    /// The rates that were measured before, and again those of bases that had some before they
+    /// changed.
+    Saved,
+    /// Every rate, measuring those that are missing.
+    Measured,
+    /// No more than was measured so far.
+    Nothing,
+}
+
+/// A place on the map, in pixels from its left and top edge.
+pub type MapPoint = [i32; 2];
+
+/// A unit on the map: its type, and the map pixel its center is at.
+pub type PlacedAt = (u16, u16, u16);
+
+/// What the game has on its map besides units that move, each list sorted. A geyser with a gas
+/// building on it is a geyser.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StandingOnMap {
+    /// The mineral fields and geysers of the map file that aren't there.
+    pub gone: Vec<PlacedAt>,
+    /// The mineral fields, geysers and buildings that are and that the file doesn't have, besides
+    /// town halls.
+    pub added: Vec<PlacedAt>,
+    pub town_halls: Vec<PlacedAt>,
+}
+
+/// Payload of `/game/sandboxGasSpots`: a sandbox game asks where a building has one of its map's
+/// geysers give more, in place of any it asked about before.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxGasSpotsRequest {
+    /// What the answer has as its [`SandboxGasSpotsUpdate::request`].
+    pub id: u32,
+    /// See [`SandboxMiningRequest::map_path`].
+    pub map_path: String,
+    /// The center of the geyser.
+    pub geyser: MapPoint,
+    /// The race of the workers and the building.
+    pub race: AssignedRace,
+    pub standing: StandingOnMap,
+}
+
+/// Tells a sandbox game where a building has a geyser give more.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxGasSpotsUpdate {
+    /// The [`SandboxGasSpotsRequest::id`] this answers.
+    pub request: u32,
+    /// The building's unit type.
+    pub building: u16,
+    /// Every place for it that makes a difference, the best one first. Neither creep nor units were
+    /// taken into account.
+    pub spots: Vec<GasSpot>,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GasSpot {
+    /// Where the building's center goes.
+    pub position: MapPoint,
+    /// What the geyser gives with it there and three workers, in gas a minute at Fastest.
+    pub per_minute: f32,
+}
+
+/// Tells a sandbox game how its map mines.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxMiningUpdate {
+    /// The [`SandboxMiningRequest::id`] this is about.
+    pub request: u32,
+    pub state: MiningMeasureState,
+    /// How many bases are measured, or are only being measured again.
+    pub finished_bases: u32,
+    pub total_bases: u32,
+    /// The [`MiningBase::town_hall`]s of the bases being measured: the next one of those that never
+    /// were, and, in any state but [`MiningMeasureState::Failed`], all that changed since they were.
+    pub measuring: Vec<MapPoint>,
+    /// The bases with something the game wasn't told before.
+    pub bases: Vec<MiningBase>,
+    /// Whether `bases` are all there are, in place of those the game was told of before.
+    pub are_all_bases: bool,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MiningMeasureState {
+    /// Some bases never were measured, and nothing is measuring them.
+    Incomplete,
+    /// The bases that aren't measured yet are being measured.
+    Measuring,
+    /// There is nothing left to measure.
+    Complete,
+    /// What isn't measured yet can't be.
+    Failed,
+}
+
+/// A base of the map, and how it mines for each race that was measured.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MiningBase {
+    /// The center of where its town hall goes.
+    pub town_hall: MapPoint,
+    /// The centers of its mineral fields.
+    pub minerals: Vec<MapPoint>,
+    #[serde(default)]
+    pub races: HashMap<AssignedRace, RaceMining>,
+    /// Whether it was made or changed in the game, so that the map file has no such base.
+    #[serde(default)]
+    pub is_changed: bool,
+}
+
+/// How a base mines for one race.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RaceMining {
+    pub patches: Vec<PatchMining>,
+    pub geysers: Vec<GeyserMining>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchMining {
+    pub position: MapPoint,
+    /// `None` if a worker can't mine the field from the base's town hall.
+    pub rate: Option<PatchRate>,
+}
+
+/// What one worker alone on a mineral field brings in, in minerals a minute.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchRate {
+    /// Sent to the field straight from below the town hall.
+    pub straight: f32,
+    /// Sent there from the best spot.
+    pub best: f32,
+    /// Every spot that gives the best rate. Empty if no spot makes a difference.
+    pub spots: Vec<MapPoint>,
+    /// What pressing Return Cargo does, if it gains enough over `best`. Never known of a base that
+    /// was changed in the game.
+    #[serde(default)]
+    pub timed_return: Option<TimedReturn>,
+}
+
+/// What one worker alone on a mineral field brings in with Return Cargo pressed on every trip, and
+/// when to press it.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimedReturn {
+    /// In minerals a minute, with each press a little early or late, as a person's are.
+    pub per_minute: f32,
+    /// When the command best acts, in frames after the worker has its cargo.
+    pub acts: u32,
+    /// The first and the last such moment that keeps at least half of what is gained.
+    pub window: (u32, u32),
+    /// Where the worker is on each frame from when it has its cargo until it hands it in.
+    pub walk: Vec<MapPoint>,
+    /// The same of a worker that is left alone.
+    pub walk_alone: Vec<MapPoint>,
+}
+
+/// What a geyser gives, in gas a minute.
+#[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeyserMining {
+    pub position: MapPoint,
+    pub three_workers: f32,
+    pub four_workers: f32,
 }
 
 /// The start location picked for one player of a sandbox game.
@@ -1117,6 +1323,9 @@ mod tests {
                 "paused": true,
                 "view": [640, 32],
                 "colors": [[0, 3], [1, 12]],
+                "mining": true,
+                "measureMining": true,
+                "minedOut": [[176, 3984, 100]],
             },
         }))
         .expect("valid sandbox options");
@@ -1144,9 +1353,163 @@ mod tests {
                 paused: true,
                 view: [640, 32],
                 colors: vec![(0, 3), (1, 12)],
+                mining: true,
+                measure_mining: true,
+                mined_out: vec![(176, 3984, 100)],
                 position: None,
             })
         );
+    }
+
+    #[test]
+    fn sandbox_mining_requests_say_what_is_wanted() {
+        let json = |request| serde_json::to_value(request).expect("serializable");
+        let request = SandboxMiningRequest {
+            id: 2,
+            map_path: "map.scx".into(),
+            want: WantedMining::Saved,
+            first: None,
+            race: None,
+            standing: StandingOnMap::default(),
+        };
+        assert_eq!(
+            json(request.clone()),
+            serde_json::json!({
+                "id": 2,
+                "mapPath": "map.scx",
+                "want": "saved",
+                "standing": { "gone": [], "added": [], "townHalls": [] },
+            })
+        );
+        assert_eq!(
+            json(SandboxMiningRequest {
+                want: WantedMining::Measured,
+                first: Some([3808, 208]),
+                race: Some(AssignedRace::Terran),
+                standing: StandingOnMap {
+                    gone: vec![(176, 3984, 100)],
+                    added: vec![(176, 3952, 100), (109, 3888, 176)],
+                    town_halls: vec![(106, 3808, 208)],
+                },
+                ..request
+            }),
+            serde_json::json!({
+                "id": 2,
+                "mapPath": "map.scx",
+                "want": "measured",
+                "first": [3808, 208],
+                "race": "t",
+                "standing": {
+                    "gone": [[176, 3984, 100]],
+                    "added": [[176, 3952, 100], [109, 3888, 176]],
+                    "townHalls": [[106, 3808, 208]],
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn sandbox_mining_updates_read_every_field() {
+        let update: SandboxMiningUpdate = serde_json::from_value(serde_json::json!({
+            "request": 4,
+            "state": "measuring",
+            "finishedBases": 1,
+            "totalBases": 13,
+            "measuring": [[288, 208]],
+            "areAllBases": false,
+            "bases": [{
+                "key": "a",
+                "townHall": [3808, 208],
+                "minerals": [[3984, 100], [3984, 132]],
+                "geysers": [[3808, 80]],
+                "isChanged": true,
+                "races": {
+                    "t": {
+                        "patches": [
+                            {
+                                "position": [3984, 100],
+                                "rate": {
+                                    "straight": 62.6,
+                                    "best": 65,
+                                    "spots": [[3888, 176]],
+                                    "timedReturn": {
+                                        "perMinute": 72.5,
+                                        "from": [3888, 176],
+                                        "acts": 9,
+                                        "window": [6, 16],
+                                        "walk": [[3956, 203], [3878, 219]],
+                                        "walkAlone": [[3956, 197], [3878, 261]],
+                                    },
+                                },
+                            },
+                            {
+                                "position": [3984, 132],
+                                "rate": { "straight": 70, "best": 70, "spots": [] },
+                            },
+                            { "position": [3984, 164] },
+                        ],
+                        "geysers": [
+                            { "position": [3808, 80], "threeWorkers": 305.5, "fourWorkers": 307 },
+                        ],
+                    },
+                },
+            }],
+        }))
+        .expect("valid update");
+        assert_eq!(update.state, MiningMeasureState::Measuring);
+        assert_eq!((update.finished_bases, update.total_bases), (1, 13));
+        assert_eq!(update.request, 4);
+        assert_eq!(update.measuring, [[288, 208]]);
+        assert!(!update.are_all_bases);
+        let base = &update.bases[0];
+        assert!(base.is_changed);
+        assert_eq!(base.minerals, [[3984, 100], [3984, 132]]);
+        let terran = &base.races[&AssignedRace::Terran];
+        let rate = terran.patches[0].rate.as_ref().expect("a rate");
+        assert_eq!((rate.straight, rate.best), (62.6, 65.0));
+        assert_eq!(rate.spots, [[3888, 176]]);
+        let timed = TimedReturn {
+            per_minute: 72.5,
+            acts: 9,
+            window: (6, 16),
+            walk: vec![[3956, 203], [3878, 219]],
+            walk_alone: vec![[3956, 197], [3878, 261]],
+        };
+        assert_eq!(rate.timed_return, Some(timed));
+        let other = terran.patches[1].rate.as_ref().expect("a rate");
+        assert_eq!(other.timed_return, None);
+        assert_eq!(terran.patches[2].rate, None);
+        assert_eq!(terran.geysers[0].four_workers, 307.0);
+    }
+
+    #[test]
+    fn a_sandbox_game_asks_and_is_told_of_a_geyser() {
+        let request = SandboxGasSpotsRequest {
+            id: 2,
+            map_path: "map.scx".into(),
+            geyser: [3904, 1888],
+            race: AssignedRace::Protoss,
+            standing: StandingOnMap::default(),
+        };
+        assert_eq!(
+            serde_json::to_value(request).expect("serializable"),
+            serde_json::json!({
+                "id": 2,
+                "mapPath": "map.scx",
+                "geyser": [3904, 1888],
+                "race": "p",
+                "standing": { "gone": [], "added": [], "townHalls": [] },
+            })
+        );
+        let update: SandboxGasSpotsUpdate = serde_json::from_value(serde_json::json!({
+            "request": 2,
+            "building": 156,
+            "spots": [{ "position": [3808, 1824], "perMinute": 305.5 }],
+        }))
+        .expect("valid update");
+        assert_eq!((update.request, update.building), (2, 156));
+        let spot = update.spots[0];
+        assert_eq!((spot.position, spot.per_minute), ([3808, 1824], 305.5));
     }
 
     #[test]

@@ -245,13 +245,17 @@ scalar!(
     "Any of the possible race choices that can be selected."
 );
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, sqlx::Type)]
+#[sqlx(type_name = "race")]
 pub enum AssignedRace {
     #[serde(rename = "z")]
+    #[sqlx(rename = "z")]
     Zerg,
     #[serde(rename = "t")]
+    #[sqlx(rename = "t")]
     Terran,
     #[serde(rename = "p")]
+    #[sqlx(rename = "p")]
     Protoss,
 }
 

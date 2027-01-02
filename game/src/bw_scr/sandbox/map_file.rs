@@ -12,7 +12,6 @@
 //! The controls tell the person of each save the game followed, also of one with nothing new for it.
 //! A game started again in place of another tells of the save that took it.
 
-use std::collections::HashMap;
 use std::error::Error;
 
 use broodmap::chk::placed_units::{START_LOCATION_ID, UnitState};
@@ -25,6 +24,7 @@ use overlay_ui::sandbox::MapSave;
 use parking_lot::Mutex;
 
 use super::control::{is_critter, is_resource};
+use super::standing::without;
 use super::{SandboxAction, conditions, map_units, queue, reload};
 use crate::app_messages::GameType;
 use crate::bw_scr::BwScr;
@@ -91,6 +91,10 @@ struct Current {
 /// `None` until the file is first saved: the game has the version it was started on.
 static CURRENT: Mutex<Option<Current>> = Mutex::new(None);
 
+/// The path of the copy of the version the game has taken on, if that isn't the one it was started
+/// on.
+static TAKEN_ON: Mutex<Option<String>> = Mutex::new(None);
+
 /// The path of the copy of the last save, until that is looked at.
 static LAST_SAVE: Mutex<Option<String>> = Mutex::new(None);
 
@@ -132,6 +136,7 @@ static FOLLOWED: Mutex<Followed> = Mutex::new(Followed::NONE);
 /// Forgets the game before, as a game starts.
 pub(super) fn reset_for_game_init() {
     *CURRENT.lock() = None;
+    *TAKEN_ON.lock() = None;
     *FOLLOWED.lock() = match conditions::carried_over() {
         Some(_) => Followed {
             count: 1,
@@ -146,10 +151,19 @@ pub(super) fn last_save() -> Option<MapSave> {
     FOLLOWED.lock().last()
 }
 
-/// Has the game take on what a save changed, or start again where it can't.
-pub(super) unsafe fn follow(bw: &BwScr, change: Change) {
+/// The path of the copy of the map file as the running game has it.
+pub(super) fn path() -> Option<String> {
+    let taken_on = TAKEN_ON.lock().clone();
+    taken_on.or_else(|| Some(game_thread::setup_info()?.map_path.clone()))
+}
+
+/// Has the game take on what a save changed, whose copy is at `path`, or start again where it can't.
+pub(super) unsafe fn follow(bw: &BwScr, path: String, change: Change) {
     FOLLOWED.lock().note(&change);
     reload::note_file_changed(change == Change::StartingAgain);
+    if change != Change::StartingAgain {
+        *TAKEN_ON.lock() = Some(path);
+    }
     if let Change::Units(changes) = change {
         unsafe { map_units::change(bw, changes) };
     }
@@ -181,7 +195,7 @@ fn look_at_last_save() {
     } else if matches!(setup.game_type, GameType::Ums) {
         Change::StartingAgain
     } else {
-        match current.go_to(path) {
+        match current.go_to(path.clone()) {
             Ok(change) => change,
             Err(err) => {
                 warn!("Sandbox: couldn't compare the saved map file with the game's: {err:?}");
@@ -189,7 +203,7 @@ fn look_at_last_save() {
             }
         }
     };
-    queue(SandboxAction::FollowMapFile(change));
+    queue(SandboxAction::FollowMapFile { path, change });
 }
 
 impl Current {
@@ -283,26 +297,6 @@ impl MapVersion {
 /// takes the game a while to do.
 fn can_change_while_running(unit: &PlacedUnit) -> bool {
     UnitState::INVINCIBLE.contains(unit.state)
-}
-
-/// The units of `units` that `others` doesn't have, in their order. One that is there twice and once
-/// in the others is left once.
-fn without(units: &[PlacedUnit], others: &[PlacedUnit]) -> Vec<PlacedUnit> {
-    let mut counts: HashMap<&PlacedUnit, usize> = HashMap::new();
-    for other in others {
-        *counts.entry(other).or_default() += 1;
-    }
-    units
-        .iter()
-        .filter(|unit| match counts.get_mut(unit) {
-            Some(count) if *count > 0 => {
-                *count -= 1;
-                false
-            }
-            _ => true,
-        })
-        .copied()
-        .collect()
 }
 
 #[cfg(test)]

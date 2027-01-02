@@ -9,7 +9,8 @@
 //! opens the cheats at the right edge. The palette is docked at the left edge: with a unit in hand
 //! a press on the map places it, with the remover in hand it removes what is there, and with
 //! nothing in hand the map is the game's own. While the palette is out, a strip over the console
-//! changes the units selected.
+//! changes the units selected. What workers bring in can be written over the map, beside anything
+//! else.
 //!
 //! Restarting goes back to the setup: the game as it stood at 0:00, or the moment the player made
 //! the restart point since, at the time the clock said then. What was changed after it is dropped.
@@ -17,6 +18,9 @@
 //! While the map file has changed in a way the running game can't take on, a second bar under the
 //! first says so and starts the game again on it. What any other save did is a notice under the bar,
 //! which waits for the player to come back from the map editor.
+//!
+//! What a map's bases can give at best has to be measured, which takes the PC a while. A bar under
+//! the first one asks before that is done, and shows how far it is.
 //!
 //! Everything the player asks for goes out as a [`SandboxCommand`]; what the game makes of it comes
 //! back on a later frame's [`SandboxView`]. The shell owns a [`SandboxUi`], which keeps what is the
@@ -30,6 +34,8 @@ pub(crate) mod icons;
 pub mod loading;
 mod map;
 mod map_changed;
+mod measure;
+mod mining;
 mod palette;
 mod placement;
 mod removal;
@@ -248,6 +254,15 @@ pub enum SandboxCommand {
     GiveSelection {
         to: u8,
     },
+    /// Write what workers bring in over the map, or take it off (see [`SandboxView::mining`]).
+    ShowMining(bool),
+    /// Measure what the map's bases can give at best, starting with the one nearest the map pixel
+    /// `near` (see [`MiningView::measure`]).
+    MeasureMining {
+        near: (i32, i32),
+    },
+    /// Stop that, keeping what was measured.
+    StopMeasuring,
     /// Start the game again on its map file, which changed (see [`SandboxView::map_changed`]).
     ReloadMap,
     /// Close the game.
@@ -313,6 +328,128 @@ pub struct MapUnitView {
     pub area: [i32; 4],
     /// Whether it is a mineral field or a geyser nobody has built on.
     pub is_resource: bool,
+}
+
+/// What workers bring in, a minute, and what they could.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MiningView {
+    /// The mineral fields, geysers and gas buildings there is something to say of.
+    pub fields: Vec<FieldView>,
+    /// The bases there is something to say of.
+    pub bases: Vec<BaseView>,
+    /// Where to send the selected worker to its mineral field from, where that makes a difference.
+    pub best_spots: Option<BestSpotsView>,
+    /// Where a building has the selected geyser give more, where there is such a place.
+    pub gas_spot: Option<GasSpotView>,
+    /// When to press Return Cargo for the selected worker, where that gains enough.
+    pub timed_return: Option<TimedReturnView>,
+    /// The key Return Cargo is on, as it is written.
+    pub return_key: String,
+    /// Whether the bases are being measured, unless there is nothing to measure.
+    pub measure: Option<MeasureView>,
+}
+
+/// A mineral field, a geyser or a gas building, and what it gives.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct FieldView {
+    /// The left, top, right and bottom map pixels of its box.
+    pub area: [i32; 4],
+    pub rate: FieldRate,
+    /// What one worker gets from it with Return Cargo pressed on every trip, where that gains enough.
+    pub with_return: Option<u32>,
+}
+
+/// What a mineral field or a geyser gives a minute.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum FieldRate {
+    /// It is being measured.
+    Pending,
+    /// What one worker would get from a mineral field nobody mines yet.
+    Minerals(Ahead),
+    /// What workers get from a mineral field, and the most the one mining it could, if that is
+    /// known.
+    MineralsMined { per_minute: u32, best: Option<u32> },
+    /// What three workers would get from a geyser nobody mines yet, and four, if that is more.
+    Gas { three: u32, four: Option<u32> },
+    /// What workers get from a gas building.
+    GasMined(u32),
+}
+
+/// What workers would bring in, before any does.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Ahead {
+    /// Each sent to its mineral field straight from the town hall.
+    pub straight: u32,
+    /// Each sent there from the best spot, where that makes a difference.
+    pub best: Option<u32>,
+}
+
+/// A base, and what is brought to its town hall of each resource, or would be.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct BaseView {
+    /// The left, top, right and bottom map pixels of the town hall, or of where it would go.
+    pub area: [i32; 4],
+    pub minerals: Option<BaseMinerals>,
+    pub gas: Option<u32>,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum BaseMinerals {
+    /// What this many workers, one on each mineral field, would bring in.
+    Ahead {
+        workers: u32,
+        rate: Ahead,
+    },
+    Mined(u32),
+}
+
+/// The spots a worker mines its field the fastest from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BestSpotsView {
+    /// The map pixels to send it from, [`SPOT_SIZE`] apart.
+    pub spots: Vec<(i32, i32)>,
+    pub per_minute: u32,
+}
+
+/// When to press Return Cargo for a worker on its way back from its mineral field, and what that
+/// does.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimedReturnView {
+    /// The map pixels it walks over then, from the mineral field to the town hall.
+    pub walk: Vec<(i32, i32)>,
+    /// Those it walks over when it is left alone.
+    pub walk_alone: Vec<(i32, i32)>,
+    /// Those it is at while the key is to be pressed.
+    pub press_at: Vec<(i32, i32)>,
+    /// From when to when that is, in seconds after the worker has its cargo.
+    pub press_after: (f32, f32),
+}
+
+/// A place for a building beside a geyser.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct GasSpotView {
+    /// The building, one of [`SandboxView::units`].
+    pub unit_id: u16,
+    /// The map pixel its center goes at.
+    pub position: (i32, i32),
+    /// The map pixel the center of the geyser is at.
+    pub geyser: (i32, i32),
+    /// What the geyser gives with it there and three workers.
+    pub per_minute: u32,
+}
+
+/// How far apart, in map pixels, the spots a worker can be sent from are tried.
+pub const SPOT_SIZE: i32 = 8;
+
+/// What becomes of the bases of the map that aren't measured.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum MeasureView {
+    /// Nothing measures them until the person asks for it.
+    Offered,
+    Running {
+        finished_bases: u32,
+        total_bases: u32,
+    },
 }
 
 /// The part of the map the overlay is drawn over.
@@ -389,6 +526,8 @@ pub struct SandboxView {
     /// The units the remover can take off the map, which are only asked for while it is in hand
     /// (see [`SandboxUi::is_removing`]).
     pub units_on_map: Vec<MapUnitView>,
+    /// What workers bring in, while the player has it shown.
+    pub mining: Option<MiningView>,
     pub map_window: MapWindow,
     /// The map's size, in map pixels.
     pub map_size: (u32, u32),
@@ -421,6 +560,7 @@ impl Default for SandboxView {
             units: Vec::new(),
             selection: None,
             units_on_map: Vec::new(),
+            mining: None,
             map_window: MapWindow {
                 origin: (0, 0),
                 points_per_pixel: 2.25,
@@ -805,6 +945,9 @@ impl SandboxUi {
             out.commands = std::mem::take(&mut self.pending);
             return out;
         }
+        if let Some(mining) = &view.mining {
+            mining::draw(ctx, view, mining);
+        }
         let mut asked = Vec::new();
         let bar = self.draw_bar(ctx, view, &layout, &mut asked);
         out.hit_rects.push(bar.bar);
@@ -847,6 +990,14 @@ impl SandboxUi {
             let changed = map_changed::draw(ctx, pos2(under_bar_left, top), &mut asked);
             out.hit_rects.push(changed);
             toast_top = changed.bottom() + UNDER_BAR_GAP;
+        }
+        if let Some(measure) = view.mining.as_ref().and_then(|x| x.measure) {
+            let right = cheats.map_or(f32::INFINITY, |x| x.left() - UNDER_BAR_GAP);
+            let room = bar.bar.right().min(right) - under_bar_left;
+            let corner = pos2(under_bar_left + room, toast_top);
+            let measure = measure::draw(ctx, view, measure, corner, room, &mut asked);
+            out.hit_rects.push(measure);
+            toast_top = measure.bottom() + UNDER_BAR_GAP;
         }
         self.draw_toast(ctx, pos2(under_bar_left, toast_top), view.in_front);
         self.pending.append(&mut asked);

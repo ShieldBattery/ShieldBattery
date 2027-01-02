@@ -37,11 +37,16 @@ fn console_top(ctx: &Context, screen: Rect) -> f32 {
     tiers::console_top(ctx).unwrap_or(screen.bottom() - screen.height() * 0.26)
 }
 
+/// The part of the screen that shows the map above the console.
+pub(super) fn map_field(ctx: &Context) -> Rect {
+    let screen = ctx.viewport_rect();
+    Rect::from_min_max(screen.min, pos2(screen.right(), console_top(ctx, screen)))
+}
+
 /// Lays a layer that takes the pointer over the map above the console, `add` drawing in it.
 /// Returns the part of the screen it covers.
 pub(super) fn map_layer(ctx: &Context, add: impl FnOnce(&mut Ui, &Response)) -> Rect {
-    let screen = ctx.viewport_rect();
-    let field = Rect::from_min_max(screen.min, pos2(screen.right(), console_top(ctx, screen)));
+    let field = map_field(ctx);
     Area::new(Id::new("sb_sandbox_field"))
         .order(Order::Background)
         .constrain(false)

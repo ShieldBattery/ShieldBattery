@@ -45,6 +45,7 @@ axum-extra = { version = "0.12", features = ["typed-header"] }
 axum-prometheus = "0.10"
 base64 = "0.23"
 bcrypt = "0.19"
+broodling-survey = { git = "https://github.com/ShieldBattery/broodling", rev = "7ef1544583eb84a410b7f63985748b24dc4e1bc4" }
 broodmap = { git = "https://github.com/ShieldBattery/broodmap", rev = "bfb4fae188750befd2ee41263b6825734a2493af" }
 broodmap-analysis = { git = "https://github.com/ShieldBattery/broodmap", rev = "bfb4fae188750befd2ee41263b6825734a2493af" }
 broodmap-formats = { git = "https://github.com/ShieldBattery/broodmap", rev = "bfb4fae188750befd2ee41263b6825734a2493af" }

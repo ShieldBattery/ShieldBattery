@@ -1,7 +1,7 @@
 //! The bar along the top of the screen, between the network chip's corner and the resource
 //! readout, and what hangs off it: what runs the game (Play, the clock, the speed, Restart), then
-//! what changes it (the unit palette, the remover and the cheats), then a menu of what is needed
-//! now and then, and leaving.
+//! what changes it (the unit palette, the remover and the cheats) and what shows more of it (what
+//! workers bring in), then a menu of what is needed now and then, and leaving.
 //!
 //! Every control is named where the bar has the room, and those with a key have its keycap. Where
 //! it hasn't, the names go one by one, the least needed first, then the keycaps, and then the gaps
@@ -128,19 +128,27 @@ pub(super) fn more_row_id(row: MoreRow) -> Id {
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 enum Named {
     Restart,
-    Cheats,
     Remove,
+    Cheats,
+    Mining,
     Add,
 }
 
 impl Named {
-    const ALL: [Named; 4] = [Named::Restart, Named::Cheats, Named::Remove, Named::Add];
+    const ALL: [Named; 5] = [
+        Named::Restart,
+        Named::Remove,
+        Named::Cheats,
+        Named::Mining,
+        Named::Add,
+    ];
 
     fn name(self) -> String {
         match self {
             Named::Restart => tr!("sandbox.restart", "Restart"),
             Named::Cheats => tr!("sandbox.cheats", "Cheats"),
             Named::Remove => tr!("sandbox.remove", "Remove"),
+            Named::Mining => tr!("sandbox.mining", "Mining"),
             Named::Add => tr!("sandbox.add", "Add"),
         }
     }
@@ -150,6 +158,7 @@ impl Named {
             Named::Restart => Icon::Restart,
             Named::Cheats => Icon::Cheats,
             Named::Remove => Icon::Delete,
+            Named::Mining => Icon::Mining,
             Named::Add => Icon::Add,
         }
     }
@@ -158,7 +167,7 @@ impl Named {
         match self {
             Named::Restart => Some(RESTART_KEY),
             Named::Cheats => Some(CHEATS_KEY),
-            Named::Remove => None,
+            Named::Remove | Named::Mining => None,
             Named::Add => Some(ADD_KEY),
         }
     }
@@ -174,7 +183,7 @@ pub(super) fn chip_id(icon: Icon) -> Id {
 /// their keycaps, and the room between them.
 #[derive(Copy, Clone, PartialEq, Debug)]
 struct Fit {
-    names: [bool; 4],
+    names: [bool; 5],
     keys: bool,
     gap: f32,
 }
@@ -184,7 +193,7 @@ struct Fit {
 #[derive(Copy, Clone)]
 struct Widths {
     bare: f32,
-    names: [f32; 4],
+    names: [f32; 5],
     keys: f32,
 }
 
@@ -192,7 +201,7 @@ impl Widths {
     /// How the controls fit in `room`: the names go first, the least needed one before the others,
     /// then the keycaps, and then the gaps between the controls close.
     fn fit(&self, room: f32) -> Fit {
-        let mut names = [true; 4];
+        let mut names = [true; 5];
         let mut width = self.bare + self.keys + self.names.iter().sum::<f32>();
         for (keep, name) in names.iter_mut().zip(self.names) {
             if width <= room {
@@ -218,7 +227,7 @@ impl Widths {
 
 /// What the bar's controls take, measured before any is drawn.
 struct Sizes {
-    names: [String; 4],
+    names: [String; 5],
     fit: Fit,
     play: f32,
     clock: f32,
@@ -232,9 +241,9 @@ impl Sizes {
         let play = play_width(ui);
         let clock = clock_width(ui, &clock_text(view.clock));
         let more = more_width(ui);
-        // Between Play, the clock, the speed, the four that can be named, the menu, leaving and
+        // Between Play, the clock, the speed, the five that can be named, the menu, leaving and
         // the two dividers.
-        const GAPS: f32 = 10.0;
+        const GAPS: f32 = 11.0;
         // Room for ten minutes from the start, so no name goes as the clock reaches them.
         let clock_room = clock.max(clock_width(ui, "00:00"));
         let chip = |named: Named| ChipSpec::new(Id::NULL, named.icon());
@@ -249,7 +258,7 @@ impl Sizes {
                 + theme::HIT_PANEL
                 + 2.0 * DIVIDER_WIDTH
                 + GAPS * ITEM_GAP,
-            names: [0.0; 4],
+            names: [0.0; 5],
             keys: key_width(ctx, PAUSE_KEY),
         };
         for ((named, name), width) in Named::ALL.into_iter().zip(&names).zip(&mut widths.names) {
@@ -343,6 +352,7 @@ impl SandboxUi {
         self.run_controls(ui, view, &sizes, asked, places);
         upright_divider(ui);
         self.make_controls(ui, view, &sizes);
+        Self::mining(ui, view, &sizes, asked);
         places.more = self.more(ui, sizes.more);
         upright_divider(ui);
         let leave = ChipSpec::new(chip_id(Icon::Leave), Icon::Leave)
@@ -456,6 +466,20 @@ impl SandboxUi {
         hint(ui, &cheats, sizes.name(Named::Cheats), None, &[CHEATS_KEY]);
         if cheats.clicked() {
             self.show_cheats(!self.cheats_open);
+        }
+    }
+
+    /// What writes what workers bring in over the map, and takes it off.
+    fn mining(ui: &mut Ui, view: &SandboxView, sizes: &Sizes, asked: &mut Vec<SandboxCommand>) {
+        let shown = view.mining.is_some();
+        let mining = sizes.chip(Named::Mining).lit(shown).show(ui);
+        let note = tr!(
+            "sandbox.miningNote",
+            "What workers bring in per minute, for each mineral field and geyser."
+        );
+        hint(ui, &mining, sizes.name(Named::Mining), Some(&note), &[]);
+        if mining.clicked() {
+            asked.push(SandboxCommand::ShowMining(!shown));
         }
     }
 
@@ -778,7 +802,7 @@ mod test {
 
     const WIDTHS: Widths = Widths {
         bare: 500.0,
-        names: [65.0, 60.0, 50.0, 30.0],
+        names: [65.0, 50.0, 60.0, 55.0, 30.0],
         keys: 100.0,
     };
 
@@ -788,11 +812,11 @@ mod test {
             let fit = WIDTHS.fit(room);
             (fit.names, fit.keys, fit.gap == ITEM_GAP)
         };
-        assert_eq!(fit(805.0), ([true; 4], true, true));
-        assert_eq!(fit(804.0), ([false, true, true, true], true, true));
-        assert_eq!(fit(700.0), ([false, false, true, true], true, true));
-        assert_eq!(fit(600.0), ([false; 4], true, true));
-        assert_eq!(fit(599.0), ([false; 4], false, true));
-        assert_eq!(fit(499.0), ([false; 4], false, false));
+        assert_eq!(fit(860.0), ([true; 5], true, true));
+        assert_eq!(fit(859.0), ([false, true, true, true, true], true, true));
+        assert_eq!(fit(750.0), ([false, false, true, true, true], true, true));
+        assert_eq!(fit(600.0), ([false; 5], true, true));
+        assert_eq!(fit(599.0), ([false; 5], false, true));
+        assert_eq!(fit(499.0), ([false; 5], false, false));
     }
 }

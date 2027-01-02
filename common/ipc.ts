@@ -33,6 +33,7 @@ import {
   LocalMapRootFolder,
 } from './map-library'
 import { MapDownloadOutcome, MapExtension } from './maps'
+import { MapMeasuring, MiningRatesServerAnswer, MiningRatesServerRequest } from './mining-rates'
 import { ReplayChat } from './replays'
 import {
   ReplayBackfillProgress,
@@ -529,6 +530,20 @@ interface IpcRendererSendables {
 
   gameServerRegionsSetList: (regions: GameServerRegion[]) => void
 
+  /** The answer to the `miningRatesRequest` with this `id`. */
+  miningRatesAnswer: (id: number, answer: MiningRatesServerAnswer) => void
+  /**
+   * Measures how the bases of a map in the map store mine, and sends the server the rates:
+   *
+   * - `missing`: those the server doesn't have, once no game is running
+   * - `anew`: all of them, with `miningRatesMeasuring` telling how far that is
+   */
+  miningRatesMeasure: (hash: string, format: MapExtension, what: 'missing' | 'anew') => void
+  /** Stops measuring all of a map's rates. What was measured by then is kept. */
+  miningRatesStopMeasuring: (hash: string) => void
+  /** The server has the map file at `path` since now, in the version with this hash (in hex). */
+  miningRatesMapUploaded: (path: string, hash: string) => void
+
   networkSiteConnected: () => void
 
   /**
@@ -643,6 +658,11 @@ interface IpcMainSendables {
   localMapsIndexProgress: (progress: LocalMapIndexProgress | undefined) => void
   /** Sent after a file followed with `localMapsFollowFiles` was saved, moved or deleted. */
   localMapsFollowedFileChanged: (path: string) => void
+
+  /** How far measuring all rates of the map with this hash is. */
+  miningRatesMeasuring: (hash: string, measuring: MapMeasuring) => void
+  /** Has the page ask the server something, and answer with `miningRatesAnswer`. */
+  miningRatesRequest: (id: number, request: MiningRatesServerRequest) => void
 
   replaysOpen: (replayPaths: string[]) => void
 

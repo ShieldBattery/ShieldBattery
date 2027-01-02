@@ -125,6 +125,8 @@ pub enum GameStateMessage {
     QuitIfNotStarted,
     /// The map file a sandbox game runs on was saved with changes.
     SandboxMapSaved(crate::app_messages::SandboxMapSaved),
+    SandboxMining(crate::app_messages::SandboxMiningUpdate),
+    SandboxGasSpots(crate::app_messages::SandboxGasSpotsUpdate),
     /// Debug/verification control surface command (see `crate::debug_control`); absent from
     /// release builds.
     #[cfg(debug_assertions)]
@@ -208,6 +210,7 @@ impl GameState {
                     .and_then(|x| x.as_bool())
                     .unwrap_or(false),
             );
+            crate::bw_scr::set_return_cargo_key(settings.return_cargo_key);
             crate::frame_pacing::configure(
                 settings.local.get("framePacing").and_then(|x| x.as_str()),
                 settings.scr.get("vsyncOn").and_then(|x| x.as_u64()) == Some(1),
@@ -1009,6 +1012,12 @@ impl GameState {
             SandboxMapSaved(saved) => {
                 crate::bw_scr::sandbox_map_file_saved(saved);
             }
+            SandboxMining(update) => {
+                crate::bw_scr::sandbox_mining_updated(update);
+            }
+            SandboxGasSpots(update) => {
+                crate::bw_scr::sandbox_gas_spots_updated(update);
+            }
             QuitIfNotStarted => {
                 if !get_bw().has_game_started() {
                     debug!("Exiting since game has not started");
@@ -1249,6 +1258,16 @@ impl GameState {
             }
             SandboxRestart(restart) => {
                 return app_socket::send_message(&self.ws_send, "/game/sandboxRestart", restart)
+                    .map(|_| ())
+                    .boxed();
+            }
+            SandboxMining(request) => {
+                return app_socket::send_message(&self.ws_send, "/game/sandboxMining", request)
+                    .map(|_| ())
+                    .boxed();
+            }
+            SandboxGasSpots(request) => {
+                return app_socket::send_message(&self.ws_send, "/game/sandboxGasSpots", request)
                     .map(|_| ())
                     .boxed();
             }

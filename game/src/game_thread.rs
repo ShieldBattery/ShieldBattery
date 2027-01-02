@@ -180,6 +180,10 @@ pub enum GameThreadMessage {
     GraphicsDeviceLost(crate::app_messages::GraphicsDeviceLost),
     /// A sandbox game asks the app to start it again on its map file, which has changed.
     SandboxRestart(Box<crate::app_messages::SandboxRestart>),
+    /// A sandbox game asks the app how its map mines.
+    SandboxMining(crate::app_messages::SandboxMiningRequest),
+    /// A sandbox game asks the app where a building has a geyser give more.
+    SandboxGasSpots(crate::app_messages::SandboxGasSpotsRequest),
 }
 
 /// Sends a message from game thread to the async system.

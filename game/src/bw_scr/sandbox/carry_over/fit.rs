@@ -8,16 +8,10 @@ use bw_dat::UnitId;
 
 use crate::bw::{self, Bw};
 use crate::bw_scr::BwScr;
+use crate::bw_scr::sandbox::building_rules::{UNBUILDABLE_TILE, closed_by};
 use crate::bw_scr::sandbox::footprint_tiles;
 use crate::game_thread::pathing::is_at_unwalkable_region;
 use crate::sandbox_position::TileRun;
-
-/// The tile flags of ground no building goes on: unbuildable, and only walkable in part.
-const UNBUILDABLE_TILE: u32 = 0x0080_0000 | 0x2000_0000;
-/// The tile flags of what is on the ground that a building doesn't go on: another building, and
-/// creep under one that isn't Zerg.
-const OCCUPIED_TILE: u32 = 0x0800_0000;
-const CREEP_TILE: u32 = 0x0040_0000;
 
 const TILE: i32 = 32;
 /// How far apart the places looked at for a unit on the ground are.
@@ -191,11 +185,7 @@ impl<'a> Ground<'a> {
         let placement = unit_type.placement();
         let (width, height) = (i32::from(placement.width), i32::from(placement.height));
         let (columns, rows) = (self.width - width / TILE, self.height - height / TILE);
-        let needs_creep = unit_type.require_creep();
-        let refused = match needs_creep || unit_type.primary_race() == Some(bw_dat::Race::Zerg) {
-            true => UNBUILDABLE_TILE | OCCUPIED_TILE,
-            false => UNBUILDABLE_TILE | OCCUPIED_TILE | CREEP_TILE,
-        };
+        let refused = closed_by(unit_type);
         let mut places: Vec<(i32, i32)> = (0..=rows)
             .flat_map(|y| (0..=columns).map(move |x| (x, y)))
             .map(|(x, y)| (x * TILE + width / 2, y * TILE + height / 2))

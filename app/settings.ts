@@ -9,7 +9,9 @@ import { DEV_INDICATOR } from '../common/flags'
 import {
   applyScrHotkeySettings,
   parseScrHotkeySettings,
+  resolveScrHotkeys,
   SCR_HOTKEYS_SETTING,
+  ScrHotkeyKeys,
 } from '../common/hotkeys/scr-hotkeys'
 import {
   Announcer,
@@ -831,6 +833,14 @@ export class ScrSettingsManager extends SettingsManager<ScrSettings> {
 
     newSettings.version = SCR_VERSION
     return newSettings
+  }
+
+  /** Returns the key of every command, as a launched game has them. */
+  async getHotkeys(): Promise<ScrHotkeyKeys> {
+    await this.initialized
+    return resolveScrHotkeys(
+      this.settings.customHotkeys ?? parseScrHotkeySettings(this.blizzardSettings),
+    )
   }
 
   private onBlizzardFileChange(event: 'change' | 'rename') {

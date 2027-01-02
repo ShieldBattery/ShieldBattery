@@ -63,6 +63,7 @@ pub mod options;
 mod production;
 mod resource_icons;
 mod sandbox_controls;
+mod sandbox_mining;
 mod stats;
 mod wireframe;
 

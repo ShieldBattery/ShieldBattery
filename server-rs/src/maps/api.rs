@@ -2,9 +2,8 @@
 //! download. Uploads are plain multipart requests rather than GraphQL, since they carry files of up
 //! to 100 MB.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::multipart::MultipartError;
 use axum::extract::{DefaultBodyLimit, FromRequest, Multipart, Path, Request, State};
@@ -21,10 +20,12 @@ use typeshare::typeshare;
 
 use crate::maps::collections::download::list_download_files;
 use crate::maps::ingest::MapIngestError;
+use crate::maps::mining::api::create_mining_rates_api;
 use crate::maps::parse::{MAX_MAP_FILE_BYTES, MapExtension};
+use crate::maps::user_throttle::UserThrottle;
 use crate::maps::{MapHash, SbMapId};
 use crate::state::AppState;
-use crate::users::{CurrentUser, SbUserId};
+use crate::users::CurrentUser;
 
 /// Uploads, parsing and rendering a 100 MB map included, take far longer than other requests.
 const MAP_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
@@ -48,6 +49,7 @@ pub fn create_maps_api() -> Router<AppState> {
             "/collections/{collection_id}/download-files",
             get(list_download_files),
         )
+        .nest("/mining-rates", create_mining_rates_api())
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
@@ -73,7 +75,14 @@ pub(crate) enum MapApiError {
     Forbidden,
     NotFound,
     CollectionNotFound,
-    TooManyUploads { retry_after: Duration },
+    TooManyUploads {
+        retry_after: Duration,
+    },
+    TooManyRequests {
+        retry_after: Duration,
+    },
+    /// Mining rates are of another version of the engine than the server's.
+    OtherResultsVersion,
     Internal,
 }
 
@@ -89,7 +98,9 @@ struct ApiErrorBody {
 impl IntoResponse for MapApiError {
     fn into_response(self) -> Response {
         let retry_after_ms = match &self {
-            Self::TooManyUploads { retry_after } => Some(retry_after.as_millis()),
+            Self::TooManyUploads { retry_after } | Self::TooManyRequests { retry_after } => {
+                Some(retry_after.as_millis())
+            }
             _ => None,
         };
         let (status, code, message) = match self {
@@ -116,6 +127,16 @@ impl IntoResponse for MapApiError {
                 StatusCode::TOO_MANY_REQUESTS,
                 "tooManyRequests",
                 "Too many map uploads, try again later",
+            ),
+            Self::TooManyRequests { .. } => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "tooManyRequests",
+                "Too many requests, try again later",
+            ),
+            Self::OtherResultsVersion => (
+                StatusCode::CONFLICT,
+                "otherResultsVersion",
+                "The rates are of another version of the engine",
             ),
             Self::Internal => (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -158,7 +179,7 @@ impl From<MultipartError> for MapApiError {
 
 /// Limits how many maps each user can upload per minute, and how much memory all uploads take.
 pub struct UploadThrottle {
-    windows: Mutex<HashMap<SbUserId, (Instant, u32)>>,
+    uploads: UserThrottle,
     /// Has one permit for each byte of uploads that can be in memory.
     memory: Arc<Semaphore>,
 }
@@ -166,7 +187,7 @@ pub struct UploadThrottle {
 impl Default for UploadThrottle {
     fn default() -> Self {
         Self {
-            windows: Mutex::default(),
+            uploads: UserThrottle::new(UPLOADS_PER_WINDOW, UPLOAD_WINDOW),
             memory: Arc::new(Semaphore::new(MAX_UPLOAD_BYTES_IN_MEMORY)),
         }
     }
@@ -192,20 +213,6 @@ impl UploadThrottle {
             .acquire_many_owned(bytes)
             .await
             .expect("upload semaphore is never closed")
-    }
-
-    /// Counts an upload by the user, or returns how long until they can upload again.
-    fn try_acquire(&self, user_id: SbUserId) -> Result<(), Duration> {
-        let now = Instant::now();
-        let mut windows = self.windows.lock().expect("upload throttle lock");
-        windows.retain(|_, (start, _)| now.duration_since(*start) < UPLOAD_WINDOW);
-        let (start, count) = windows.entry(user_id).or_insert((now, 0));
-        if *count >= UPLOADS_PER_WINDOW {
-            Err(UPLOAD_WINDOW.saturating_sub(now.duration_since(*start)))
-        } else {
-            *count += 1;
-            Ok(())
-        }
     }
 }
 
@@ -279,6 +286,7 @@ async fn upload_map(
 ) -> Result<Json<UploadMapResponse>, MapApiError> {
     state
         .map_upload_throttle
+        .uploads
         .try_acquire(current_user.id)
         .map_err(|retry_after| MapApiError::TooManyUploads { retry_after })?;
     let memory = state
@@ -337,17 +345,6 @@ mod tests {
             MAX_REQUEST_BYTES
         );
         assert_eq!(max_body_bytes(&HeaderMap::new()), MAX_REQUEST_BYTES);
-    }
-
-    #[test]
-    fn uploads_past_the_limit_say_when_to_try_again() {
-        let throttle = UploadThrottle::default();
-        for _ in 0..UPLOADS_PER_WINDOW {
-            assert_eq!(throttle.try_acquire(SbUserId(1)), Ok(()));
-        }
-        let retry_after = throttle.try_acquire(SbUserId(1)).unwrap_err();
-        assert!(retry_after > Duration::ZERO && retry_after <= UPLOAD_WINDOW);
-        assert_eq!(throttle.try_acquire(SbUserId(2)), Ok(()));
     }
 
     #[tokio::test]

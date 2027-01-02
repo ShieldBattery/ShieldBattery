@@ -1,13 +1,14 @@
 //! A sandbox game's controls ([`overlay_ui::sandbox`]): the bar, the unit palette, the cheats, the
-//! remover and the strip that changes the units selected, on the setup and after it, with one enemy
-//! and with seven.
+//! remover, the strip that changes the units selected and what workers bring in, on the setup and
+//! after it, with one enemy and with seven.
 
 use egui::{Color32, Rect};
 use overlay_ui::observer::ProductionIcon;
 use overlay_ui::sandbox::{
-    BlockedTiles, Cheat, MapSave, MapUnitView, MapWindow, Mode, NEUTRAL_PLAYER, PlayerView,
-    Research, ResearchState, SandboxUi, SandboxView, SelectedUpgradeView, SelectionView, SpawnRace,
-    StateUnavailable, research_views, spawn_units,
+    Ahead, BaseMinerals, BaseView, BestSpotsView, BlockedTiles, Cheat, FieldRate, FieldView,
+    GasSpotView, MapSave, MapUnitView, MapWindow, MeasureView, MiningView, Mode, NEUTRAL_PLAYER,
+    PlayerView, Research, ResearchState, SPOT_SIZE, SandboxUi, SandboxView, SelectedUpgradeView,
+    SelectionView, SpawnRace, StateUnavailable, TimedReturnView, research_views, spawn_units,
 };
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +28,8 @@ pub struct Knobs {
     pub open: OpenKnob,
     /// The units selected.
     pub selection: SelectionKnob,
+    /// What workers bring in, if it is shown.
+    pub mining: MiningKnob,
     /// How many players the game has, the person among them.
     pub players: u8,
     /// Whether the map runs EUD triggers, so it can't go back to its setup.
@@ -43,6 +46,7 @@ impl Default for Knobs {
             paused: false,
             open: OpenKnob::Nothing,
             selection: SelectionKnob::Nothing,
+            mining: MiningKnob::Off,
             players: 2,
             eud: false,
         }
@@ -67,6 +71,181 @@ pub enum SelectionKnob {
     Templar,
     /// A mineral field.
     Minerals,
+}
+
+/// What the mining controls show, as the preview persists it.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MiningKnob {
+    Off,
+    /// Shown before any worker has made a full trip, with nothing measured.
+    Nothing,
+    /// A worker on each mineral field, with nothing measured.
+    OneEach,
+    /// More workers than mineral fields, and three on gas.
+    Crowded,
+    /// What was measured, before anyone mines.
+    Ahead,
+    /// The base in view being measured.
+    Measuring,
+    /// A worker on each mineral field, one below its best, which is selected.
+    BelowBest,
+    /// The same worker sent again from the best spots.
+    AtBest,
+}
+
+impl MiningKnob {
+    /// What is brought in at the base the preview's backdrop shows.
+    fn view(self) -> Option<MiningView> {
+        const FIELDS: [(i32, i32); 9] = [
+            (63, 175),
+            (32, 204),
+            (63, 235),
+            (63, 268),
+            (32, 304),
+            (63, 335),
+            (63, 368),
+            (95, 400),
+            (159, 397),
+        ];
+        /// What each gives with a worker sent straight to it, and at best.
+        const MEASURED: [(u32, u32); 9] = [
+            (57, 65),
+            (69, 69),
+            (65, 65),
+            (65, 65),
+            (65, 65),
+            (65, 65),
+            (76, 76),
+            (64, 64),
+            (65, 65),
+        ];
+        /// What those give with Return Cargo that gain enough by it.
+        const WITH_RETURN: [Option<u32>; 9] =
+            [Some(73), None, None, Some(70), None, None, None, None, None];
+        /// The way from the first of them to the town hall, without Return Cargo and with it.
+        const WALK_ALONE: [(i32, i32); 5] =
+            [(139, 196), (150, 214), (168, 228), (190, 236), (215, 240)];
+        const WALK: [(i32, i32); 7] = [
+            (139, 196),
+            (139, 200),
+            (135, 203),
+            (158, 203),
+            (177, 205),
+            (196, 211),
+            (215, 218),
+        ];
+        const GEYSER: [i32; 4] = [216, 61, 344, 125];
+        const HALL: [i32; 4] = [227, 210, 355, 306];
+        let ahead = |(straight, best): (u32, u32)| Ahead {
+            straight,
+            best: (best > straight).then_some(best),
+        };
+        let straight = || MEASURED.iter().map(|x| x.0);
+        let live = |rates: Vec<u32>, bests: Vec<Option<u32>>| {
+            rates
+                .into_iter()
+                .zip(bests)
+                .map(|(per_minute, best)| FieldRate::MineralsMined { per_minute, best })
+                .collect::<Vec<_>>()
+        };
+        let mined = |rates: &[FieldRate]| {
+            let sum = rates.iter().map(|x| match x {
+                FieldRate::MineralsMined { per_minute, .. } => *per_minute,
+                _ => 0,
+            });
+            Some(BaseMinerals::Mined(sum.sum()))
+        };
+        let bests = || MEASURED.iter().map(|x| Some(x.1)).collect();
+        let geyser_ahead = FieldRate::Gas {
+            three: 246,
+            four: Some(306),
+        };
+        let (rates, geyser, gas) = match self {
+            MiningKnob::Off => return None,
+            MiningKnob::Nothing => (Vec::new(), None, None),
+            MiningKnob::OneEach => (live(straight().collect(), vec![None; 9]), None, None),
+            MiningKnob::Crowded => {
+                let rates = vec![93, 97, 51, 77, 58, 93, 115, 102, 108];
+                let geyser = Some(FieldRate::GasMined(306));
+                (live(rates, vec![None; 9]), geyser, Some(306))
+            }
+            MiningKnob::Ahead => {
+                let rates = MEASURED.map(|x| FieldRate::Minerals(ahead(x))).to_vec();
+                (rates, Some(geyser_ahead), None)
+            }
+            MiningKnob::Measuring => (vec![FieldRate::Pending; 9], None, None),
+            MiningKnob::BelowBest => {
+                let rates = live(straight().collect(), bests());
+                (rates, Some(geyser_ahead), None)
+            }
+            MiningKnob::AtBest => {
+                let rates = MEASURED.iter().map(|x| x.1).collect();
+                (live(rates, bests()), Some(geyser_ahead), None)
+            }
+        };
+        let minerals = match self {
+            MiningKnob::Ahead => Some(BaseMinerals::Ahead {
+                workers: 9,
+                rate: ahead((straight().sum(), MEASURED.iter().map(|x| x.1).sum())),
+            }),
+            MiningKnob::Nothing | MiningKnob::Measuring => None,
+            _ => mined(&rates),
+        };
+        let has_strip = matches!(self, MiningKnob::BelowBest | MiningKnob::AtBest);
+        Some(MiningView {
+            fields: FIELDS
+                .into_iter()
+                .zip(rates)
+                .zip(WITH_RETURN)
+                .map(|(((x, y), rate), with_return)| FieldView {
+                    area: [x, y, x + 64, y + 32],
+                    rate,
+                    with_return: with_return.filter(|_| has_strip || self == MiningKnob::Ahead),
+                })
+                .chain(geyser.map(|rate| FieldView {
+                    area: GEYSER,
+                    rate,
+                    with_return: None,
+                }))
+                .collect(),
+            bases: (minerals.is_some() || gas.is_some())
+                .then_some(BaseView {
+                    area: HALL,
+                    minerals,
+                    gas,
+                })
+                .into_iter()
+                .collect(),
+            best_spots: has_strip.then(|| BestSpotsView {
+                spots: (0..10)
+                    .map(|x| (152 + x * SPOT_SIZE, 168))
+                    .chain([(160, 104), (152, 192), (160, 192)])
+                    .collect(),
+                per_minute: 65,
+            }),
+            gas_spot: geyser.is_some().then(|| GasSpotView {
+                unit_id: 156,
+                position: (400, 160),
+                geyser: (280, 93),
+                per_minute: 306,
+            }),
+            timed_return: has_strip.then(|| TimedReturnView {
+                walk: WALK.to_vec(),
+                walk_alone: WALK_ALONE.to_vec(),
+                press_at: WALK[..3].to_vec(),
+                press_after: (0.0, 0.42),
+            }),
+            return_key: "C".into(),
+            measure: match self {
+                MiningKnob::Nothing | MiningKnob::OneEach => Some(MeasureView::Offered),
+                MiningKnob::Measuring => Some(MeasureView::Running {
+                    finished_bases: 2,
+                    total_bases: 13,
+                }),
+                _ => None,
+            },
+        })
+    }
 }
 
 /// What the controls have open or in hand, as the preview persists it.
@@ -212,10 +391,26 @@ pub enum Preset {
     MapUpdated,
     /// A save of the map file had nothing new for the game, with a panel out on either side.
     MapNothingToUpdate,
+    /// What a worker on each mineral field brings in.
+    Mining,
+    /// What more workers than mineral fields and three on gas bring in, with a panel out on either
+    /// side.
+    MiningCrowded,
+    /// What every mineral field, geyser and base could give, before anyone mines.
+    MiningAhead,
+    MiningMeasuring,
+    MiningMeasuringBetweenPanels,
+    /// The offer to measure the map under the notice that it changed, with a panel out on either
+    /// side.
+    MiningOfferedBetweenPanels,
+    /// A worker that brings in less than it could, with where to send it from.
+    MiningBelowBest,
+    /// The same worker sent from there.
+    MiningAtBest,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 23] = [
+    pub const ALL: [Preset; 31] = [
         Preset::Running,
         Preset::More,
         Preset::You,
@@ -239,6 +434,14 @@ impl Preset {
         Preset::MapChangedBetweenPanels,
         Preset::MapUpdated,
         Preset::MapNothingToUpdate,
+        Preset::Mining,
+        Preset::MiningCrowded,
+        Preset::MiningAhead,
+        Preset::MiningMeasuring,
+        Preset::MiningMeasuringBetweenPanels,
+        Preset::MiningOfferedBetweenPanels,
+        Preset::MiningBelowBest,
+        Preset::MiningAtBest,
     ];
 
     pub fn label(self) -> &'static str {
@@ -266,6 +469,14 @@ impl Preset {
             Preset::MapChangedBetweenPanels => "map-changed-between-panels",
             Preset::MapUpdated => "map-updated",
             Preset::MapNothingToUpdate => "map-nothing-to-update",
+            Preset::Mining => "mining",
+            Preset::MiningCrowded => "mining-crowded",
+            Preset::MiningAhead => "mining-ahead",
+            Preset::MiningMeasuring => "mining-measuring",
+            Preset::MiningMeasuringBetweenPanels => "mining-measuring-between-panels",
+            Preset::MiningOfferedBetweenPanels => "mining-offered-between-panels",
+            Preset::MiningBelowBest => "mining-below-best",
+            Preset::MiningAtBest => "mining-at-best",
         }
     }
 
@@ -345,6 +556,24 @@ impl Preset {
                 sandbox.open = OpenKnob::Both;
                 sandbox.map_save = MapSaveKnob::NothingToUpdate;
             }
+            Preset::Mining => sandbox.mining = MiningKnob::OneEach,
+            Preset::MiningCrowded => {
+                sandbox.open = OpenKnob::Both;
+                sandbox.mining = MiningKnob::Crowded;
+            }
+            Preset::MiningAhead => sandbox.mining = MiningKnob::Ahead,
+            Preset::MiningMeasuring => sandbox.mining = MiningKnob::Measuring,
+            Preset::MiningMeasuringBetweenPanels => {
+                sandbox.open = OpenKnob::Both;
+                sandbox.mining = MiningKnob::Measuring;
+            }
+            Preset::MiningOfferedBetweenPanels => {
+                sandbox.open = OpenKnob::Both;
+                sandbox.map_changed = true;
+                sandbox.mining = MiningKnob::Nothing;
+            }
+            Preset::MiningBelowBest => sandbox.mining = MiningKnob::BelowBest,
+            Preset::MiningAtBest => sandbox.mining = MiningKnob::AtBest,
         }
     }
 }
@@ -527,6 +756,7 @@ pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
                 is_resource: false,
             },
         ],
+        mining: knobs.mining.view(),
         map_window: MapWindow {
             origin: (0, 0),
             points_per_pixel: screen.width() / 853.0,
@@ -602,6 +832,23 @@ pub fn knobs_ui(knobs: &mut crate::knobs::Knobs, ui: &mut egui::Ui) -> bool {
         ] {
             changed |= ui
                 .selectable_value(&mut sandbox.selection, selection, label)
+                .changed();
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Mining:");
+        for (mining, label) in [
+            (MiningKnob::Off, "off"),
+            (MiningKnob::Nothing, "nothing yet"),
+            (MiningKnob::OneEach, "one worker each"),
+            (MiningKnob::Crowded, "crowded"),
+            (MiningKnob::Ahead, "measured"),
+            (MiningKnob::Measuring, "being measured"),
+            (MiningKnob::BelowBest, "one below its best"),
+            (MiningKnob::AtBest, "all at their best"),
+        ] {
+            changed |= ui
+                .selectable_value(&mut sandbox.mining, mining, label)
                 .changed();
         }
     });

@@ -7,10 +7,12 @@
 //! ([`reveal`]), and pausing the simulation or changing its speed ([`pace`]). The game can start
 //! with some of the cheats on and with other resources than usual ([`conditions`]), with the AI of
 //! some of its computers off ([`computer_ai`]), and its players at start locations its setup picked
-//! ([`start`]). Nobody in it is ever defeated ([`defeat`]). A game on a map file that is being
-//! edited follows the file ([`map_file`]): minerals, geysers and critters change as they do there
-//! ([`map_units`]), and anything else starts the game again ([`reload`]), in the position it was in
-//! ([`carry_over`]).
+//! ([`start`]). Nobody in it is ever defeated ([`defeat`]). What its workers bring in is counted,
+//! for the controls to show ([`mining`]) beside what the app measured that they could at best
+//! ([`best_rates`]), when to press Return Cargo for that ([`return_cargo`]) and where a building has
+//! a geyser give more ([`gas_spots`]). A game on a map file that is being edited follows the file
+//! ([`map_file`]): minerals, geysers and critters change as they do there ([`map_units`]), and
+//! anything else starts the game again ([`reload`]), in the position it was in ([`carry_over`]).
 //!
 //! The overlay's sandbox controls only queue what the player asks for. Everything queued is carried
 //! out at one fixed point, the start of a logic step before it simulates its frame, so every power
@@ -41,9 +43,10 @@ use super::thiscall::Thiscall;
 use super::{BwScr, Value};
 use crate::app_messages::SandboxMapSaved;
 use crate::bw::unit::Unit;
-use crate::bw::{self, Bw};
+use crate::bw::{self, Bw, get_bw};
 use crate::{forge, game_thread};
 
+mod best_rates;
 mod building_rules;
 mod carry_over;
 mod computer_ai;
@@ -53,31 +56,41 @@ mod creep;
 #[cfg(debug_assertions)]
 pub(crate) mod debug;
 mod defeat;
+mod gas_spots;
 mod map_file;
 mod map_units;
+mod mining;
 mod mode;
 mod neutral_sight;
 mod orders;
 mod pace;
 mod possessions;
 mod reload;
+pub(super) mod return_cargo;
 mod reveal;
+mod standing;
 mod start;
 mod state;
 mod unit_upgrades;
 mod unseen;
 
+pub use best_rates::updated as mining_updated;
+pub(super) use best_rates::{BestRates, shown_race, with as with_best_rates, worker_race};
 use building_rules::BuildingRules;
 pub(super) use building_rules::blocked_tiles;
 use carry_over::AiHandover;
 use conditions::CheatSetting;
 pub(super) use control::intercept as intercept_command;
 pub(super) use control::{SelectGesture, draw_as_person, note_gesture, note_selected};
+pub use gas_spots::updated as gas_spots_updated;
+pub(super) use gas_spots::{best_open as best_gas_spot, selected_geyser};
+pub(super) use mining::{MinedField, PerMinute, field_of as field_of_worker, mined};
 pub use mode::Mode;
 use neutral_sight::TargetOrders;
 pub(super) use neutral_sight::{hook as hook_target_orders, with_target_seen};
 pub(super) use orders::running_commands;
 pub use pace::{SPEEDS, Speed};
+pub use return_cargo::set_key as set_return_cargo_key;
 use start::log_starting_players;
 pub(super) use start::{create_starting_units, keep_colors};
 pub use state::StatePanel;
@@ -172,9 +185,19 @@ pub enum SandboxAction {
     StepFrame,
     /// Takes on what a save of the map file changed, or notes that the running game can't (see
     /// [`map_file`]).
-    FollowMapFile(map_file::Change),
+    FollowMapFile {
+        path: String,
+        change: map_file::Change,
+    },
     /// Starts the game again on the changed map file.
     Reload,
+    /// Shows what each mineral field and gas building gives (`true`), or puts it away.
+    ShowMining(bool),
+    /// Has the app measure what the map's bases can give at best, the one nearest the map pixel
+    /// `(x, y)` first.
+    MeasureMining { x: i32, y: i32 },
+    /// Stops that.
+    StopMeasuring,
 }
 
 static PENDING: Mutex<Vec<SandboxAction>> = Mutex::new(Vec::new());
@@ -249,9 +272,11 @@ pub(super) unsafe fn apply_pending(bw: &BwScr) {
         }
         if acted {
             creep::show_all_if_revealed(bw);
+            mining::after_orders();
         }
         assert_cheat_flags(bw);
         reveal::keep(bw);
+        best_rates::keep_up(bw, acted);
         reload::ask_if_due(bw);
     }
 }
@@ -268,6 +293,10 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
         assert_cheat_flags(bw);
         reveal::keep(bw);
         creep::show_all_if_revealed(bw);
+        // While a position is being made, units are put in the middle of their trips.
+        if !carry_over::is_running() {
+            mining::after_step(bw);
+        }
         state::after_step(bw);
         unit_upgrades::forget_the_dead();
         #[cfg(debug_assertions)]
@@ -328,11 +357,15 @@ pub(super) fn reset_for_game_init() {
     conditions::reset_for_game_init();
     possessions::reset_for_game_init();
     unit_upgrades::reset_for_game_init();
+    mining::reset_for_game_init();
+    best_rates::reset_for_game_init();
+    gas_spots::reset_for_game_init();
     computer_ai::reset_for_game_init();
     carry_over::reset_for_game_init();
     mode::reset_for_game_init();
     map_file::reset_for_game_init();
     map_units::reset_for_game_init();
+    standing::reset_for_game_init();
     reload::reset_for_game_init();
     start::reset_for_game_init();
     control::reset_for_game_init();
@@ -664,8 +697,17 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 mode::leave_setup(bw);
                 pace::ask_for_step(bw);
             }
-            SandboxAction::FollowMapFile(change) => map_file::follow(bw, change),
+            SandboxAction::FollowMapFile { path, change } => map_file::follow(bw, path, change),
             SandboxAction::Reload => reload::press(),
+            SandboxAction::ShowMining(on) => {
+                mining::show(on);
+                if !on {
+                    best_rates::hidden();
+                    gas_spots::hidden();
+                }
+            }
+            SandboxAction::MeasureMining { x, y } => best_rates::measure(Some([x, y])),
+            SandboxAction::StopMeasuring => best_rates::stop(),
         }
     }
 }
@@ -844,6 +886,25 @@ unsafe fn units_with_loaded(bw: &BwScr) -> Vec<Unit> {
     }
 }
 
+/// The players who have explored the ground at map pixel `(x, y)`, a bit each.
+pub(super) unsafe fn explored_by(x: i32, y: i32) -> u8 {
+    unsafe {
+        let bw = get_bw();
+        let game = bw_dat::Game::from_ptr(bw.game());
+        let (Ok(x), Ok(y)) = (usize::try_from(x / 32), usize::try_from(y / 32)) else {
+            return 0;
+        };
+        let width = usize::from(game.map_width_tiles());
+        if x >= width {
+            return 0;
+        }
+        // Each tile's second byte has a bit set for every player who has never seen it.
+        bw.map_tile_flags_slice(game)
+            .and_then(|flags| flags.get(y * width + x))
+            .map_or(0, |&flags| !((flags >> 8) as u8))
+    }
+}
+
 /// Makes a unit just created drawn for the players who can see where it stands. The game works its
 /// sprite's vision mask out at its next step, which a game held still doesn't take; until
 /// then a building another player owns would be drawn for nobody.
@@ -916,6 +977,7 @@ unsafe fn erase(bw: &BwScr, units: &[Unit], asked: &str) -> Option<usize> {
                 (**unit).order_flags &= !REMOVE_WITHOUT_DEATH;
                 continue;
             }
+            standing::note_erased(unit);
             erased.push(*unit);
         }
         let removed_at_once = match bw.sandbox.order_die {

@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                    SELECT base_key as \"base_key: BaseKey\", race as \"race: AssignedRace\",\n                        rates as \"rates: Json<RaceMining>\"\n                    FROM mining_rates\n                    WHERE base_key = ANY($1) AND results_version = $2\n                ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "base_key: BaseKey",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "mining_rates",
+            "name": "base_key"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "race: AssignedRace",
+        "type_info": {
+          "Custom": {
+            "name": "race",
+            "kind": {
+              "Enum": [
+                "z",
+                "t",
+                "p",
+                "r"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "mining_rates",
+            "name": "race"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "rates: Json<RaceMining>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "mining_rates",
+            "name": "rates"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "ByteaArray",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "9fa34a91ba36219eb5fd881da5e97065b8e54a5e68eaaa00c306e9f012affbc7"
+}

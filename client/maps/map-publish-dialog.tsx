@@ -43,6 +43,7 @@ import { mergedMessage, publishedInMapMessage } from './map-add-file'
 import { urlForMapFile } from './map-family-files'
 import { MapFileImage } from './map-image'
 import { MakeRecommendedCheckBox, useMakeRecommended } from './map-make-recommended'
+import { measurePublishedMap } from './map-mining'
 import { pickOrOnlyChoice } from './map-owner'
 import { claimErrorText, errorCode, ownerErrorText, useClaimMapOwner } from './map-owner-actions'
 import { publishBlockedReasonText, publishErrorText, publishEvidenceText } from './map-publish'
@@ -955,6 +956,7 @@ export function MapPublishDialog({ fileId, selectedId, onCancel, close }: MapPub
         }
 
         const published = result.data.mapPublish
+        measurePublishedMap(fileId)
         const mapName = filterColorCodes(answer.family?.name ?? '')
         close()
         // The page showing the file follows it into the map it's in now. Its old URL no longer shows
