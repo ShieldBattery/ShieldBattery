@@ -47,11 +47,13 @@ pub mod families;
 mod features;
 mod features_graphql;
 pub mod ingest;
+pub mod mining;
 pub mod parse;
 pub mod render;
 pub mod search;
 mod similarity;
 mod stats;
+mod user_throttle;
 
 pub use catalog::{
     FavoriteMapConnection, MapLibraryConnection, MapsMutation, MapsQuery, SbMap,

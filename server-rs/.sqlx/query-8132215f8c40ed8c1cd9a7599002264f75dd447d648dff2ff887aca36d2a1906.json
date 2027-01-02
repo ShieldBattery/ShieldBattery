@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                SELECT rates as \"rates: Json<RaceMining>\"\n                FROM mining_rates\n                WHERE base_key = $1 AND race = $2 AND results_version = $3\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "rates: Json<RaceMining>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "mining_rates",
+            "name": "rates"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        {
+          "Custom": {
+            "name": "race",
+            "kind": {
+              "Enum": [
+                "z",
+                "t",
+                "p",
+                "r"
+              ]
+            }
+          }
+        },
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8132215f8c40ed8c1cd9a7599002264f75dd447d648dff2ff887aca36d2a1906"
+}
