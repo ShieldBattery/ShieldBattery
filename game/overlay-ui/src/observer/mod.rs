@@ -55,9 +55,9 @@ pub use production::{
 };
 pub use scoreboard::{ScoreboardOutcome, render_scoreboard_view};
 pub use selection::{
-    CarriedUnitView, ProductionProgressView, ResourcesLeftView, SelectedUnitClick,
+    CarriedUnitView, DamageKind, ProductionProgressView, ResourcesLeftView, SelectedUnitClick,
     SelectedUnitView, SelectionCase, SelectionOutcome, SelectionView, StatusColor, SubjectProgress,
-    UnitResearchView, UnitStatusView, UnitUpgradeView, UpgradeEffect, WeaponDamageView,
+    UnitResearchView, UnitSize, UnitStatusView, UnitUpgradeView, UpgradeEffect, WeaponDamageView,
     render_selection_view,
 };
 pub use team_cards::{

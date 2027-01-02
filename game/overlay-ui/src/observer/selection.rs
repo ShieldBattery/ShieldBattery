@@ -170,10 +170,20 @@ pub struct UnitUpgradeView {
 /// What a stat-row icon reports on the unit it is read for.
 pub enum UpgradeEffect {
     /// An inventory count on the chip, with its weapon's damage in the tooltip.
-    Count { damage: u32, bonus: u32 },
-    /// The unit's armor: what it has of its own, and what its upgrades add to that.
-    Armor { base: u32, bonus: u32 },
-    /// Shield armor, with no base armor and a bonus equal to the chip's upgrade level.
+    Count {
+        damage: u32,
+        bonus: u32,
+        kind: Option<DamageKind>,
+    },
+    /// The unit's armor: what it has of its own, what its upgrades add to that, and the size that
+    /// decides how much of each kind of damage it takes, `None` for a unit with no such size.
+    Armor {
+        base: u32,
+        bonus: u32,
+        size: Option<UnitSize>,
+    },
+    /// Shield armor, with no base armor and a bonus equal to the chip's upgrade level. Shields take
+    /// every kind of damage in full, whatever the unit's size.
     Shields,
     /// The unit's weapons that this upgrade improves, which is two for a unit that fires something
     /// different at air than at ground.
@@ -189,6 +199,66 @@ pub struct WeaponDamageView {
     pub bonus: u32,
     /// How many hits one attack is.
     pub hits: u32,
+    /// Which sizes of unit it does less to, or `None` for damage that isn't scaled by size.
+    pub kind: Option<DamageKind>,
+}
+
+/// The kinds of damage that scale with the size of the unit hit.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum DamageKind {
+    /// Full damage to every size.
+    Normal,
+    /// Full damage to small units, half to medium and a quarter to large.
+    Concussive,
+    /// Full damage to large units, three quarters to medium and half to small.
+    Explosive,
+}
+
+impl DamageKind {
+    /// The color it is marked in, or `None` for the kind that treats every size alike.
+    fn color(self) -> Option<Color32> {
+        match self {
+            DamageKind::Normal => None,
+            DamageKind::Concussive => Some(theme::TYPE_CONCUSSIVE),
+            DamageKind::Explosive => Some(theme::TYPE_EXPLOSIVE),
+        }
+    }
+
+    fn label(self) -> String {
+        match self {
+            DamageKind::Normal => tr!("observer.damageNormal", "Normal damage"),
+            DamageKind::Concussive => tr!("observer.damageConcussive", "Concussive damage"),
+            DamageKind::Explosive => tr!("observer.damageExplosive", "Explosive damage"),
+        }
+    }
+}
+
+/// The sizes of unit that the kinds of damage tell apart.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum UnitSize {
+    Small,
+    Medium,
+    Large,
+}
+
+impl UnitSize {
+    /// The color of the damage that does its full amount to this size and less to the others, or
+    /// `None` for the size that no such damage does its full amount to.
+    fn color(self) -> Option<Color32> {
+        match self {
+            UnitSize::Small => Some(theme::TYPE_CONCUSSIVE),
+            UnitSize::Medium => None,
+            UnitSize::Large => Some(theme::TYPE_EXPLOSIVE),
+        }
+    }
+
+    fn label(self) -> String {
+        match self {
+            UnitSize::Small => tr!("observer.sizeSmall", "Small unit"),
+            UnitSize::Medium => tr!("observer.sizeMedium", "Medium unit"),
+            UnitSize::Large => tr!("observer.sizeLarge", "Large unit"),
+        }
+    }
 }
 
 /// What a selected unit is in the middle of making.
@@ -1345,7 +1415,8 @@ fn draw_upgrade_chip(ui: &Ui, rect: Rect, upgrade: &UnitUpgradeView, hovered: bo
     text::paint(ui.painter(), plate.center() - galley.size() * 0.5, galley);
 }
 
-/// Names the stat-row item under the pointer, then its armor, shield armor, or weapon damage.
+/// Names the stat-row item under the pointer, then its armor, shield armor, or weapon damage, with
+/// the unit's size or the kind of damage under it.
 ///
 /// A weapon is named only where the upgrade improves two of them, which is the one time a damage
 /// figure needs saying which weapon it is for.
@@ -1357,20 +1428,32 @@ fn draw_upgrade_hint(ui: &Ui, pointer: Pos2, upgrade: &UnitUpgradeView) {
                 .job(line),
         );
     };
+    let typed = |ui: &mut Ui, line: &str, color: Option<Color32>| {
+        ui.label(
+            text::body(12.0, text::BodyWeight::Medium)
+                .with_color(color.unwrap_or(theme::TEXT_PRIMARY))
+                .job(line),
+        );
+    };
     widgets::tooltip(ui.ctx(), Id::new("sb_upgrade_chip_hint"), pointer, |ui| {
         ui.spacing_mut().item_spacing = vec2(0.0, theme::SPACE_XS);
         if let Some(name) = &upgrade.name {
             ui.label(text::body(13.0, text::BodyWeight::Medium).job(name));
         }
         match &upgrade.effect {
-            UpgradeEffect::Armor { base, bonus } => detail(
-                ui,
-                &tr!(
-                    "observer.upgradeArmor",
-                    "Armor: {{value}}",
-                    value = upgraded_value(*base, *bonus, 1)
-                ),
-            ),
+            UpgradeEffect::Armor { base, bonus, size } => {
+                detail(
+                    ui,
+                    &tr!(
+                        "observer.upgradeArmor",
+                        "Armor: {{value}}",
+                        value = upgraded_value(*base, *bonus, 1)
+                    ),
+                );
+                if let Some(size) = size {
+                    typed(ui, &size.label(), size.color());
+                }
+            }
             UpgradeEffect::Shields => detail(
                 ui,
                 &tr!(
@@ -1379,14 +1462,23 @@ fn draw_upgrade_hint(ui: &Ui, pointer: Pos2, upgrade: &UnitUpgradeView) {
                     value = upgraded_value(0, u32::from(upgrade.level), 1)
                 ),
             ),
-            UpgradeEffect::Count { damage, bonus } => detail(
-                ui,
-                &tr!(
-                    "observer.upgradeDamage",
-                    "Damage: {{value}}",
-                    value = upgraded_value(*damage, *bonus, 1)
-                ),
-            ),
+            UpgradeEffect::Count {
+                damage,
+                bonus,
+                kind,
+            } => {
+                detail(
+                    ui,
+                    &tr!(
+                        "observer.upgradeDamage",
+                        "Damage: {{value}}",
+                        value = upgraded_value(*damage, *bonus, 1)
+                    ),
+                );
+                if let Some(kind) = kind {
+                    typed(ui, &kind.label(), kind.color());
+                }
+            }
             UpgradeEffect::Damage(weapons) => {
                 for weapon in weapons {
                     if weapons.len() > 1
@@ -1406,6 +1498,9 @@ fn draw_upgrade_hint(ui: &Ui, pointer: Pos2, upgrade: &UnitUpgradeView) {
                             value = upgraded_value(weapon.base, weapon.bonus, weapon.hits)
                         ),
                     );
+                    if let Some(kind) = weapon.kind {
+                        typed(ui, &kind.label(), kind.color());
+                    }
                 }
             }
         }
@@ -2512,6 +2607,7 @@ mod tests {
                 effect: UpgradeEffect::Count {
                     damage: 125,
                     bonus: 0,
+                    kind: Some(DamageKind::Explosive),
                 },
             };
             let drawn = rendered_upgrade_texts(&mine);
@@ -2532,7 +2628,11 @@ mod tests {
                 icon: unit((80, 80), None, 0x11d).icon,
                 level: bonus as u8,
                 name: Some("Protoss Ground Armor".into()),
-                effect: UpgradeEffect::Armor { base, bonus },
+                effect: UpgradeEffect::Armor {
+                    base,
+                    bonus,
+                    size: Some(UnitSize::Small),
+                },
             };
             assert_upgrade_hint(
                 &rendered_upgrade_texts(&armor),
@@ -2566,6 +2666,7 @@ mod tests {
                 base: 6,
                 bonus: 3,
                 hits: 1,
+                kind: Some(DamageKind::Normal),
             }]),
         };
         assert_upgrade_hint(
@@ -2573,6 +2674,69 @@ mod tests {
             "Gauss Rifle",
             "Damage: 6+3",
         );
+    }
+
+    fn damage(kinds: &[Option<DamageKind>]) -> UpgradeEffect {
+        UpgradeEffect::Damage(
+            kinds
+                .iter()
+                .map(|&kind| WeaponDamageView {
+                    name: None,
+                    base: 20,
+                    bonus: 0,
+                    hits: 1,
+                    kind,
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn a_kind_of_damage_shares_its_color_with_the_size_it_does_full_damage_to() {
+        for (kind, size, color) in [
+            (
+                DamageKind::Concussive,
+                UnitSize::Small,
+                Some(theme::TYPE_CONCUSSIVE),
+            ),
+            (DamageKind::Normal, UnitSize::Medium, None),
+            (
+                DamageKind::Explosive,
+                UnitSize::Large,
+                Some(theme::TYPE_EXPLOSIVE),
+            ),
+        ] {
+            assert_eq!(kind.color(), color);
+            assert_eq!(size.color(), color);
+        }
+    }
+
+    #[test]
+    fn hints_name_the_kind_of_damage_and_the_size_of_the_unit() {
+        let hint = |effect| {
+            rendered_upgrade_texts(&UnitUpgradeView {
+                icon: unit((80, 80), None, 0x11f).icon,
+                level: 0,
+                name: Some("Chip".into()),
+                effect,
+            })
+        };
+        assert_upgrade_hint(
+            &hint(damage(&[Some(DamageKind::Concussive)])),
+            "Chip",
+            "Concussive damage",
+        );
+        assert_upgrade_hint(
+            &hint(UpgradeEffect::Armor {
+                base: 1,
+                bonus: 0,
+                size: Some(UnitSize::Large),
+            }),
+            "Chip",
+            "Large unit",
+        );
+        let untyped = hint(damage(&[None]));
+        assert!(!untyped.iter().any(|(text, _)| text.ends_with(" damage")));
     }
 
     #[test]
@@ -2594,6 +2758,7 @@ mod tests {
                     base,
                     bonus,
                     hits,
+                    kind: Some(DamageKind::Normal),
                 }]),
             };
             assert_upgrade_hint(
@@ -2615,7 +2780,11 @@ mod tests {
                     icon: unit((80, 80), None, 0x49).icon,
                     level: count,
                     name: Some(name.into()),
-                    effect: UpgradeEffect::Count { damage, bonus },
+                    effect: UpgradeEffect::Count {
+                        damage,
+                        bonus,
+                        kind: Some(DamageKind::Normal),
+                    },
                 };
                 let drawn = rendered_upgrade_texts(&inventory);
                 assert_eq!(

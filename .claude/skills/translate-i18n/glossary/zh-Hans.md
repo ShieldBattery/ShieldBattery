@@ -100,6 +100,8 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
 - **Player view row (observer minimap, `observer.perspective*`):** a recorded player's
   first-person view→**玩家视角** (视野 is already vision), camera→**镜头** (matches
   `options.grabPanTooltip`), so follow camera→跟随镜头. The "nobody" row is 无玩家.
+- **Damage types and unit sizes (selection panel hint cards):** normal / concussive / explosive
+  damage→**普通型 / 震荡型 / 爆炸型伤害**, small / medium / large unit→**小型 / 中型 / 大型单位**.
 - **Observer team cards / graphs:** the resource columns are a parallel two-character set
   **晶矿 / 瓦斯 / 补给** (补给 matches `seriesSupply`), control groups→**编队**, grouped graph
   titles→**各队{{series}} / 各玩家{{series}}**, team name→**{{number}}队** (matches

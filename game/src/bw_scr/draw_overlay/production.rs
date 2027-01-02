@@ -4,8 +4,8 @@ use bw_dat::{Game, TechId, Unit, UnitId, UpgradeId, WeaponId};
 use egui::{Color32, TextureId, Vec2};
 use hashbrown::HashMap;
 use overlay_ui::observer::{
-    ProductionIcon, ProductionItemView, ProductionPlayerView, ProductionProgressView,
-    ProductionView, SubjectProgress, UnitResearchView, UnitUpgradeView, UpgradeEffect,
+    DamageKind, ProductionIcon, ProductionItemView, ProductionPlayerView, ProductionProgressView,
+    ProductionView, SubjectProgress, UnitResearchView, UnitSize, UnitUpgradeView, UpgradeEffect,
     WIREFRAME_LAYERS, WeaponDamageView, Wireframe,
 };
 
@@ -432,6 +432,7 @@ pub(super) fn selected_upgrades(unit: Unit, bw: &BwVars) -> Vec<UnitUpgradeView>
             UpgradeEffect::Armor {
                 base,
                 bonus: unit.armor(game).saturating_sub(base),
+                size: unit_size(id),
             },
         ));
     }
@@ -478,6 +479,7 @@ pub(super) fn selected_upgrades(unit: Unit, bw: &BwVars) -> Vec<UnitUpgradeView>
                 base: weapon.damage(),
                 bonus: weapon.bonus().saturating_mul(u32::from(level)),
                 hits: weapon_hits(id, weapon.factor()),
+                kind: damage_kind(weapon),
             }]),
         });
     }
@@ -496,6 +498,7 @@ pub(super) fn selected_upgrades(unit: Unit, bw: &BwVars) -> Vec<UnitUpgradeView>
             effect: UpgradeEffect::Count {
                 damage: weapon.damage(),
                 bonus: weapon.bonus().saturating_mul(u32::from(level)),
+                kind: damage_kind(weapon),
             },
         });
     }
@@ -510,6 +513,7 @@ pub(super) fn selected_upgrades(unit: Unit, bw: &BwVars) -> Vec<UnitUpgradeView>
             effect: UpgradeEffect::Count {
                 damage: mine.ground_weapon().map_or(0, |weapon| weapon.damage()),
                 bonus: 0,
+                kind: mine.ground_weapon().and_then(damage_kind),
             },
         });
     }
@@ -715,6 +719,27 @@ fn weapon_hits(unit: UnitId, factor: u32) -> u32 {
         FIREBAT | GUI_MONTAG | ZEALOT | FENIX_ZEALOT => 2,
         VALKYRIE => 8,
         _ => factor,
+    }
+}
+
+/// The kind of damage weapons.dat gives a weapon, or `None` for the kinds that take no account of
+/// the size of what they hit: a spell's, which ignores armor, and damage of no kind at all.
+fn damage_kind(weapon: WeaponId) -> Option<DamageKind> {
+    match weapon.damage_type() {
+        1 => Some(DamageKind::Explosive),
+        2 => Some(DamageKind::Concussive),
+        3 => Some(DamageKind::Normal),
+        _ => None,
+    }
+}
+
+/// The size units.dat gives a unit, or `None` for one that damage isn't scaled for.
+fn unit_size(id: UnitId) -> Option<UnitSize> {
+    match id.armor_type() {
+        1 => Some(UnitSize::Small),
+        2 => Some(UnitSize::Medium),
+        3 => Some(UnitSize::Large),
+        _ => None,
     }
 }
 
