@@ -39,6 +39,11 @@ const NAMES: [&str; 7] = [
 /// and the note after it.
 const LONG_NAME: &str = "an-extremely-long-player-name-that-keeps-going";
 
+/// The map being played, and the name the long-map-name knob gives it, long enough to run into the
+/// header's button.
+const MAP_NAME: &str = "Fighting Spirit";
+const LONG_MAP_NAME: &str = "An Extremely Long Use Map Settings Map Name That Keeps Going v12.34";
+
 /// What the computer rows are called, after the people.
 const COMPUTER_NAMES: [&str; 3] = ["Computer", "Computer", "Computer"];
 
@@ -69,6 +74,10 @@ pub struct Knobs {
     pub defeated_player: bool,
     /// Whether the second row's name is long enough to be cut short.
     pub long_name: bool,
+    /// Whether the game knows the name of the map, which it does not in a replay.
+    pub map_name: bool,
+    /// Whether the map's name is long enough to be cut short.
+    pub long_map_name: bool,
     /// How many rows, from the top, start out allied with the player.
     pub allied_rows: u32,
     /// How many rows, from the top, start out muted.
@@ -121,6 +130,8 @@ impl Default for Knobs {
             departed_player: false,
             defeated_player: false,
             long_name: false,
+            map_name: true,
+            long_map_name: false,
             allied_rows: 1,
             muted_rows: 0,
             blocked_rows: 0,
@@ -217,6 +228,7 @@ impl Preset {
                 departed_player: true,
                 defeated_player: true,
                 long_name: true,
+                long_map_name: true,
                 allied_rows: 3,
                 muted_rows: 2,
                 blocked_rows: 1,
@@ -448,6 +460,14 @@ pub fn build_view(k: &Knobs, state: &State) -> AlliancesView {
         .unwrap_or(ChatTargetChoice::All);
 
     AlliancesView {
+        map_name: k.map_name.then(|| {
+            let name = if k.long_map_name {
+                LONG_MAP_NAME
+            } else {
+                MAP_NAME
+            };
+            name.to_string()
+        }),
         players,
         alliances_open: k.alliances_open,
         allied_victory: state.allied_victory,
@@ -533,6 +553,14 @@ pub fn knobs_ui(k: &mut Knobs, state: &mut State, ui: &mut egui::Ui) -> bool {
     changed |= ui
         .checkbox(&mut k.long_name, "long name")
         .on_hover_text("The second row's name is too long to fit beside its tags.")
+        .changed();
+    changed |= ui
+        .checkbox(&mut k.map_name, "map name")
+        .on_hover_text("Off leaves the map's name out, as in a replay.")
+        .changed();
+    changed |= ui
+        .checkbox(&mut k.long_map_name, "long map name")
+        .on_hover_text("The map's name is too long to fit beside the header's button.")
         .changed();
     changed |= ui
         .checkbox(&mut k.allies_chat_target, "allies chat target")

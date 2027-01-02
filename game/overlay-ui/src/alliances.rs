@@ -6,6 +6,7 @@
 //! player sets with them through the game (alliance, vision), then the two that are the player's
 //! alone (mute, and a menu of what goes beyond this game: blocking and reporting). A computer has
 //! only the first of those, and is listed so the table still answers "who am I playing against".
+//! The header names the map beside the screen's title.
 //! The footer holds what is set once for the whole game rather than per player: where the player's
 //! chat goes, and whether allies share a victory. Like every screen here, it is a pure fn of
 //! [`AlliancesView`] plus an [`egui::Context`].
@@ -59,6 +60,9 @@ const STATUS_SIZE: f32 = 14.0;
 /// The race initial beside the player's color swatch.
 const RACE_INITIAL_WIDTH: f32 = 28.0;
 const RACE_INITIAL_SIZE: f32 = 22.0;
+
+/// The map's name beside the header's title.
+const MAP_NAME_SIZE: f32 = 16.0;
 
 /// The header's mute-everyone button.
 const MUTE_ALL_HEIGHT: f32 = 32.0;
@@ -224,6 +228,8 @@ impl ChatTargetOption {
 /// Everything the screen needs to draw itself.
 #[derive(Clone, PartialEq, Debug)]
 pub struct AlliancesView {
+    /// The name of the map being played. `None` where the game was not told it, as in a replay.
+    pub map_name: Option<String>,
     /// Every other player in the game, computers included, in team then player-slot order.
     pub players: Vec<AlliancePlayerView>,
     /// Whether this game lets the player change their alliances and shared vision at all.
@@ -432,12 +438,14 @@ pub fn render_alliances_view(
     )
 }
 
-/// The header: the title, and the button that mutes everyone at once.
+/// The header: the title, the map's name, and the button that mutes everyone at once.
 fn draw_header(ui: &mut Ui, view: &AlliancesView, outcome: &mut AlliancesOutcome) {
     let width = ui.available_width();
     ui.horizontal(|ui| {
         ui.set_width(width);
-        tiers::dialog_title(ui, &tr!("alliances.title", "Alliances & chat"));
+        let title = tr!("alliances.title", "Alliances & chat");
+        let title_rect = ui.scope(|ui| tiers::dialog_title(ui, &title)).response.rect;
+        let mut name_right = ui.max_rect().right();
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let mut people = view
                 .players
@@ -456,12 +464,24 @@ fn draw_header(ui: &mut Ui, view: &AlliancesView, outcome: &mut AlliancesOutcome
                 true => Glyph::Speaker,
                 false => Glyph::SpeakerMuted,
             };
-            if mute_all_button(ui, &label, glyph).clicked() {
+            let button = mute_all_button(ui, &label, glyph);
+            name_right = button.rect.left() - theme::SPACE_LG;
+            if button.clicked() {
                 outcome
                     .actions
                     .push(AlliancesAction::SetAllMuted(!all_muted));
             }
         });
+        if let Some(name) = &view.map_name {
+            // Set on the title's baseline, in whatever room the title and the button leave it.
+            let left = title_rect.right() + theme::SPACE_LG;
+            let spec =
+                text::body(MAP_NAME_SIZE, BodyWeight::Medium).with_color(theme::TEXT_SECONDARY);
+            let galley = spec.layout(ui.ctx(), spec.job_truncated(name, name_right - left));
+            let title_galley = text::dialog_title().galley(ui, &title);
+            let top = title_rect.top() + text::baseline(&title_galley) - text::baseline(&galley);
+            text::paint(ui.painter(), pos2(left, top), galley);
+        }
     });
 }
 
@@ -1195,6 +1215,7 @@ mod tests {
 
     fn view(players: Vec<AlliancePlayerView>) -> AlliancesView {
         AlliancesView {
+            map_name: Some("Fighting Spirit".to_string()),
             players,
             alliances_open: true,
             allied_victory: false,
@@ -1240,6 +1261,41 @@ mod tests {
         width
     }
 
+    /// Where the settled screen paints the first text containing `needle`.
+    fn text_rect(ctx: &egui::Context, view: &AlliancesView, needle: &str) -> Option<Rect> {
+        settled_width(ctx, view, None);
+        ctx.begin_pass(egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1920.0, 1080.0))),
+            ..Default::default()
+        });
+        render_alliances_view(view, ctx, None, false);
+        let mut out = ctx.end_pass();
+        out.textures_delta.clear();
+        out.shapes.iter().find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) if text.galley.job.text.contains(needle) => {
+                Some(text.galley.rect.translate(text.pos.to_vec2()))
+            }
+            _ => None,
+        })
+    }
+
+    /// The map's name does not depend on there being anyone to mute, and however long it is, it
+    /// stops short of the button that mutes them.
+    #[test]
+    fn the_header_names_the_map() {
+        let ctx = fresh_ctx();
+        let against_computers = view(vec![computer("Computer")]);
+        assert!(text_rect(&ctx, &against_computers, "Fighting Spirit").is_some());
+
+        let mut long = view(vec![player(1, "a")]);
+        long.map_name = Some("Fighting Spirit ".repeat(12));
+        let title = text_rect(&ctx, &long, "Alliances").unwrap();
+        let name = text_rect(&ctx, &long, "Fighting Spirit").unwrap();
+        let button = text_rect(&ctx, &long, "MUTE ALL").unwrap();
+        assert!(title.right() < name.left());
+        assert!(name.right() < button.left());
+    }
+
     /// The table is a grid: nothing a row holds, however long a name or however many tags, may
     /// widen the dialog and pull every column out of line.
     #[test]
@@ -1251,7 +1307,8 @@ mod tests {
         long.blocked = true;
         long.report = ReportState::Failed;
         long.standing = PlayerStanding::Left;
-        let busy = view(vec![player(1, "a"), long, computer("Computer")]);
+        let mut busy = view(vec![player(1, "a"), long, computer("Computer")]);
+        busy.map_name = Some("an extremely long map name ".repeat(8));
         assert_eq!(settled_width(&ctx, &busy, None), baseline);
         for menu in [
             AlliancesMenu::Player { user_id: 2 },
@@ -1313,6 +1370,7 @@ mod tests {
             report: ReportState::None,
         };
         AlliancesView {
+            map_name: None,
             players: vec![player(1, false), player(2, true)],
             alliances_open: true,
             allied_victory: false,

@@ -819,6 +819,7 @@ mod tests {
         shell.set_host(&host);
         shell.open_modal(ModalId::Alliances);
         let view = AlliancesView {
+            map_name: None,
             players: Vec::new(),
             alliances_open: true,
             allied_victory: false,
