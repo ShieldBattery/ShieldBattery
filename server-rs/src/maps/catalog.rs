@@ -9,7 +9,6 @@ use async_graphql::{
 };
 use chrono::{DateTime, Utc};
 use color_eyre::eyre::{self, WrapErr};
-use data_encoding::HEXLOWER_PERMISSIVE;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -462,8 +461,10 @@ pub(crate) async fn resolve_map_id(db: &PgPool, id: SbMapId) -> eyre::Result<Opt
 /// Edge fields for a user's map library.
 #[derive(SimpleObject, Clone, Debug)]
 pub struct MapLibraryEntry {
-    /// When the map was added to the library.
+    /// When the file was added to the library.
     pub added_at: DateTime<Utc>,
+    /// How many of the map's files are in the library, whether or not they match the filter.
+    pub file_count: i32,
 }
 
 #[derive(SimpleObject, Clone, Debug)]
@@ -608,16 +609,20 @@ where
     )
 }
 
-/// Pages through the maps in `user_id`'s library.
+/// Pages through the maps in `user_id`'s library, or with `every_file`, every file in it.
 pub async fn load_map_library(
     ctx: &Context<'_>,
     user_id: SbUserId,
+    every_file: bool,
     filter: Option<MapFilter>,
     sort: Option<MapSort>,
     after: Option<String>,
     first: Option<i32>,
 ) -> Result<MapLibraryConnection> {
-    let scope = MapScope::Library(user_id);
+    let scope = MapScope::Library {
+        user_id,
+        every_file,
+    };
     let (request, page) = load_listing(ctx, scope, filter, sort, after, first).await?;
     let mut connection = new_listing_connection(request, &page);
     for row in page.rows {
@@ -627,7 +632,10 @@ pub async fn load_map_library(
         connection.edges.push(Edge::with_additional_fields(
             OpaqueCursor(row.cursor),
             row.map.into(),
-            MapLibraryEntry { added_at },
+            MapLibraryEntry {
+                added_at,
+                file_count: i32::try_from(row.library_files).unwrap_or(i32::MAX),
+            },
         ));
     }
     Ok(connection)
@@ -687,12 +695,7 @@ const MAX_HASH_LOOKUPS: usize = 500;
 fn decode_map_hashes(hashes: &[String]) -> Option<Vec<Vec<u8>>> {
     hashes
         .iter()
-        .map(|hash| {
-            HEXLOWER_PERMISSIVE
-                .decode(hash.as_bytes())
-                .ok()
-                .filter(|bytes| bytes.len() == 32)
-        })
+        .map(|hash| MapHash::from_hex(hash).map(|hash| hash.0.to_vec()))
         .collect()
 }
 

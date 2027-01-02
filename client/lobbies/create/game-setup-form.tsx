@@ -1,3 +1,4 @@
+import { TFunction } from 'i18next'
 import { useId, useImperativeHandle, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
@@ -11,12 +12,20 @@ import {
   isTeamType,
 } from '../../../common/games/game-type'
 import { adjustedGameSubType, isUms, MAX_OBSERVERS } from '../../../common/lobbies'
-import { carriedOverGameSubType, gameTypeForMap } from '../../../common/lobbies/map-game-type'
+import { carriedOverGameSubType, gameSetupForMap } from '../../../common/lobbies/map-game-type'
+import { LocalMapFileDetails } from '../../../common/map-library'
 import { SbMapId, tilesetToName } from '../../../common/maps'
 import { useForm, useFormCallbacks, Validator } from '../../forms/form-hook'
-import { MaterialIcon } from '../../icons/material/material-icon'
+import { IconRoot, MaterialIcon } from '../../icons/material/material-icon'
+import {
+  isServerMap,
+  localMapChoiceInfo,
+  MapChoice,
+  MapChoiceInfo,
+  useMapChoiceInfo,
+} from '../../maps/map-choice'
 import { MapDefaultNudge } from '../../maps/map-default-nudge'
-import { ReduxMapThumbnail } from '../../maps/map-thumbnail'
+import { LocalMapThumbnail, ReduxMapThumbnail } from '../../maps/map-thumbnail'
 import { OutlinedButton } from '../../material/button'
 import { buttonReset } from '../../material/button-reset'
 import { CheckBox } from '../../material/check-box'
@@ -144,6 +153,20 @@ const MapMeta = styled.div`
   color: var(--theme-on-surface-variant);
 `
 
+/** Says that the chosen map is a file on this PC that isn't uploaded yet. */
+const LocalMapNote = styled.div`
+  ${bodySmall};
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--theme-on-surface);
+
+  & > ${IconRoot} {
+    flex-shrink: 0;
+    color: var(--theme-on-surface-variant);
+  }
+`
+
 const ChangeMapButton = styled(OutlinedButton)`
   flex-shrink: 0;
 
@@ -249,7 +272,7 @@ const AdvancedOptionCaption = styled.div`
 `
 
 export interface GameSetupModel {
-  mapId?: SbMapId
+  map?: MapChoice
   gameType: GameType
   gameSubType: number
   useLegacyLimits: boolean
@@ -260,10 +283,13 @@ export interface GameSetupModel {
 
 export interface GameSetupFormHandle {
   submit(): void
-  setMap(mapId: SbMapId): void
+  /** Changes the chosen map, whose info has to be in the store if it's one the server has. */
+  setMap(map: MapChoice): void
+  /** Shows a newer save of the chosen file on this PC. Does nothing if another map is chosen. */
+  updateLocalMap(file: LocalMapFileDetails): void
 }
 
-const mapIdValidator: Validator<SbMapId | undefined, GameSetupModel> = (
+const mapValidator: Validator<MapChoice | undefined, GameSetupModel> = (
   value,
   _model,
   _dirty,
@@ -304,6 +330,11 @@ function RecentMapEntry({
       />
     </RecentMapWrapper>
   )
+}
+
+/** Says that a map chosen for a lobby is a file on this PC, and when it's uploaded. */
+export function localMapNote(t: TFunction): string {
+  return t('lobbies.createLobby.localMapNote', 'Uploads when you create the lobby')
 }
 
 export interface GameSetupFormProps {
@@ -355,9 +386,7 @@ export function GameSetupForm({
   // sub-type may be unset (0) or stale relative to the saved map, and is normalized against that
   // map before the form ever holds it. Afterwards the map/game-type change handlers below keep the
   // sub-type valid, adjusting it in the same event that changes what it must be valid for.
-  const initialMapInfo = useAppSelector(s =>
-    model.mapId ? s.maps.byId.get(model.mapId) : undefined,
-  )
+  const initialMapInfo = useMapChoiceInfo(model.map)
   const { bindCheckable, bindCustom, getInputValue, setInputValue, form, submit } =
     useForm<GameSetupModel>(
       initialMapInfo && isTeamType(model.gameType)
@@ -371,7 +400,7 @@ export function GameSetupForm({
           }
         : model,
       {
-        mapId: mapIdValidator,
+        map: mapValidator,
       },
     )
 
@@ -380,45 +409,61 @@ export function GameSetupForm({
     onSubmit,
   })
 
-  const mapId = getInputValue('mapId')
-  const mapIdError = bindCustom('mapId').errorText
+  const map = getInputValue('map')
+  const mapError = bindCustom('map').errorText
   const gameType = getInputValue('gameType')
-  const selectedMapInfo = useAppSelector(s => (mapId ? s.maps.byId.get(mapId) : undefined))
+  const selectedMapInfo = useMapChoiceInfo(map)
   // The last game type other than Use Map Settings, to go back to when a UMS map that switched the
   // form to it is swapped for a melee one
   const [regularGameType, setRegularGameType] = useState<GameType>()
 
-  const changeMap = (newMapId: SbMapId) => {
-    // Every path that delivers a pickable map (recent maps, the server browser, local uploads)
-    // has already put its info in the store, so the new map's slot count and kind are available in
-    // the same event that changes the map and the sub-type never exists in an invalid state. The
-    // thunk runs synchronously; it exists just to read the new map's info from the store.
+  const changeMap = (newMap: MapChoice, { isNewSave = false } = {}) => {
+    // A file on this PC brings its own info, and every path that delivers a map the server has
+    // (recent maps, the server browser, uploads) has already put its info in the store, so the new
+    // map's slot count and kind are available in the same event that changes the map and the
+    // sub-type never exists in an invalid state. The thunk runs synchronously; it exists just to
+    // read the new map's info from the store.
     dispatch((_dispatch, getState) => {
-      const newMapInfo = getState().maps.byId.get(newMapId)
+      const newMapInfo: ReadonlyDeep<MapChoiceInfo> | undefined = isServerMap(newMap)
+        ? getState().maps.byId.get(newMap)
+        : localMapChoiceInfo(newMap)
       if (!newMapInfo) {
         return
       }
 
-      const newGameType = gameTypeForMap(gameType, newMapInfo.kind, regularGameType)
-      changeSetup(newGameType, newMapInfo.mapData.slots)
+      const next = gameSetupForMap({
+        gameType,
+        gameSubType: getInputValue('gameSubType'),
+        prevMap: selectedMapInfo,
+        map: newMapInfo,
+        isNewSave,
+        regularGameType,
+      })
+      changeSetup(next.gameType, next.gameSubType)
     })
-    setInputValue('mapId', newMapId)
+    setInputValue('map', newMap)
   }
 
-  /** Changes the game type, on a map with `slots` player slots, keeping the sub-type valid. */
-  const changeSetup = (newGameType: GameType, slots: number | undefined) => {
-    if (isTeamType(newGameType) && slots !== undefined) {
-      const subType = getInputValue('gameSubType')
-      const newSubType = carriedOverGameSubType({
-        gameType,
-        gameSubType: subType,
-        prevSlots: selectedMapInfo?.mapData.slots,
-        nextGameType: newGameType,
-        slots,
-      })
-      if (newSubType !== subType) {
-        setInputValue('gameSubType', newSubType)
-      }
+  /** Changes the game type, keeping the sub-type valid for the selected map. */
+  const changeGameType = (newGameType: GameType) => {
+    const gameSubType = getInputValue('gameSubType')
+    changeSetup(
+      newGameType,
+      isTeamType(newGameType) && selectedMapInfo
+        ? carriedOverGameSubType({
+            gameType,
+            gameSubType,
+            prevSlots: selectedMapInfo.mapData.slots,
+            nextGameType: newGameType,
+            slots: selectedMapInfo.mapData.slots,
+          })
+        : gameSubType,
+    )
+  }
+
+  const changeSetup = (newGameType: GameType, newSubType: number) => {
+    if (newSubType !== getInputValue('gameSubType')) {
+      setInputValue('gameSubType', newSubType)
     }
     if (newGameType !== gameType) {
       setInputValue('gameType', newGameType)
@@ -430,7 +475,12 @@ export function GameSetupForm({
 
   useImperativeHandle(ref, () => ({
     submit,
-    setMap: changeMap,
+    setMap: newMap => changeMap(newMap),
+    updateLocalMap: file => {
+      if (map && !isServerMap(map) && map.path === file.path && map.hash !== file.hash) {
+        changeMap(file, { isNewSave: true })
+      }
+    },
   }))
 
   const mapMetaParts = selectedMapInfo
@@ -461,7 +511,7 @@ export function GameSetupForm({
                   selected={type === gameType}
                   checkmark={false}
                   disabled={disabled}
-                  onClick={() => changeSetup(type, selectedMapInfo?.mapData.slots)}
+                  onClick={() => changeGameType(type)}
                 />
               ))}
             </GameTypeRow>
@@ -559,22 +609,42 @@ export function GameSetupForm({
         </SettingsColumn>
 
         <MapColumn>
-          {mapId ? (
+          {map ? (
             <MapPanel>
               <MapThumbnailWrapper>
-                <ReduxMapThumbnail
-                  mapId={mapId}
-                  forceAspectRatio={1}
-                  size={512}
-                  showInfoLayer={true}
-                  hasMapPoolChips={true}
-                  onClick={disabled ? undefined : onChangeMap}
-                />
+                {isServerMap(map) ? (
+                  <ReduxMapThumbnail
+                    mapId={map}
+                    forceAspectRatio={1}
+                    size={512}
+                    showInfoLayer={true}
+                    hasMapPoolChips={true}
+                    onClick={disabled ? undefined : onChangeMap}
+                  />
+                ) : (
+                  <LocalMapThumbnail
+                    file={map}
+                    showInfoLayer={true}
+                    hasMapPreviewAction={true}
+                    onClick={disabled ? undefined : onChangeMap}
+                  />
+                )}
               </MapThumbnailWrapper>
               <MapInfo>
                 <MapName>{selectedMapInfo?.name ?? ''}</MapName>
                 <MapMeta>{mapMetaParts.join(' · ')}</MapMeta>
-                <MapDefaultNudge mapId={mapId} disabled={disabled} onSwitch={changeMap} />
+                {isServerMap(map) ? (
+                  <MapDefaultNudge
+                    mapId={map}
+                    disabled={disabled}
+                    onSwitch={mapId => changeMap(mapId)}
+                  />
+                ) : (
+                  <LocalMapNote>
+                    <MaterialIcon icon='computer' size={16} />
+                    {localMapNote(t)}
+                  </LocalMapNote>
+                )}
               </MapInfo>
               <ChangeMapButton
                 type='button'
@@ -590,7 +660,7 @@ export function GameSetupForm({
               <EmptyMapText>{t('lobbies.createLobby.selectMap', 'Select map')}</EmptyMapText>
             </EmptyMapPlaceholder>
           )}
-          {mapIdError ? <InputError error={mapIdError} /> : null}
+          {mapError ? <InputError error={mapError} /> : null}
 
           {mapQueueSection}
 
@@ -604,7 +674,7 @@ export function GameSetupForm({
                   <RecentMapEntry
                     key={id}
                     mapId={id}
-                    selected={id === mapId}
+                    selected={id === map}
                     disabled={disabled}
                     onClick={() => changeMap(id)}
                   />

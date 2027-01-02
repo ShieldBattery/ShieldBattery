@@ -16,6 +16,7 @@ import {
   MapInfo,
   MapSortType,
   MapVisibility,
+  RemoveFromMyMapsResponse,
   SbMapId,
   toMapInfoJson,
   UpdateMapResponse,
@@ -248,18 +249,28 @@ export class MapsApi {
     }
   }
 
-  /** Removes a map from the requesting user's own maps. */
+  /**
+   * Removes a map file from the requesting user's own maps, or with `allVersions`, every file of the
+   * map it's in.
+   */
   @httpDelete('/:mapId')
   @httpBefore(ensureLoggedIn, throttleMiddleware(mapRemoveThrottle, throttleByUser))
-  async remove(ctx: RouterContext): Promise<void> {
+  async remove(ctx: RouterContext): Promise<RemoveFromMyMapsResponse> {
     const mapId = await getValidatedMapId(ctx)
+    const {
+      query: { allVersions },
+    } = validateRequest(ctx, {
+      query: Joi.object<{ allVersions: boolean }>({
+        allVersions: Joi.boolean().default(false),
+      }),
+    })
 
-    if (await removeMapFromLibrary(mapId, ctx.session!.user.id)) {
-      ctx.status = 204
-      return
+    const removedMapIds = await removeMapFromLibrary(mapId, ctx.session!.user.id, { allVersions })
+    if (!removedMapIds.length) {
+      throw new httpErrors.NotFound('Map not found in your maps')
     }
 
-    throw new httpErrors.NotFound('Map not found in your maps')
+    return { removedMapIds }
   }
 
   @httpPost('/:mapId/favorite')

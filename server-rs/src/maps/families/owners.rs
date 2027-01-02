@@ -581,8 +581,8 @@ fn is_instant(state: &ClaimState) -> bool {
         && !state.refused_by_staff
 }
 
-/// Whether `user`, who is staff if `staff`, could claim `family_id` at once after listing the only
-/// file it holds.
+/// Whether `user`, who is staff if `staff`, could claim `family_id` at once after listing a file of
+/// it, while none is listed yet.
 pub(crate) async fn claimable_once_listed(
     conn: &mut PgConnection,
     family_id: Uuid,

@@ -14,6 +14,7 @@ import { useUserLocalStorageValue } from '../react/state-hooks'
 import { useAppDispatch } from '../redux-hooks'
 import { starcraftHealthy } from '../starcraft/health-state'
 import { closeSettings, SETTINGS_PAGE_KEY, useIsSettingsOpen } from './action-creators'
+import { AppMapSettings } from './app/map-settings'
 import { AppReplaySettings } from './app/replay-settings'
 import { AppSoundSettings } from './app/sound-settings'
 import { AppSystemSettings } from './app/system-settings'
@@ -167,9 +168,12 @@ function Settings({
             <NavSectionSeparator />
 
             <NavSectionTitle>{t('settings.app.title', 'App')}</NavSectionTitle>
-            {[AppSettingsPage.Sound, AppSettingsPage.Replays, AppSettingsPage.System].map(
-              getNavEntriesMapper(),
-            )}
+            {[
+              AppSettingsPage.Sound,
+              AppSettingsPage.Replays,
+              AppSettingsPage.Maps,
+              AppSettingsPage.System,
+            ].map(getNavEntriesMapper())}
 
             <NavSectionSeparator />
 
@@ -257,6 +261,8 @@ function SettingsPageDisplay({ page }: { page: SettingsPage }) {
         return <AppSoundSettings />
       case AppSettingsPage.Replays:
         return <AppReplaySettings />
+      case AppSettingsPage.Maps:
+        return <AppMapSettings />
       case AppSettingsPage.System:
         return <AppSystemSettings />
       case GameSettingsPage.StarCraft:
@@ -311,6 +317,9 @@ function getSettingsPageTitle({ page, t }: { page: SettingsPage; t: TFunction })
       break
     case AppSettingsPage.Replays:
       title = t('settings.app.replays.title', 'Replays')
+      break
+    case AppSettingsPage.Maps:
+      title = t('settings.app.maps.title', 'Maps')
       break
     case AppSettingsPage.System:
       title = t('settings.app.system.title', 'System')

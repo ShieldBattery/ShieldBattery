@@ -38,28 +38,17 @@ import { MaterialIcon } from '../icons/material/material-icon'
 import { LoadErrorRow } from '../lists/load-error-row'
 import { RoomChip, SectionLabel } from '../lobbies/room/room-parts'
 import { FilledButton, IconButton, OutlinedButton } from '../material/button'
-import { buttonReset } from '../material/button-reset'
-import { Card } from '../material/card'
 import { MenuItem } from '../material/menu/item'
 import { MenuList } from '../material/menu/menu'
 import { Popover, usePopoverController, useRefAnchorPosition } from '../material/popover'
-import { elevationPlus1 } from '../material/shadows'
 import { Tooltip } from '../material/tooltip'
 import { useScrollMemory } from '../navigation/router-hooks'
 import { push, replace } from '../navigation/routing'
-import { makeServerUrl } from '../network/server-url'
 import { LoadingDotsArea } from '../progress/dots'
 import { useAppDispatch } from '../redux-hooks'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import { CenteredContentContainer } from '../styles/centered-container'
-import {
-  bodyLarge,
-  bodyMedium,
-  displayMedium,
-  displaySmall,
-  labelLarge,
-  titleSmall,
-} from '../styles/typography'
+import { bodyMedium, titleSmall } from '../styles/typography'
 import { ConnectedUsername } from '../users/connected-username'
 import {
   openMapDelistDialog,
@@ -79,21 +68,26 @@ import {
   removeFromMyMaps,
   updateMap,
 } from './action-creators'
+import { useIsKnownSave } from './known-map-saves'
 import { AddToCollectionButton } from './map-add-to-collection'
+import { MapBrowserLink } from './map-browser-link'
 import { MapByline } from './map-byline'
 import { catalogSearchForTag } from './map-catalog-params'
 import { DescriptionForm, NameForm } from './map-edit-forms'
 import { correctedMapPageUrl, SelectedFileState, urlForMapFile } from './map-family-files'
 import { useToggleMapFavorite } from './map-favorites'
 import { featuredChipText } from './map-feature-weeks'
+import { mapFileIdToHash } from './map-file-hash'
 import { useMapHostAction } from './map-host-action'
 import { MapFileImage } from './map-image'
+import { useCopyMapLink } from './map-link'
 import { claimMenuState } from './map-owner'
 import {
   claimBlockedText,
   claimErrorText,
   errorCode,
   ownerErrorText,
+  useCanChangeOwnMaps,
   useClaimMapOwner,
   useRelinquishMapOwner,
 } from './map-owner-actions'
@@ -101,6 +95,26 @@ import { MapLiveGames, MapOpenLobbies, MapRecentGames } from './map-page-activit
 import { MapCollectionsCard } from './map-page-collections'
 import { MapFilesCard } from './map-page-files'
 import { MapGamesPage } from './map-page-games'
+import {
+  ActionRow,
+  Chips,
+  Columns,
+  Description,
+  Header,
+  HeroButton,
+  HeroFrame,
+  LeftColumn,
+  MapFact,
+  MapFactsCard,
+  NotFoundText,
+  Notice,
+  PageContent,
+  ProseCard,
+  ProseText,
+  RightColumn,
+  Title,
+  TitleRow,
+} from './map-page-layout'
 import { MapSettingsCard } from './map-page-settings'
 import { MapMatchupsCard, MapStatsCard } from './map-page-stats'
 import { forceTeamsText, umsForceLayout } from './map-page-summaries'
@@ -109,6 +123,8 @@ import { MapReportBar } from './map-report-bar'
 import { TagChip, TagLink } from './map-tag-chip'
 import { mapTagLabel } from './map-tags'
 import { useUnpublishMap } from './map-unpublish'
+import { useAddMapToLibrary } from './map-uploads'
+import { MapVersionSuggestion } from './map-version-suggestion'
 
 const MapPageFamilyQuery = graphql(/* GraphQL */ `
   query MapPageFamily($id: UUID!, $canManageMaps: Boolean!) {
@@ -120,6 +136,7 @@ const MapPageFamilyQuery = graphql(/* GraphQL */ `
       family {
         id
         name
+        listed
         current {
           id
           kind
@@ -127,6 +144,7 @@ const MapPageFamilyQuery = graphql(/* GraphQL */ `
         files {
           id
         }
+        viewerVersionIds
         owner {
           id
           name
@@ -176,13 +194,6 @@ const MapPageFileQuery = graphql(/* GraphQL */ `
  * the query sees the same context every render (a new object would make it start over).
  */
 const NO_SUSPENSE_CONTEXT = { suspense: false }
-
-const NotFoundText = styled.div`
-  ${bodyLarge};
-  padding: 32px 16px;
-  color: var(--theme-on-surface-variant);
-  text-align: center;
-`
 
 function MapNotFound() {
   const { t } = useTranslation()
@@ -365,8 +376,10 @@ export function MapPage({ pageId, subPage, correctUrl = true }: MapPageProps) {
               family={{
                 id: family.id,
                 name: family.name,
+                listed: family.listed,
                 current: family.current,
                 fileCount: familyFileIds.length,
+                viewerVersionIds: family.viewerVersionIds,
                 owner: family.owner ?? undefined,
                 ownerKind: family.ownerKind ?? undefined,
                 credit: family.credit ?? undefined,
@@ -389,87 +402,17 @@ export function MapPage({ pageId, subPage, correctUrl = true }: MapPageProps) {
     )
   }
 
-  return <CenteredContentContainer ref={setScroller}>{content}</CenteredContentContainer>
+  return (
+    <CenteredContentContainer ref={setScroller}>
+      {/* The games page has a link up to the map's page instead */}
+      {subPage === MapPageSubPage.Games ? null : <MapBrowserLink />}
+      {content}
+    </CenteredContentContainer>
+  )
 }
-
-/** The page's width below which its two columns stack into one. */
-const SINGLE_COLUMN_BELOW_PX = 760
-
-const PageContent = styled.div`
-  padding-block: 32px 48px;
-  container: map-page / inline-size;
-
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 16px;
-`
 
 const ReportBarRow = styled.div`
   width: 100%;
-`
-
-const Columns = styled.div`
-  width: 100%;
-
-  display: grid;
-  grid-template-columns: clamp(220px, 40%, 420px) minmax(0, 1fr);
-  align-items: start;
-  gap: 32px;
-
-  @container map-page (width < ${SINGLE_COLUMN_BELOW_PX}px) {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 24px;
-  }
-`
-
-const LeftColumn = styled.div`
-  min-width: 0;
-
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-
-  @container map-page (width < ${SINGLE_COLUMN_BELOW_PX}px) {
-    width: 100%;
-    max-width: 420px;
-  }
-`
-
-const RightColumn = styled.div`
-  min-width: 0;
-
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-`
-
-const HeroFrame = styled.div`
-  ${elevationPlus1};
-  width: 100%;
-  display: block;
-
-  border-radius: 8px;
-  overflow: hidden;
-  background-color: var(--theme-container);
-`
-
-const HeroButton = styled.button`
-  ${buttonReset};
-  ${elevationPlus1};
-  width: 100%;
-  padding: 0;
-  display: block;
-
-  border-radius: 8px;
-  overflow: hidden;
-  background-color: var(--theme-container);
-  cursor: zoom-in;
-
-  &:focus-visible {
-    outline: 2px solid var(--theme-primary);
-    outline-offset: 2px;
-  }
 `
 
 function MapHero({
@@ -528,40 +471,13 @@ const MapPage_FactsFragment = graphql(/* GraphQL */ `
   }
 `)
 
-const FactsCard = styled(Card)`
-  padding: 12px 16px;
-
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-`
-
-const FactRow = styled.div`
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
-`
-
-const FactLabel = styled.div`
-  ${bodyMedium};
-  color: var(--theme-on-surface-variant);
-`
-
-const FactValue = styled.div`
-  ${labelLarge};
-  color: var(--theme-on-surface);
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-`
-
 function MapFacts({ map: mapRef }: { map: FragmentType<typeof MapPage_FactsFragment> }) {
   const { t } = useTranslation()
   const map = useFragment(MapPage_FactsFragment, mapRef)
   const { file } = map
   const isUms = map.kind === MapKind.Ums
 
-  const facts: Array<[label: string, value: React.ReactNode]> = [
+  const facts: MapFact[] = [
     [t('maps.page.size', 'Size'), `${file.width}×${file.height}`],
     [t('maps.page.tileset', 'Tileset'), tilesetToName(file.tileset as Tileset, t)],
     [t('maps.page.players', 'Players'), map.playerCount],
@@ -593,16 +509,7 @@ function MapFacts({ map: mapRef }: { map: FragmentType<typeof MapPage_FactsFragm
     facts.push([t('maps.page.eud', 'EUD'), t('maps.page.eudRemasteredOnly', 'Remastered only')])
   }
 
-  return (
-    <FactsCard>
-      {facts.map(([label, value]) => (
-        <FactRow key={label}>
-          <FactLabel>{label}</FactLabel>
-          <FactValue>{value}</FactValue>
-        </FactRow>
-      ))}
-    </FactsCard>
-  )
+  return <MapFactsCard facts={facts} />
 }
 
 const MapPage_HeaderFragment = graphql(/* GraphQL */ `
@@ -639,53 +546,13 @@ const MapPage_HeaderFragment = graphql(/* GraphQL */ `
 
 const publishedDateFormat = dateTimeFormat({ year: 'numeric', month: 'short', day: 'numeric' })
 
-const Header = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-`
-
-const Chips = styled.div`
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-`
-
 const StaffPickChip = styled(RoomChip)`
   background-color: var(--theme-amber-container);
   color: var(--theme-on-amber-container);
 `
 
-const TitleRow = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-`
-
 const CopyLinkButton = styled.div`
   flex-shrink: 0;
-`
-
-const Title = styled.h1`
-  ${displayMedium};
-  min-width: 0;
-  margin: 0;
-  overflow-wrap: anywhere;
-  color: var(--theme-on-surface);
-
-  @container map-page (width < ${SINGLE_COLUMN_BELOW_PX}px) {
-    ${displaySmall};
-  }
-`
-
-const Notice = styled.div`
-  ${bodyMedium};
-  display: flex;
-  align-items: center;
-  gap: 8px;
-
-  color: var(--theme-on-surface-variant);
 `
 
 /** Lines up with the text of the notice above it, past its icon. */
@@ -721,37 +588,6 @@ const HeaderByline = styled(MapByline)`
   && {
     ${bodyMedium};
   }
-`
-
-const Description = styled.div`
-  ${bodyMedium};
-  max-width: 640px;
-  color: var(--theme-on-surface-variant);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  user-select: text;
-`
-
-/** A card of prose taken from a map's file: what it says about itself, or how to play it. */
-const ProseCard = styled(Card)`
-  padding: 16px 20px;
-
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-
-  /* The label lines up with the text under it, which starts flush with the card's padding. */
-  & ${SectionLabel} {
-    padding: 0;
-  }
-`
-
-const ProseText = styled.div`
-  ${bodyMedium};
-  color: var(--theme-on-surface);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  user-select: text;
 `
 
 const FromFileName = styled.div`
@@ -904,6 +740,7 @@ function MapHeader({
   const map = useFragment(MapPage_HeaderFragment, mapRef)
   const tagsData = useFragment(MapPage_TagsFragment, tags)
   const publishedDate = useFormat(publishedDateFormat)
+  const copyLink = useCopyMapLink()
   const poolTypes = map.ladderPools
 
   const name = filterColorCodes(map.name)
@@ -982,16 +819,6 @@ function MapHeader({
     descriptionElem = <Description>{description}</Description>
   }
 
-  const onCopyLink = () => {
-    const url = new URL(makeServerUrl(urlForMapFile(family, map.id)), location.origin).toString()
-    navigator.clipboard
-      .writeText(url)
-      .then(() => snackbarController.showSnackbar(t('maps.page.linkCopied', 'Link copied')))
-      .catch(() =>
-        snackbarController.showSnackbar(t('maps.page.linkCopyError', "Couldn't copy link")),
-      )
-  }
-
   const header = (
     <Header>
       {hasChips ? (
@@ -1034,7 +861,7 @@ function MapHeader({
               <IconButton
                 icon={<MaterialIcon icon='link' />}
                 ariaLabel={t('maps.page.copyLink', 'Copy link')}
-                onClick={onCopyLink}
+                onClick={() => copyLink(urlForMapFile(family, map.id))}
               />
             </Tooltip>
           </CopyLinkButton>
@@ -1042,10 +869,16 @@ function MapHeader({
       )}
       {family.current.id !== map.id ? (
         <FileNote>
-          <span>{t('maps.files.notRecommended', 'Not the recommended version')}</span>
+          <span>
+            {family.listed
+              ? t('maps.files.notRecommended', 'Not the recommended version')
+              : t('maps.files.notNewest', 'Not the newest version')}
+          </span>
           <span>·</span>
           <Link href={urlForMapFile(family, family.current.id)}>
-            {t('maps.files.viewRecommendedOne', 'View recommended version')}
+            {family.listed
+              ? t('maps.files.viewRecommendedOne', 'View recommended version')
+              : t('maps.files.viewNewestOne', 'View newest version')}
           </Link>
         </FileNote>
       ) : null}
@@ -1060,7 +893,12 @@ function MapHeader({
       {!map.listed ? (
         <Notice>
           <MaterialIcon icon='link' size={20} />
-          {t('maps.page.unlistedNotice', 'Only people with the link can see this map.')}
+          {family.listed
+            ? t(
+                'maps.page.unlistedVersionNotice',
+                'Only people with the link can see this version.',
+              )
+            : t('maps.page.unlistedNotice', 'Only people with the link can see this map.')}
         </Notice>
       ) : null}
       {delisted?.delistedAt ? (
@@ -1099,6 +937,9 @@ const MapPage_ActionsFragment = graphql(/* GraphQL */ `
     listed
     isFavorited
     inLibrary
+    file {
+      id
+    }
     publisher {
       id
     }
@@ -1182,21 +1023,18 @@ interface MenuEntry {
   disabled?: boolean
 }
 
-const ActionRow = styled.div`
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-`
-
 /** What the page's actions need to know about the map the shown file is in. */
 interface ActionsFamily {
   id: string
   name: string
+  /** Whether any of the map's files is listed. */
+  listed: boolean
   /** The map's recommended file, whose kind is the map's. */
   current: { id: SbMapId; kind: MapKind }
   /** How many of the map's files the viewer can see. */
   fileCount: number
+  /** The map's files that the viewer was the first to upload. */
+  viewerVersionIds: ReadonlyArray<SbMapId>
   /** The map's maker, if it has one. */
   owner?: { id: SbUserId; name: string }
   ownerKind?: MapOwnerKind
@@ -1224,6 +1062,14 @@ function MapHeaderAndActions({
   onChanged: () => void
 }) {
   const [editing, setEditing] = useState<'name' | 'description'>()
+  const map = useFragment(MapPage_ActionsFragment, actions)
+  // A lone file of the viewer's, which they could add to another of their maps
+  const mayBeNewVersion =
+    !map.listed &&
+    family.fileCount === 1 &&
+    family.viewerVersionIds.includes(map.id) &&
+    !family.owner &&
+    !family.credit
   return (
     <>
       <MapHeader
@@ -1235,7 +1081,10 @@ function MapHeaderAndActions({
         onEditDone={field => setEditing(prev => (prev === field ? undefined : prev))}
         onChanged={onChanged}
         actions={
-          <MapActions map={actions} family={family} onEdit={setEditing} onChanged={onChanged} />
+          <>
+            <MapActions map={actions} family={family} onEdit={setEditing} onChanged={onChanged} />
+            {mayBeNewVersion ? <MapVersionSuggestion key={map.id} fileId={map.id} /> : null}
+          </>
         }
       />
     </>
@@ -1259,7 +1108,11 @@ function MapActions({
   const map = useFragment(MapPage_ActionsFragment, mapRef)
   const selfUser = useSelfUser()
   const canManageMaps = useHasAnyPermission('manageMaps')
+  const canChangeOwnMaps = useCanChangeOwnMaps()
   const { isLobbyHost, play } = useMapHostAction()
+  const isOnThisPc = useIsKnownSave(mapFileIdToHash(map.file.id))
+  const isOwnVersion = family.viewerVersionIds.includes(map.id)
+  const addToLibrary = useAddMapToLibrary()
 
   const [toggleFavorite, favoritePending] = useToggleMapFavorite()
   const unpublish = useUnpublishMap()
@@ -1282,23 +1135,30 @@ function MapActions({
 
   const showError = (message: string) => snackbarController.showSnackbar(message)
 
-  const onUnlink = () => {
+  /** Takes the shown file out of its map, `separating` one of the viewer's own private versions. */
+  const onUnlink = (separating: boolean) => {
     unlinkFile({ fileId: map.id })
       .then(result => {
         if (result.error || !result.data) {
           showError(
             fileChangeErrorText(
               result.error ? errorCode(result.error) : undefined,
-              t('maps.publish.unlinkError', "Couldn't remove this version from the map"),
+              separating
+                ? t('maps.publish.separateError', "Couldn't make this version a separate map")
+                : t('maps.publish.unlinkError', "Couldn't remove this version from the map"),
               t,
             ),
           )
           return
         }
         snackbarController.showSnackbar(
-          t('maps.publish.unlinked', 'Removed from {{mapName}}', {
-            mapName: filterColorCodes(family.name),
-          }),
+          separating
+            ? t('maps.publish.separated', '{{fileName}} is now a separate map', {
+                fileName: filterColorCodes(map.name),
+              })
+            : t('maps.publish.unlinked', 'Removed from {{mapName}}', {
+                mapName: filterColorCodes(family.name),
+              }),
         )
         // The page follows the file into its new map
         push(urlForMapFile(result.data.mapFileUnlink.family, map.id))
@@ -1507,28 +1367,38 @@ function MapActions({
         claimState satisfies never
     }
 
-    if (selfUser && map.listed && map.publisher?.id === selfUser.id) {
-      if (family.fileCount === 1) {
-        editItems.push({
-          icon: 'merge',
-          text: t('maps.publish.linkMenuItem', 'Merge into another map'),
-          onClick: () => dispatch(openMapFileLinkDialog({ fileId: map.id, selectedId: map.id })),
-        })
-      } else if (!isOwner) {
-        // The map's maker does this from the versions card
-        removeItems.push({
-          icon: 'call_split',
-          text: t('maps.publish.unlinkMenuItem', 'Remove from this map'),
-          onClick: () =>
-            dispatch(
-              openMapFileUnlinkDialog({
-                fileName: map.name,
-                mapName: family.name,
-                onConfirm: onUnlink,
-              }),
-            ),
-        })
-      }
+    const isPublisher = !!selfUser && map.listed && map.publisher?.id === selfUser.id
+    const isUnlistedUploader =
+      !map.listed && canChangeOwnMaps && family.viewerVersionIds.includes(map.id)
+    if (isPublisher && family.fileCount === 1) {
+      editItems.push({
+        icon: 'merge',
+        text: t('maps.publish.linkMenuItem', 'Merge into another map'),
+        onClick: () => dispatch(openMapFileLinkDialog({ fileId: map.id, selectedId: map.id })),
+      })
+    }
+    // The map's maker does this from the versions card
+    if (family.fileCount > 1 && !isOwner && isUnlistedUploader) {
+      editItems.push({
+        icon: 'call_split',
+        text: t('maps.publish.separateMenuItem', 'Make this a separate map'),
+        onClick: () => onUnlink(true),
+      })
+    } else if (family.fileCount > 1 && !isOwner && isPublisher) {
+      removeItems.push({
+        icon: 'call_split',
+        text: t('maps.publish.unlinkMenuItem', 'Remove from this map'),
+        onClick: () =>
+          dispatch(
+            openMapFileUnlinkDialog({
+              fileName: map.name,
+              mapName: family.name,
+              onConfirm: () => onUnlink(false),
+            }),
+          ),
+      })
+    }
+    if (isPublisher) {
       removeItems.push({
         icon: 'public_off',
         text: t('maps.publish.unpublish', 'Unpublish'),
@@ -1547,20 +1417,44 @@ function MapActions({
   if (map.inLibrary) {
     removeItems.push({
       icon: 'delete',
-      text: t('maps.thumbnail.removeFromMyMaps', 'Remove from Your maps'),
+      text:
+        family.fileCount > 1
+          ? t('maps.page.removeVersionFromMyMaps', 'Remove this version from Your maps')
+          : t('maps.thumbnail.removeFromMyMaps', 'Remove from Your maps'),
       onClick: () =>
         dispatch(
-          removeFromMyMaps(map.id, {
-            onSuccess: () => {
-              snackbarController.showSnackbar(
-                t('maps.server.removedFromMyMaps', 'Removed from Your maps'),
-              )
-              onChanged()
+          removeFromMyMaps(
+            map.id,
+            { allVersions: false },
+            {
+              onSuccess: () => {
+                snackbarController.showSnackbar(
+                  t('maps.server.removedFromMyMaps', 'Removed from Your maps'),
+                )
+                onChanged()
+              },
+              onError: () =>
+                showError(t('maps.server.removeFromMyMapsError', "Couldn't remove from Your maps")),
             },
-            onError: () =>
-              showError(t('maps.server.removeFromMyMapsError', "Couldn't remove from Your maps")),
-          }),
+          ),
         ),
+    })
+  } else if (selfUser && (isOnThisPc || isOwnVersion)) {
+    // Only for the viewer's own files: they star other maps, or add them to a collection
+    editItems.push({
+      icon: 'library_add',
+      text:
+        family.fileCount > 1
+          ? t('maps.page.addVersionToMyMaps', 'Add this version to Your maps')
+          : t('maps.page.addToMyMaps', 'Add to Your maps'),
+      onClick: () => {
+        addToLibrary(map.id)
+          .then(() => {
+            snackbarController.showSnackbar(t('maps.page.addedToMyMaps', 'Added to Your maps'))
+            onChanged()
+          })
+          .catch(() => showError(t('maps.page.addToMyMapsError', "Couldn't add to Your maps")))
+      },
     })
   }
   const menuItems = [...editItems, ...removeItems, ...reportItems]
@@ -1586,7 +1480,7 @@ function MapActions({
           onClick={() => play(map.id)}
         />
       )}
-      {!map.listed && selfUser && (map.inLibrary || canManageMaps) ? (
+      {!map.listed && selfUser && (map.inLibrary || isOwnVersion || canManageMaps) ? (
         <OutlinedButton
           label={t('maps.publish.button', 'Publish')}
           iconStart='public'

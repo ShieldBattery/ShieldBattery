@@ -325,8 +325,16 @@ function libraryFile(
     playerCount,
     publishedAt: listed ? new Date(NOW - publishedDaysAgo * DAY).toISOString() : null,
     publisher: listed ? { id: VIEWER } : null,
-    moderation: { id, delistedKind: null },
-    family: { id: `ad0f-family-${n}`, name, listed, credit: null, owner: null, files: [{ id }] },
+    family: {
+      id: `ad0f-family-${n}`,
+      name,
+      listed,
+      credit: null,
+      current: { id },
+      owner: null,
+      files: [{ id }],
+      viewerVersionIds: [id],
+    },
     file: {
       id: `${id}-file`,
       width: map.mapData.width,
@@ -374,13 +382,12 @@ const ADD_FILE_STATES: Partial<
   addFileUploading: { files: LIBRARY_FILES, busy: { kind: 'uploading', progress: 0.42 } },
   addFileError: {
     files: LIBRARY_FILES,
-    error: "You've published a lot of maps today. Try again tomorrow.",
+    error: "This version is already part of another map, so it can't be added here.",
   },
 }
 
 /** The add file dialog with an injected library and state, which stays as it's set. */
 function AddFileScenario({ scenarioId }: { scenarioId: ScenarioId }) {
-  const [makeRecommended, setMakeRecommended] = useState(true)
   const state = ADD_FILE_STATES[scenarioId] ?? { files: [] }
   const listing: AddFileListing = { files: state.files, status: 'loaded', onRetry: noop }
   return (
@@ -388,12 +395,10 @@ function AddFileScenario({ scenarioId }: { scenarioId: ScenarioId }) {
       <MapOwnerAddFileBody
         familyId={FAMILY_ID}
         viewerId={VIEWER}
-        viewerIsStaff={false}
+        role='maker'
         listing={listing}
         busy={state.busy}
         errorMessage={state.error}
-        makeRecommended={makeRecommended}
-        onMakeRecommendedChange={setMakeRecommended}
         onUpload={noop}
         onAdd={noop}
       />

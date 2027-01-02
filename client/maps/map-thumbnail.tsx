@@ -1,9 +1,10 @@
 import * as React from 'react'
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { ReadonlyDeep, Simplify } from 'type-fest'
 import { useQuery } from 'urql'
+import { LocalMapFileDetails, localMapImageUrl, localMapName } from '../../common/map-library'
 import { urlForMap } from '../../common/map-url'
 import { MapImageInfo, SbMapId } from '../../common/maps'
 import { MatchmakingType, matchmakingTypeToLabel } from '../../common/matchmaking'
@@ -25,6 +26,7 @@ import { styledWithAttrs } from '../styles/styled-with-attrs'
 import { labelMedium, singleLine, titleMedium } from '../styles/typography'
 import {
   batchGetMapInfo,
+  openLocalMapPreviewDialog,
   openMapPreviewDialog,
   regenMapImage,
   removeFromMyMaps,
@@ -426,6 +428,76 @@ export function MapThumbnail({
   )
 }
 
+const LocalMapImg = styled.img`
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+`
+
+/**
+ * The thumbnail of a map file on this PC that the server doesn't have, with the image the app draws
+ * of it from the StarCraft install.
+ */
+export function LocalMapThumbnail({
+  file,
+  showInfoLayer = false,
+  hasMapPreviewAction = false,
+  onClick,
+}: {
+  file: LocalMapFileDetails
+  showInfoLayer?: boolean
+  hasMapPreviewAction?: boolean
+  onClick?: (event: React.MouseEvent) => void
+}) {
+  const { t } = useTranslation()
+  const dispatch = useAppDispatch()
+  // The save whose image couldn't be made (without a StarCraft folder, none can)
+  const [failedHash, setFailedHash] = useState<string>()
+  const { hash, format, map } = file
+  const name = localMapName(file)
+  const hasImage = failedHash !== hash
+
+  return (
+    <Container>
+      {hasImage ? (
+        <LocalMapImg
+          src={localMapImageUrl(hash)}
+          alt={name}
+          draggable={false}
+          decoding='async'
+          onError={() => setFailedHash(hash)}
+        />
+      ) : (
+        <NoImage />
+      )}
+      {onClick ? <Overlay $textProtection={showInfoLayer} onClick={onClick} /> : null}
+      {hasMapPreviewAction && hasImage ? (
+        <MapPreviewIcon
+          icon={<MaterialIcon icon='zoom_in' />}
+          title={t('maps.thumbnail.showMapPreview', 'Show map preview')}
+          onClick={() =>
+            dispatch(
+              openLocalMapPreviewDialog({
+                name,
+                hash,
+                format,
+                width: map.width,
+                height: map.height,
+              }),
+            )
+          }
+        />
+      ) : null}
+      {showInfoLayer ? (
+        <TextProtection>
+          <MapName title={name}>{name}</MapName>
+        </TextProtection>
+      ) : null}
+    </Container>
+  )
+}
+
 const MapThumbnailLadderPoolsQuery = graphql(/* GraphQL */ `
   query MapThumbnailLadderPools($id: SbMapId!) {
     map(id: $id) {
@@ -557,19 +629,23 @@ function ReduxMapThumbnailContent({
         canRemoveMap
           ? mapId => {
               dispatch(
-                removeFromMyMaps(mapId, {
-                  onSuccess: () => {
-                    props.onRemove?.(mapId)
-                    snackbarController.showSnackbar(
-                      t('maps.server.removedFromMyMaps', 'Removed from Your maps'),
-                    )
+                removeFromMyMaps(
+                  mapId,
+                  { allVersions: false },
+                  {
+                    onSuccess: () => {
+                      props.onRemove?.(mapId)
+                      snackbarController.showSnackbar(
+                        t('maps.server.removedFromMyMaps', 'Removed from Your maps'),
+                      )
+                    },
+                    onError: () => {
+                      snackbarController.showSnackbar(
+                        t('maps.server.removeFromMyMapsError', "Couldn't remove from Your maps"),
+                      )
+                    },
                   },
-                  onError: () => {
-                    snackbarController.showSnackbar(
-                      t('maps.server.removeFromMyMapsError', "Couldn't remove from Your maps"),
-                    )
-                  },
-                }),
+                ),
               )
             }
           : undefined

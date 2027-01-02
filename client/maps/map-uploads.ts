@@ -3,10 +3,11 @@ import { atom, useSetAtom, useStore } from 'jotai'
 import { nanoid } from 'nanoid'
 import { useTranslation } from 'react-i18next'
 import { ReadonlyDeep } from 'type-fest'
-import { Client, useClient } from 'urql'
+import { Client, useClient, useMutation } from 'urql'
 import { timeoutPromise } from '../../common/async/timeout-promise'
 import { MapCatalogTab, urlForMap, urlForMapCatalog } from '../../common/map-url'
 import { filterColorCodes, MapInfoJson, SbMapId } from '../../common/maps'
+import { useSelfUser } from '../auth/auth-utils'
 import { graphql } from '../gql'
 import { push } from '../navigation/routing'
 import { isFetchError } from '../network/fetch-errors'
@@ -19,6 +20,12 @@ import {
   uploadMapFile,
 } from './action-creators'
 import { UploadedMap } from './actions'
+import {
+  getKnownSave,
+  isNextSaveSeparate,
+  rememberKnownSave,
+  rememberSeparateMap,
+} from './known-map-saves'
 import { CatalogSort } from './map-catalog-params'
 import { hashMapFile } from './map-file-hash'
 
@@ -40,9 +47,7 @@ export interface PendingMapUpload {
 /** Uploads that haven't succeeded yet, oldest first. */
 export const pendingMapUploadsAtom = atom<ReadonlyArray<PendingMapUpload>>([])
 
-/**
- * Changes whenever an upload adds maps to the viewer's library, so lists of it know to reload.
- */
+/** Changes whenever maps are added to the viewer's library, so lists of it know to reload. */
 export const mapLibraryVersionAtom = atom(0)
 
 /** The extensions of map files that can be uploaded. */
@@ -70,17 +75,21 @@ const MapUploadAddToLibraryMutation = graphql(/* GraphQL */ `
   }
 `)
 
+/** The id of the map file with `hash`, or `undefined` if the server doesn't have it. */
+async function findMapWithHash(client: Client, hash: string): Promise<SbMapId | undefined> {
+  const { data } = await client
+    .query(MapUploadKnownMapQuery, { hashes: [hash] }, { requestPolicy: 'network-only' })
+    .toPromise()
+  return data?.mapsByHash[0]?.id as SbMapId | undefined
+}
+
 /**
  * Adds the map in `file` to the viewer's library without uploading the file, if the server already
  * has it. Returns the map's id, or `undefined` if the file has to be uploaded.
  */
 async function addKnownMapToLibrary(client: Client, file: File): Promise<SbMapId | undefined> {
-  const hash = await hashMapFile(file)
-  const known = await client
-    .query(MapUploadKnownMapQuery, { hashes: [hash] }, { requestPolicy: 'network-only' })
-    .toPromise()
-  const mapId = known.data?.mapsByHash[0]?.id as SbMapId | undefined
-  if (known.error || !mapId) {
+  const mapId = await findMapWithHash(client, await hashMapFile(file))
+  if (!mapId) {
     return undefined
   }
 
@@ -89,20 +98,54 @@ async function addKnownMapToLibrary(client: Client, file: File): Promise<SbMapId
 }
 
 /**
+ * Returns a function that adds a map file the server has to the viewer's own maps. Rejects if it
+ * couldn't be added.
+ */
+export function useAddMapToLibrary(): (mapId: SbMapId) => Promise<void> {
+  const [, addToLibrary] = useMutation(MapUploadAddToLibraryMutation)
+  const setLibraryVersion = useSetAtom(mapLibraryVersionAtom)
+
+  return async mapId => {
+    const { error } = await addToLibrary({ id: mapId })
+    if (error) {
+      throw error
+    }
+    setLibraryVersion(v => v + 1)
+  }
+}
+
+export interface AddMapFileOptions {
+  /** Called with the fraction of the file sent so far, if it's uploaded. */
+  onProgress?: (fraction: number) => void
+  /**
+   * The file's path on this PC. Only needed for a file that was read by its path: one the user
+   * picked or dropped in the app knows its own.
+   */
+  path?: string
+}
+
+/** The path of a file the user picked or dropped in the app, if it's on disk. */
+function pathOfFile(file: File): string | undefined {
+  return window.SHIELDBATTERY_ELECTRON_API?.webUtils.getPathForFile(file) || undefined
+}
+
+/**
  * Returns a function that adds the map in `file` to the viewer's own maps, resolving to the map once
  * it's in. A file the server already has is added without uploading it; otherwise the file is
- * uploaded, with the fraction of it sent so far reported to `onProgress`. Rejects with what went
- * wrong, for {@link mapUploadErrorMessage}.
+ * uploaded, joining the map of the last save of the same file that the server has, if it can.
+ * Rejects with what went wrong, for {@link mapUploadErrorMessage}.
  */
 export function useAddMapFileToLibrary(): (
   file: File,
-  onProgress?: (fraction: number) => void,
+  options?: AddMapFileOptions,
 ) => Promise<UploadedMap> {
   const dispatch = useAppDispatch()
   const client = useClient()
+  const selfUserId = useSelfUser()?.id
   const setLibraryVersion = useSetAtom(mapLibraryVersionAtom)
 
-  return async (file, onProgress) => {
+  return async (file, { onProgress, path: givenPath } = {}) => {
+    const path = givenPath || pathOfFile(file)
     // Failing to check is no reason not to upload, so any error here just means uploading
     const knownMapId = await addKnownMapToLibrary(client, file).catch(() => undefined)
     const uploaded = await new Promise<UploadedMap>((resolve, reject) => {
@@ -110,11 +153,73 @@ export function useAddMapFileToLibrary(): (
       dispatch(
         knownMapId
           ? loadMapAddedToLibrary(knownMapId, spec)
-          : uploadMapFile(file, spec, onProgress),
+          : uploadMapFile(file, spec, {
+              onProgress,
+              earlierSave: path && selfUserId ? getKnownSave(selfUserId, path) : undefined,
+            }),
       )
     })
+    if (path && selfUserId) {
+      if (isNextSaveSeparate(selfUserId, path)) {
+        rememberSeparateMap(selfUserId, uploaded.map.id)
+      }
+      rememberKnownSave(selfUserId, path, uploaded.map.hash)
+    }
     setLibraryVersion(v => v + 1)
     return uploaded
+  }
+}
+
+export interface UploadMapVersionOptions {
+  /** Whether the file is put in the viewer's own maps too. */
+  addToLibrary: boolean
+  /** Called with the fraction of the file sent so far, if it's uploaded. */
+  onProgress?: (fraction: number) => void
+}
+
+/**
+ * Returns a function that gets the map in `file` onto the server, for adding it to another map as a
+ * version of it, and resolves to its id. Until it's added it's in a map of its own, even if an
+ * earlier save of the same file has one. Rejects with what went wrong, for
+ * {@link mapUploadErrorMessage}.
+ */
+export function useUploadMapVersion(): (
+  file: File,
+  options: UploadMapVersionOptions,
+) => Promise<SbMapId> {
+  const dispatch = useAppDispatch()
+  const client = useClient()
+  const selfUserId = useSelfUser()?.id
+  const addMapToLibrary = useAddMapToLibrary()
+  const setLibraryVersion = useSetAtom(mapLibraryVersionAtom)
+
+  return async (file, { addToLibrary, onProgress }) => {
+    const hash = await hashMapFile(file)
+    // Failing to check is no reason not to upload, so any error here just means uploading
+    let mapId = await findMapWithHash(client, hash).catch(() => undefined)
+    if (!mapId) {
+      const { map } = await new Promise<UploadedMap>((resolve, reject) => {
+        dispatch(
+          uploadMapFile(
+            file,
+            { onSuccess: resolve, onError: reject },
+            { onProgress, addToLibrary },
+          ),
+        )
+      })
+      mapId = map.id
+      if (addToLibrary) {
+        setLibraryVersion(v => v + 1)
+      }
+    } else if (addToLibrary) {
+      await addMapToLibrary(mapId)
+    }
+
+    const path = pathOfFile(file)
+    if (path && selfUserId) {
+      rememberKnownSave(selfUserId, path, hash)
+    }
+    return mapId
   }
 }
 
@@ -204,7 +309,9 @@ export function useUploadMapFiles(
     while (store.get(pendingMapUploadsAtom).some(p => p.key === key)) {
       update({ queued: false })
       try {
-        const { map } = await addToLibrary(file, progress => update({ progress }))
+        const { map } = await addToLibrary(file, {
+          onProgress: progress => update({ progress }),
+        })
         setPending(pending => pending.filter(p => p.key !== key))
         if (options.onUploaded) {
           options.onUploaded(map, files)

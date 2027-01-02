@@ -1,14 +1,19 @@
+import {
+  distinctFolders,
+  folderName,
+  folderNameAmong,
+  folderPathKey,
+  isInsideFolder,
+  normalizeFolderPath,
+  FOLDER_SEPARATOR as SEPARATOR,
+} from './folder-paths'
 import { ReplayLibraryFolder, ReplayLibraryFolderListing } from './replays-library'
 
 /**
  * Path logic for browsing the replay library by its folders on disk, derived purely from the
- * indexed replays' paths (nothing here touches the filesystem). Replay paths are absolute Windows
- * paths, so folders compare case-insensitively and on `\` boundaries: `C:\replays\2024` contains
- * `C:\replays\2024\ASL` but not `C:\replays\2024-old`. Plain string operations only, since the
- * renderer uses this too and has no `node:path`.
+ * indexed replays' paths (nothing here touches the filesystem). Plain string operations only, since
+ * the renderer uses this too and has no `node:path`.
  */
-
-const SEPARATOR = '\\'
 
 /** How many indexed replays sit directly in one folder (not counting its subfolders). */
 export interface ReplayFolderCount {
@@ -22,30 +27,8 @@ export interface ReplayFolderSegment {
   name: string
 }
 
-/** Converts `/` to `\` and drops trailing separators, so equal folders compare equal. */
-export function normalizeFolderPath(folder: string): string {
-  return folder.replaceAll('/', SEPARATOR).replace(/\\+$/, '')
-}
-
-function folderKey(folder: string): string {
-  return normalizeFolderPath(folder).toLowerCase()
-}
-
-function isKeyInside(pathKey: string, folderKey: string): boolean {
-  return pathKey === folderKey || pathKey.startsWith(folderKey + SEPARATOR)
-}
-
-/** Whether `path` is `folder` itself or anywhere beneath it. */
-export function isInsideFolder(path: string, folder: string): boolean {
-  return isKeyInside(folderKey(path), folderKey(folder))
-}
-
 function compareNames(a: string, b: string): number {
   return a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true })
-}
-
-function lastSegment(folder: string): string {
-  return folder.slice(folder.lastIndexOf(SEPARATOR) + 1)
 }
 
 /** Tallies `paths` (replay file paths) by the folder each sits directly in. */
@@ -63,47 +46,14 @@ export function countByFolder(paths: Iterable<string>): ReplayFolderCount[] {
   return Array.from(counts, ([folder, count]) => ({ folder, count }))
 }
 
-/** The watched folders, normalized, with differently-spelled duplicates of one folder dropped. */
-function distinctRoots(roots: ReadonlyArray<string>): string[] {
-  const seen = new Set<string>()
-  const result: string[] = []
-  for (const root of roots) {
-    const normalized = normalizeFolderPath(root)
-    const key = normalized.toLowerCase()
-    if (normalized && !seen.has(key)) {
-      seen.add(key)
-      result.push(normalized)
-    }
-  }
-  return result
-}
-
-/**
- * The name a watched folder goes by: its last path segment, or its full path when another watched
- * folder shares that last segment (so the two stay distinguishable).
- */
-function rootName(root: string, roots: ReadonlyArray<string>): string {
-  const name = lastSegment(root)
-  const nameKey = name.toLowerCase()
-  const isShared = roots.some(
-    other =>
-      other.toLowerCase() !== root.toLowerCase() && lastSegment(other).toLowerCase() === nameKey,
-  )
-  return isShared ? root : name
-}
-
 /**
  * The outermost watched folder containing `folder`, so a folder inside nested watched folders is
  * always reached from the same one.
  */
 function findRoot(folder: string, roots: ReadonlyArray<string>): string | undefined {
-  const key = folderKey(folder)
   let found: string | undefined
   for (const root of roots) {
-    if (
-      isKeyInside(key, root.toLowerCase()) &&
-      (found === undefined || root.length < found.length)
-    ) {
+    if (isInsideFolder(folder, root) && (found === undefined || root.length < found.length)) {
       found = root
     }
   }
@@ -112,20 +62,20 @@ function findRoot(folder: string, roots: ReadonlyArray<string>): string | undefi
 
 /**
  * The folders from the watched folder containing `folder` down to `folder` itself, or `undefined`
- * when no watched folder contains it. The watched folder is named per `rootName`; the folders below
- * it take their spelling from `folder`.
+ * when no watched folder contains it. The watched folder is named per `folderNameAmong`; the folders
+ * below it take their spelling from `folder`.
  */
 export function folderSegments(
   folder: string,
   watchedFolders: ReadonlyArray<string>,
 ): ReplayFolderSegment[] | undefined {
-  const roots = distinctRoots(watchedFolders)
+  const roots = distinctFolders(watchedFolders)
   const root = findRoot(folder, roots)
   if (root === undefined) {
     return undefined
   }
 
-  const segments: ReplayFolderSegment[] = [{ path: root, name: rootName(root, roots) }]
+  const segments: ReplayFolderSegment[] = [{ path: root, name: folderNameAmong(root, roots) }]
   const normalized = normalizeFolderPath(folder)
   if (normalized.length > root.length) {
     let path = root
@@ -138,10 +88,9 @@ export function folderSegments(
 }
 
 function countInside(counts: ReadonlyArray<ReplayFolderCount>, folder: string): number {
-  const key = folderKey(folder)
   let total = 0
   for (const { folder: countFolder, count } of counts) {
-    if (isKeyInside(folderKey(countFolder), key)) {
+    if (isInsideFolder(countFolder, folder)) {
       total += count
     }
   }
@@ -153,10 +102,10 @@ function countInside(counts: ReadonlyArray<ReplayFolderCount>, folder: string): 
  * differ only in case are the same folder.
  */
 function countDirect(counts: ReadonlyArray<ReplayFolderCount>, folder: string): number {
-  const key = folderKey(folder)
+  const key = folderPathKey(folder)
   let total = 0
   for (const { folder: countFolder, count } of counts) {
-    if (folderKey(countFolder) === key) {
+    if (folderPathKey(countFolder) === key) {
       total += count
     }
   }
@@ -171,7 +120,7 @@ function childFolders(
   counts: ReadonlyArray<ReplayFolderCount>,
   folder: string,
 ): ReplayLibraryFolder[] {
-  const key = folderKey(folder)
+  const key = folderPathKey(folder)
   const prefixLength = key.length + SEPARATOR.length
   const children = new Map<string, ReplayLibraryFolder>()
   for (const { folder: countFolder, count } of counts) {
@@ -187,7 +136,7 @@ function childFolders(
     if (existing) {
       existing.replayCount += count
     } else {
-      children.set(childKey, { path: childPath, name: lastSegment(childPath), replayCount: count })
+      children.set(childKey, { path: childPath, name: folderName(childPath), replayCount: count })
     }
   }
 
@@ -236,7 +185,7 @@ export function listReplayFolders(
   watchedFolders: ReadonlyArray<string>,
   parent?: string,
 ): ReplayLibraryFolderListing {
-  const roots = distinctRoots(watchedFolders)
+  const roots = distinctFolders(watchedFolders)
 
   const root = parent !== undefined ? findRoot(parent, roots) : undefined
   if (parent !== undefined && root !== undefined) {
@@ -257,7 +206,7 @@ export function listReplayFolders(
   for (const watched of roots) {
     const replayCount = countInside(counts, watched)
     if (replayCount > 0) {
-      folders.push({ path: watched, name: rootName(watched, roots), replayCount })
+      folders.push({ path: watched, name: folderNameAmong(watched, roots), replayCount })
     }
   }
   return { folder: undefined, folders, directReplayCount: 0 }

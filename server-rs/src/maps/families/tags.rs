@@ -543,8 +543,8 @@ pub async fn set_tags(
 }
 
 /// Checks that `actor`, who is staff if `staff`, may make `requested` the tags of `family_id` by
-/// publishing its only file, and returns the source they'd set them as. Must be called under the
-/// families lock, before publishing changes anything.
+/// publishing its first listed file, and returns the source they'd set them as. Must be called
+/// under the families lock, before publishing changes anything.
 pub(crate) async fn check_at_publish(
     tx: &mut Transaction<'_, Postgres>,
     family_id: Uuid,
@@ -570,8 +570,9 @@ pub(crate) async fn check_at_publish(
     Ok(source)
 }
 
-/// Makes `requested` the tags of `family_id` on behalf of `actor` publishing its only file, editing
-/// as `source` (from [`check_at_publish`]). A set equal to the map's current tags changes nothing.
+/// Makes `requested` the tags of `family_id` on behalf of `actor` publishing its first listed file,
+/// editing as `source` (from [`check_at_publish`]). A set equal to the map's current tags changes
+/// nothing.
 pub(crate) async fn apply_at_publish(
     tx: &mut Transaction<'_, Postgres>,
     family_id: Uuid,

@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { TextButton } from '../material/button'
+import { EllipsizedText } from '../material/ellipsized-text'
 import { styledWithAttrs } from '../styles/styled-with-attrs'
 import { bodyMedium, labelLarge, singleLine, titleSmall } from '../styles/typography'
 
@@ -115,9 +116,8 @@ const RowText = styled.div`
   flex-direction: column;
 `
 
-const RowName = styled.div`
+const RowName = styled(EllipsizedText)`
   ${titleSmall};
-  ${singleLine};
 `
 
 const RowCount = styled.div`
@@ -142,7 +142,7 @@ export function FolderRows({
         <Row key={folder.path} type='button' onClick={() => onOpen(folder.path)}>
           <RowIcon />
           <RowText>
-            <RowName title={folder.name}>{folder.name}</RowName>
+            <RowName text={folder.name} />
             <RowCount>{countLabel(folder.count)}</RowCount>
           </RowText>
         </Row>

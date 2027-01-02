@@ -1,8 +1,13 @@
 import { useState } from 'react'
 import styled from 'styled-components'
 import { makeSbMapId, MapInfoJson } from '../../../common/maps'
+import { DEFAULT_PERMISSIONS } from '../../../common/users/permissions'
+import { SelfUserJson } from '../../../common/users/sb-user'
+import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
+import { ReduxAction } from '../../action-types'
 import { makeFragmentData } from '../../gql'
 import { MapKind, MapPublishBlockedReason } from '../../gql/graphql'
+import { IsolatedReduxProvider } from '../../lobbies/devonly/isolated-redux'
 import { ScenarioPicker } from '../../lobbies/devonly/scenario-picker'
 import { titleMedium } from '../../styles/typography'
 import { MapFileImage_FileFragment } from '../map-image'
@@ -18,7 +23,10 @@ import { BigGameHunters, FightingSpirit } from './maps-for-testing'
 type ScenarioId =
   | 'blocked'
   | 'alreadyListed'
+  | 'othersVersion'
   | 'existingMap'
+  | 'ownExistingMap'
+  | 'unlistedExistingMap'
   | 'noSuggestion'
   | 'oneSuggestion'
   | 'oneLongName'
@@ -33,7 +41,10 @@ type ScenarioId =
 const SCENARIOS: ReadonlyArray<{ id: ScenarioId; label: string }> = [
   { id: 'blocked', label: 'Blocked' },
   { id: 'alreadyListed', label: 'Already listed' },
+  { id: 'othersVersion', label: "Someone else's version" },
   { id: 'existingMap', label: 'Existing map' },
+  { id: 'ownExistingMap', label: 'Existing map is theirs' },
+  { id: 'unlistedExistingMap', label: 'Existing map is unpublished' },
   { id: 'noSuggestion', label: 'No suggestion' },
   { id: 'oneSuggestion', label: 'One suggestion' },
   { id: 'oneLongName', label: 'One suggestion, long name' },
@@ -45,6 +56,11 @@ const SCENARIOS: ReadonlyArray<{ id: ScenarioId; label: string }> = [
   { id: 'ownedSuggestion', label: 'Suggested map is theirs' },
   { id: 'error', label: 'Publish failed' },
 ]
+
+/** An id well above the ones a development database hands out. */
+const VIEWER = makeSbUserId(90040)
+
+const EXISTING_MAP = { id: 'family-1', name: 'Fighting Spirit 1.3', listed: true }
 
 const FILE_ID = makeSbMapId('f00d0000-0000-4000-8000-000000000001')
 
@@ -141,7 +157,12 @@ function preview({
 }: {
   blockedReason?: MapPublishBlockedReason | null
   needsReview?: boolean
-  existingMap?: { id: string; name: string } | null
+  existingMap?: {
+    id: string
+    name: string
+    listed: boolean
+    owner: { id: SbUserId } | null
+  } | null
   suggestions?: Array<ReturnType<typeof suggestion>>
 }) {
   return makeFragmentData(
@@ -149,7 +170,7 @@ function preview({
       id: 'preview',
       blockedReason,
       needsReview,
-      canClaim: !blockedReason && !needsReview && !existingMap,
+      canClaim: !blockedReason && !needsReview && !existingMap?.listed,
       existingMap,
       suggestions,
     },
@@ -160,7 +181,10 @@ function preview({
 const PREVIEWS: Record<ScenarioId, ReturnType<typeof preview>> = {
   blocked: preview({ blockedReason: MapPublishBlockedReason.EmailUnverified }),
   alreadyListed: preview({ blockedReason: MapPublishBlockedReason.AlreadyListed }),
-  existingMap: preview({ existingMap: { id: 'family-1', name: 'Fighting Spirit 1.3' } }),
+  othersVersion: preview({ blockedReason: MapPublishBlockedReason.OthersVersion }),
+  existingMap: preview({ existingMap: { ...EXISTING_MAP, owner: null } }),
+  ownExistingMap: preview({ existingMap: { ...EXISTING_MAP, owner: { id: VIEWER } } }),
+  unlistedExistingMap: preview({ existingMap: { ...EXISTING_MAP, listed: false, owner: null } }),
   noSuggestion: preview({}),
   oneSuggestion: preview({ suggestions: [FIGHTING_SPIRIT] }),
   oneLongName: preview({ suggestions: [LONG_NAME] }),
@@ -194,6 +218,28 @@ function ownedMapsFor(scenarioId: ScenarioId) {
     default:
       return []
   }
+}
+
+function seedActions(): ReduxAction[] {
+  const user: SelfUserJson = {
+    id: VIEWER,
+    name: 'devPublisher',
+    created: 0,
+    loginName: 'devPublisher',
+    email: 'devpublisher@example.com',
+    emailVerified: true,
+    acceptedPrivacyVersion: 0,
+    acceptedTermsVersion: 0,
+    acceptedUsePolicyVersion: 0,
+    acceptedRulesVersion: 0,
+    nameChangeTokens: 0,
+  }
+  return [
+    {
+      type: '@auth/loadCurrentSession',
+      payload: { user, permissions: DEFAULT_PERMISSIONS, jwt: '' },
+    },
+  ]
 }
 
 const Container = styled.div`
@@ -233,20 +279,22 @@ export function MapPublishTest() {
         <ScenarioPicker scenarios={SCENARIOS} active={scenarioId} onChange={setScenarioId} />
       </Controls>
       <DialogArea>
-        <PublishDialogContents
-          key={scenarioId}
-          preview={PREVIEWS[scenarioId]}
-          file={FILE}
-          ownedMaps={ownedMapsFor(scenarioId)}
-          tagList={DEV_TAG_LIST}
-          sending={false}
-          errorMessage={
-            scenarioId === 'error' ? 'That map is no longer suggested for this file.' : undefined
-          }
-          onPublish={noop}
-          onCancel={noop}
-          close={noop}
-        />
+        <IsolatedReduxProvider seedActions={seedActions()}>
+          <PublishDialogContents
+            key={scenarioId}
+            preview={PREVIEWS[scenarioId]}
+            file={FILE}
+            ownedMaps={ownedMapsFor(scenarioId)}
+            tagList={DEV_TAG_LIST}
+            sending={false}
+            errorMessage={
+              scenarioId === 'error' ? 'That map is no longer suggested for this file.' : undefined
+            }
+            onPublish={noop}
+            onCancel={noop}
+            close={noop}
+          />
+        </IsolatedReduxProvider>
       </DialogArea>
     </Container>
   )

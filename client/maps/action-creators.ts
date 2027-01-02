@@ -8,6 +8,7 @@ import {
   GetBatchMapInfoResponse,
   MapServiceErrorCode,
   MAX_MAP_FILE_SIZE_BYTES,
+  RemoveFromMyMapsResponse,
   SbMapId,
   UpdateMapResponse,
   UpdateMapServerRequest,
@@ -18,6 +19,7 @@ import { makeSbUserId } from '../../common/users/sb-user-id'
 import { openDialog } from '../dialogs/action-creators'
 import {
   DialogType,
+  LocalMapPreviewFile,
   MapFamilyActionKind,
   MapFeatureDialogData,
   MapFeatureRemoveDialogData,
@@ -35,28 +37,42 @@ import { fetchJson } from '../network/fetch'
 import { isFetchError } from '../network/fetch-errors'
 import { makeServerRsUrl } from '../network/server-url'
 import { UploadedMap } from './actions'
-import { ClientSideUploadError, uploadFile } from './upload'
+import { ClientSideUploadError, LocalMapFileMissingError, uploadFile } from './upload'
 
 export function fetchBatchMapInfo(mapIds: ReadonlyArray<SbMapId>, signal?: AbortSignal) {
   const params = mapIds.map(m => urlPath`m=${m}`).join('&')
   return fetchJson<GetBatchMapInfoResponse>(apiUrl`maps/batch-info` + '?' + params, { signal })
 }
 
+export interface UploadMapOptions {
+  /**
+   * The hash of an earlier save of the same file. The uploaded map joins that save's map as an
+   * unlisted version, if it can (see the `mapForNewSave` query).
+   */
+  earlierSave?: string
+  /** Whether the map is put in the current user's own maps. Defaults to true. */
+  addToLibrary?: boolean
+  /** Called with the fraction of the file sent so far. */
+  onProgress?: (fraction: number) => void
+}
+
 /**
- * Uploads a map file to the current user's own maps, returning the uploaded map along with the
- * info needed to display it. Upload progress is reported to `onProgress`.
+ * Uploads a map file, to the current user's own maps unless `addToLibrary` is false, returning the
+ * uploaded map along with the info needed to display it.
  */
 async function uploadMap(
   file: File,
-  onProgress?: (fraction: number) => void,
+  { earlierSave, addToLibrary = true, onProgress }: UploadMapOptions,
 ): Promise<UploadedMap> {
   const url = makeServerRsUrl(urlPath`/maps`)
-  const { mapId } = await uploadFile<UploadMapResponse>(
-    file,
-    url,
-    MAX_MAP_FILE_SIZE_BYTES,
+  const { mapId } = await uploadFile<UploadMapResponse>(file, url, {
+    maxFileSize: MAX_MAP_FILE_SIZE_BYTES,
+    fields: {
+      ...(earlierSave ? { earlierSave } : {}),
+      ...(addToLibrary ? {} : { addToLibrary: 'false' }),
+    },
     onProgress,
-  )
+  })
   return loadUploadedMap(mapId)
 }
 
@@ -72,6 +88,9 @@ async function loadUploadedMap(mapId: SbMapId): Promise<UploadedMap> {
 
 /** Returns a message explaining why uploading a map failed with `err`, for showing the user. */
 export function mapUploadErrorMessage(err: unknown): string {
+  if (err instanceof LocalMapFileMissingError) {
+    return i18n.t('maps.local.fileMissing', 'This map file was moved or deleted.')
+  }
   if (err instanceof ClientSideUploadError || (isFetchError(err) && err.code)) {
     if (err.code === FilesErrorCode.MaxFileSizeExceeded) {
       return i18n.t('maps.local.mapFileSizeErrorMessage', {
@@ -95,17 +114,16 @@ export function mapUploadErrorMessage(err: unknown): string {
 }
 
 /**
- * Uploads a map file the user picked or dropped to their own maps, reporting the fraction of it
- * sent so far to `onProgress`. Callers show failures themselves, with
+ * Uploads a map file to the current user's own maps. Callers show failures themselves, with
  * {@link mapUploadErrorMessage}.
  */
 export function uploadMapFile(
   file: File,
   spec: RequestHandlingSpec<UploadedMap>,
-  onProgress?: (fraction: number) => void,
+  options: UploadMapOptions = {},
 ): ThunkAction {
   return abortableThunk(spec, async dispatch => {
-    const result = await uploadMap(file, onProgress)
+    const result = await uploadMap(file, options)
     dispatch({ type: '@maps/uploadMap', payload: result })
     return result
   })
@@ -126,17 +144,25 @@ export function loadMapAddedToLibrary(
   })
 }
 
-/** Removes a map from the current user's own maps. The map itself stays available to others. */
-export function removeFromMyMaps(mapId: SbMapId, spec: RequestHandlingSpec<void>): ThunkAction {
+/**
+ * Removes a map file from the current user's own maps, or with `allVersions`, every file of the map
+ * it's in. The files themselves stay available to others.
+ */
+export function removeFromMyMaps(
+  mapId: SbMapId,
+  { allVersions }: { allVersions: boolean },
+  spec: RequestHandlingSpec<void>,
+): ThunkAction {
   return abortableThunk(spec, async dispatch => {
-    await fetchJson<void>(apiUrl`maps/${mapId}`, {
+    const params = new URLSearchParams({ allVersions: String(allVersions) })
+    const result = await fetchJson<RemoveFromMyMapsResponse>(apiUrl`maps/${mapId}` + '?' + params, {
       method: 'DELETE',
       signal: spec.signal,
     })
 
     dispatch({
       type: '@maps/removeFromMyMaps',
-      payload: mapId,
+      payload: result,
     })
   })
 }
@@ -345,6 +371,11 @@ export function openMapPreviewDialog(mapId: SbMapId) {
   return openDialog({ type: DialogType.MapPreview, initData: { mapId } })
 }
 
+/** Opens a preview of a map file on this PC, which the server doesn't need to have. */
+export function openLocalMapPreviewDialog(file: LocalMapPreviewFile) {
+  return openDialog({ type: DialogType.LocalMapPreview, initData: { file } })
+}
+
 /** Opens the dialog that confirms a staff change to a map's files, spelling out its effects. */
 export function openMapFamilyActionDialog(initData: {
   action: MapFamilyActionKind
@@ -483,7 +514,11 @@ export function openMapOwnerEditDialog(initData: { familyId: string }) {
 }
 
 /** Opens the dialog that adds a file to a map the current user owns. */
-export function openMapOwnerAddFileDialog(initData: { familyId: string; mapName: string }) {
+export function openMapOwnerAddFileDialog(initData: {
+  familyId: string
+  mapName: string
+  isMaker: boolean
+}) {
   return openDialog({ type: DialogType.MapOwnerAddFile, initData })
 }
 

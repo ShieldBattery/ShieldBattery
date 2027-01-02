@@ -1,8 +1,15 @@
 import { TFunction } from 'i18next'
 import { describe, expect, test } from 'vitest'
 import { makeSbUserId } from '../../common/users/sb-user-id'
-import { MapPublishAnswerKind, MapPublishBlockedReason } from '../gql/graphql'
-import { AddFileFacts, addFileUnavailableText, joinedMessage, planAddFile } from './map-add-file'
+import { MapPublishBlockedReason } from '../gql/graphql'
+import {
+  AddFileFacts,
+  AddFileRole,
+  AddFileUnavailableReason,
+  addFileUnavailableText,
+  planAddFile,
+  publishedInMapMessage,
+} from './map-add-file'
 import { fileChangeErrorText, publishErrorText } from './map-publish'
 
 /** Returns each string's default text with its `{{placeholders}}` filled in. */
@@ -18,11 +25,12 @@ const TARGET = 'target-family'
 function file({
   family,
   ...overrides
-}: Partial<Omit<AddFileFacts, 'family'>> & { family?: Partial<AddFileFacts['family']> } = {}) {
+}: Partial<Omit<AddFileFacts, 'family'>> & {
+  family?: Partial<AddFileFacts['family']>
+} = {}): AddFileFacts {
   return {
-    name: 'Eclipse 1.3',
     listed: false,
-    staffDelisted: false,
+    isOwnVersion: true,
     ...overrides,
     family: {
       id: 'own-family',
@@ -35,162 +43,103 @@ function file({
   }
 }
 
+const ROLES: ReadonlyArray<AddFileRole> = ['staff', 'maker', 'uploader']
+const MOVE = { kind: 'move' }
+
+function unavailable(reason: AddFileUnavailableReason, mapName = 'Eclipse 1.3') {
+  return { kind: 'unavailable', reason, mapName }
+}
+
 describe('maps/map-add-file/planAddFile', () => {
-  test('moves in a listed file the viewer published that is alone in its map', () => {
-    expect(planAddFile(file({ listed: true, publisherId: VIEWER }), TARGET, VIEWER)).toEqual({
-      kind: 'link',
-    })
+  test.each(ROLES)('moves in an unlisted file the viewer uploaded, as %s', role => {
+    expect(planAddFile(file(), TARGET, VIEWER, role)).toEqual(MOVE)
   })
 
-  test('publishes an unlisted file into the map', () => {
-    expect(planAddFile(file(), TARGET, VIEWER)).toEqual({
-      kind: 'publish',
-      answer: MapPublishAnswerKind.Join,
-    })
-  })
-
-  test('lists an unlisted file that is already in the map where it is', () => {
-    expect(planAddFile(file({ family: { id: TARGET, fileCount: 3 } }), TARGET, VIEWER)).toEqual({
-      kind: 'publish',
-      answer: MapPublishAnswerKind.Keep,
-    })
-  })
-
-  test('knows a listed file of the map is already there', () => {
+  test.each(ROLES)('knows a file of the map is already there, listed or not, as %s', role => {
+    const family = { id: TARGET, fileCount: 3 }
+    expect(planAddFile(file({ family }), TARGET, VIEWER, role)).toEqual({ kind: 'alreadyHere' })
     expect(
       planAddFile(
-        file({ listed: true, publisherId: SOMEONE_ELSE, family: { id: TARGET } }),
+        file({ listed: true, publisherId: SOMEONE_ELSE, isOwnVersion: false, family }),
         TARGET,
         VIEWER,
+        role,
       ),
     ).toEqual({ kind: 'alreadyHere' })
   })
 
-  test("won't take a listed file someone else published, or one sharing its map", () => {
-    const listedElsewhere = {
-      kind: 'unavailable',
-      reason: 'listedElsewhere',
-      mapName: 'Eclipse 1.3',
-    }
-    expect(planAddFile(file({ listed: true, publisherId: SOMEONE_ELSE }), TARGET, VIEWER)).toEqual(
-      listedElsewhere,
-    )
-    expect(
-      planAddFile(
-        file({ listed: true, publisherId: VIEWER, family: { fileCount: 2 } }),
-        TARGET,
-        VIEWER,
-      ),
-    ).toEqual(listedElsewhere)
+  test('takes an unlisted file someone else uploaded only from the maker and staff', () => {
+    const theirs = file({ isOwnVersion: false })
+    expect(planAddFile(theirs, TARGET, VIEWER, 'staff')).toEqual(MOVE)
+    expect(planAddFile(theirs, TARGET, VIEWER, 'maker')).toEqual(MOVE)
+    expect(planAddFile(theirs, TARGET, VIEWER, 'uploader')).toEqual(unavailable('uploadedByOther'))
   })
 
-  test("won't merge away a map with another maker or a credit", () => {
-    const protectedMap = { kind: 'unavailable', reason: 'protected', mapName: 'Eclipse 1.3' }
-    expect(planAddFile(file({ family: { ownerId: SOMEONE_ELSE } }), TARGET, VIEWER)).toEqual(
-      protectedMap,
-    )
-    expect(planAddFile(file({ family: { credited: true } }), TARGET, VIEWER)).toEqual(protectedMap)
-    expect(
-      planAddFile(
-        file({ listed: true, publisherId: VIEWER, family: { credited: true } }),
-        TARGET,
-        VIEWER,
-      ),
-    ).toEqual(protectedMap)
-  })
-
-  test("takes a file from a map the viewer makes, which they're free to merge away", () => {
-    expect(planAddFile(file({ family: { ownerId: VIEWER } }), TARGET, VIEWER)).toEqual({
-      kind: 'publish',
-      answer: MapPublishAnswerKind.Join,
-    })
-  })
-
-  test("won't publish a file staff delisted, one without a name, or one sharing a listed map", () => {
-    expect(planAddFile(file({ staffDelisted: true }), TARGET, VIEWER)).toMatchObject({
-      reason: 'staffDelisted',
-    })
-    expect(planAddFile(file({ name: '\u0003 ' }), TARGET, VIEWER)).toMatchObject({
-      reason: 'noName',
-    })
-    expect(
-      planAddFile(
-        file({ family: { fileCount: 2, listed: true, name: 'Eclipse' } }),
-        TARGET,
-        VIEWER,
-      ),
-    ).toEqual({ kind: 'unavailable', reason: 'inOtherMap', mapName: 'Eclipse' })
-  })
-
-  test("publishes a file out of a map it shares while none of that map's files is listed", () => {
-    const join = { kind: 'publish', answer: MapPublishAnswerKind.Join }
-    expect(planAddFile(file({ family: { fileCount: 2 } }), TARGET, VIEWER)).toEqual(join)
-    // Its map stays, so the file moving out merges nothing away
-    expect(
-      planAddFile(file({ family: { fileCount: 2, ownerId: SOMEONE_ELSE } }), TARGET, VIEWER),
-    ).toEqual(join)
-    expect(planAddFile(file({ family: { fileCount: 2, credited: true } }), TARGET, VIEWER)).toEqual(
-      join,
+  test('takes a listed file the viewer published that is alone in its map', () => {
+    const published = file({ listed: true, publisherId: VIEWER })
+    expect(planAddFile(published, TARGET, VIEWER, 'staff')).toEqual(MOVE)
+    expect(planAddFile(published, TARGET, VIEWER, 'maker')).toEqual(MOVE)
+    expect(planAddFile(published, TARGET, VIEWER, 'uploader')).toEqual(
+      unavailable('listedElsewhere'),
     )
   })
 
-  describe('for staff', () => {
-    const join = { kind: 'publish', answer: MapPublishAnswerKind.Join }
-
-    test('publishes a file out of any map, whatever its maker, credit or other files', () => {
-      for (const family of [
-        { ownerId: SOMEONE_ELSE },
-        { credited: true },
-        { fileCount: 2, listed: true },
-        { fileCount: 2, listed: true, ownerId: SOMEONE_ELSE },
-      ]) {
-        expect(planAddFile(file({ family }), TARGET, VIEWER, true)).toEqual(join)
-      }
-    })
-
-    test('publishes a file staff delisted, but not one without a name', () => {
-      expect(planAddFile(file({ staffDelisted: true }), TARGET, VIEWER, true)).toEqual(join)
-      expect(planAddFile(file({ name: '\u0003 ' }), TARGET, VIEWER, true)).toMatchObject({
-        reason: 'noName',
-      })
-    })
-
-    test('moves in a listed file they published from a map with another maker or a credit', () => {
-      for (const family of [{ ownerId: SOMEONE_ELSE }, { credited: true }]) {
-        expect(
-          planAddFile(file({ listed: true, publisherId: VIEWER, family }), TARGET, VIEWER, true),
-        ).toEqual({ kind: 'link' })
-      }
-    })
-
-    test('leaves listed files of other maps to the Files card', () => {
-      const listedElsewhere = {
-        kind: 'unavailable',
-        reason: 'listedElsewhere',
-        mapName: 'Eclipse 1.3',
-      }
+  test.each(ROLES)(
+    "won't take a listed file someone else published, or one sharing its map, as %s",
+    role => {
       expect(
-        planAddFile(file({ listed: true, publisherId: SOMEONE_ELSE }), TARGET, VIEWER, true),
-      ).toEqual(listedElsewhere)
+        planAddFile(file({ listed: true, publisherId: SOMEONE_ELSE }), TARGET, VIEWER, role),
+      ).toEqual(unavailable('listedElsewhere'))
       expect(
         planAddFile(
           file({ listed: true, publisherId: VIEWER, family: { fileCount: 2 } }),
           TARGET,
           VIEWER,
-          true,
+          role,
         ),
-      ).toEqual(listedElsewhere)
-    })
+      ).toEqual(unavailable('listedElsewhere'))
+    },
+  )
 
-    test('knows files already in the map', () => {
-      expect(
-        planAddFile(file({ listed: true, family: { id: TARGET } }), TARGET, VIEWER, true),
-      ).toEqual({ kind: 'alreadyHere' })
-      expect(
-        planAddFile(file({ family: { id: TARGET, fileCount: 2 } }), TARGET, VIEWER, true),
-      ).toEqual({ kind: 'publish', answer: MapPublishAnswerKind.Keep })
-    })
+  test('merges away a map with another maker or a credit only for staff', () => {
+    for (const family of [{ ownerId: SOMEONE_ELSE }, { credited: true }]) {
+      for (const facts of [{ family }, { family, listed: true, publisherId: VIEWER }]) {
+        expect(planAddFile(file(facts), TARGET, VIEWER, 'staff')).toEqual(MOVE)
+        expect(planAddFile(file(facts), TARGET, VIEWER, 'maker')).toEqual(unavailable('protected'))
+      }
+      expect(planAddFile(file({ family }), TARGET, VIEWER, 'uploader')).toEqual(
+        unavailable('protected'),
+      )
+    }
   })
+
+  test("takes a file from a map the viewer makes, which they're free to merge away", () => {
+    expect(planAddFile(file({ family: { ownerId: VIEWER } }), TARGET, VIEWER, 'maker')).toEqual(
+      MOVE,
+    )
+  })
+
+  test('takes an unlisted version out of a map with listed ones only for staff', () => {
+    const shared = file({ family: { fileCount: 2, listed: true, name: 'Eclipse' } })
+    expect(planAddFile(shared, TARGET, VIEWER, 'staff')).toEqual(MOVE)
+    expect(planAddFile(shared, TARGET, VIEWER, 'maker')).toEqual(
+      unavailable('inOtherMap', 'Eclipse'),
+    )
+    expect(planAddFile(shared, TARGET, VIEWER, 'uploader')).toEqual(
+      unavailable('inOtherMap', 'Eclipse'),
+    )
+  })
+
+  test.each(ROLES)(
+    "takes a file out of a map it shares while none of that map's files is listed, as %s",
+    role => {
+      expect(planAddFile(file({ family: { fileCount: 2 } }), TARGET, VIEWER, role)).toEqual(MOVE)
+      // Its map stays, so the file moving out merges nothing away
+      expect(
+        planAddFile(file({ family: { fileCount: 2, credited: true } }), TARGET, VIEWER, role),
+      ).toEqual(MOVE)
+    },
+  )
 })
 
 describe('maps/map-add-file/addFileUnavailableText', () => {
@@ -207,24 +156,15 @@ describe('maps/map-add-file/addFileUnavailableText', () => {
   })
 })
 
-describe('maps/map-add-file/joinedMessage', () => {
+describe('maps/map-add-file/publishedInMapMessage', () => {
   test('says whether the file became the recommended one', () => {
-    expect(joinedMessage({ mapName: 'Eclipse', recommended: 'made' }, t)).toBe(
-      'Added to Eclipse as the recommended version',
-    )
-    expect(joinedMessage({ mapName: 'Eclipse', recommended: 'failed' }, t)).toBe(
-      "Added to Eclipse, but couldn't set it as recommended",
-    )
-    expect(joinedMessage({ mapName: 'Eclipse', recommended: 'skipped' }, t)).toBe(
-      'Added to Eclipse',
-    )
-  })
-
-  test('says a published file was published', () => {
-    expect(joinedMessage({ mapName: 'Eclipse', recommended: 'made', published: true }, t)).toBe(
+    expect(publishedInMapMessage({ mapName: 'Eclipse', recommended: 'made' }, t)).toBe(
       'Published as the recommended version of Eclipse',
     )
-    expect(joinedMessage({ mapName: 'Eclipse', recommended: 'skipped', published: true }, t)).toBe(
+    expect(publishedInMapMessage({ mapName: 'Eclipse', recommended: 'failed' }, t)).toBe(
+      "Published as a version of Eclipse, but couldn't set it as recommended",
+    )
+    expect(publishedInMapMessage({ mapName: 'Eclipse', recommended: 'skipped' }, t)).toBe(
       'Published as a version of Eclipse',
     )
   })
@@ -234,6 +174,12 @@ describe('maps/map-publish/publishErrorText', () => {
   test('explains the codes the server sends', () => {
     expect(publishErrorText(MapPublishBlockedReason.RateLimited, t)).toBe(
       "You've published a lot of maps today. Try again tomorrow.",
+    )
+    expect(publishErrorText(MapPublishBlockedReason.OthersVersion, t)).toBe(
+      "Only the person who made this map's versions can publish them.",
+    )
+    expect(publishErrorText('MAP_HAS_OWNER', t)).toBe(
+      "Only this map's maker can add versions to it.",
     )
     expect(publishErrorText('PROTECTED_MAP', t)).toBe(
       "This map has a maker, so it can't be merged into another map.",

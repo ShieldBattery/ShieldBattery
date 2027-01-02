@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { ALL_GAME_TYPES, GameType } from '../games/game-type'
-import { carriedOverGameSubType, gameTypeForMap } from './map-game-type'
+import { carriedOverGameSubType, gameSetupForMap, gameTypeForMap } from './map-game-type'
 
 describe('common/lobbies/map-game-type', () => {
   test('a UMS map takes Use Map Settings from any game type', () => {
@@ -59,5 +59,50 @@ describe('common/lobbies/map-game-type', () => {
         slots: 8,
       }),
     ).toBe(0)
+  })
+
+  test('a newer save of a map keeps the game type picked for it', () => {
+    const map = { kind: 'melee' as const, mapData: { slots: 4 } }
+    const setup = { gameType: GameType.UseMapSettings, gameSubType: 0, prevMap: map, map }
+
+    expect(gameSetupForMap({ ...setup, isNewSave: true }).gameType).toBe(GameType.UseMapSettings)
+    expect(gameSetupForMap({ ...setup, isNewSave: false }).gameType).toBe(GameType.Melee)
+  })
+
+  test('a newer save that turned a map into the other kind changes the game type', () => {
+    const melee = { kind: 'melee' as const, mapData: { slots: 4 } }
+    const ums = { kind: 'ums' as const, mapData: { slots: 4 } }
+
+    expect(
+      gameSetupForMap({
+        gameType: GameType.Melee,
+        gameSubType: 0,
+        prevMap: melee,
+        map: ums,
+        isNewSave: true,
+      }).gameType,
+    ).toBe(GameType.UseMapSettings)
+    expect(
+      gameSetupForMap({
+        gameType: GameType.UseMapSettings,
+        gameSubType: 0,
+        prevMap: ums,
+        map: melee,
+        isNewSave: true,
+        regularGameType: GameType.FreeForAll,
+      }).gameType,
+    ).toBe(GameType.FreeForAll)
+  })
+
+  test('the teams are refit when a newer save has fewer slots', () => {
+    expect(
+      gameSetupForMap({
+        gameType: GameType.TopVsBottom,
+        gameSubType: 4,
+        prevMap: { kind: 'melee', mapData: { slots: 8 } },
+        map: { kind: 'melee', mapData: { slots: 4 } },
+        isNewSave: true,
+      }),
+    ).toEqual({ gameType: GameType.TopVsBottom, gameSubType: 2 })
   })
 })

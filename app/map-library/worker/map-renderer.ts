@@ -48,11 +48,19 @@ function getStorage(): CascStorage {
   return storage
 }
 
+/** Thrown when the file to render couldn't be read, or isn't the one that was asked for anymore. */
+class FileUnavailableError extends Error {}
+
 /** Reads the file at `filePath`, failing if it no longer hashes to `hash`. */
 function readMapFile(filePath: string, hash: string): Buffer {
-  const bytes = readFileSync(filePath)
+  let bytes: Buffer
+  try {
+    bytes = readFileSync(filePath)
+  } catch (err) {
+    throw new FileUnavailableError(getErrorStack(err) ?? String(err))
+  }
   if (hashMapBytes(filePath, bytes) !== hash) {
-    throw new Error('the file changed since it was indexed')
+    throw new FileUnavailableError('the file changed since it was indexed')
   }
   return bytes
 }
@@ -168,7 +176,11 @@ parentPort!.on('message', (request: RenderRequest) => {
       'bgra' in response ? [response.bgra.buffer as ArrayBuffer] : [],
     )
   } catch (err) {
-    const response: RenderResponse = { id: request.id, error: getErrorStack(err) ?? String(err) }
+    const response: RenderResponse = {
+      id: request.id,
+      error: getErrorStack(err) ?? String(err),
+      fileUnavailable: err instanceof FileUnavailableError,
+    }
     parentPort!.postMessage(response)
   }
 })

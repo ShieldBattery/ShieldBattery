@@ -441,6 +441,12 @@ export interface LocalSettings extends ShieldBatteryAppSettings {
    */
   replayLibraryFolders?: ReadonlyArray<string>
 
+  /**
+   * Absolute paths of the folders the user added to the maps on this PC, besides StarCraft's own map
+   * folders.
+   */
+  mapLibraryFolders?: ReadonlyArray<string>
+
   // Dev-only settings. These are stripped from non-dev clients when read, so they can only ever
   // be turned on by running a dev client.
   visualizeNetworkStalls?: boolean

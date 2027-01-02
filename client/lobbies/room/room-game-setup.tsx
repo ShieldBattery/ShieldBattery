@@ -11,6 +11,7 @@ import {
 } from '../../../common/lobbies/lobby-network'
 import { SbMapId } from '../../../common/maps'
 import { openSimpleDialog } from '../../dialogs/action-creators'
+import { isServerMap, useMapChoiceInfo } from '../../maps/map-choice'
 import { MapPickerMode } from '../../maps/map-picker'
 import { FilledButton, TextButton } from '../../material/button'
 import { TextField } from '../../material/text-field'
@@ -54,7 +55,7 @@ export function RoomGameSetup({ onClose }: { onClose: () => void }) {
     starcraftCompatibleReplays: lobby.starcraftCompatibleReplays,
     lockedAlliances: lobby.lockedAlliances,
     allowObservers: hasObservers(lobby),
-    mapId: lobby.map!.id,
+    map: lobby.map!.id,
   }))
   const [initialName] = useState(lobby.name)
   const [name, setName] = useState(initialName)
@@ -62,12 +63,10 @@ export function RoomGameSetup({ onClose }: { onClose: () => void }) {
   const [visibility, setVisibility] = useState<LobbyVisibility>(initialVisibility)
   const [setup, setSetup] = useState<ReadonlyDeep<GameSetupModel>>(initialModel)
   const [initialQueue] = useState(() => lobby.mapQueue.map(map => map.id))
-  const { queue, setQueue, queueIds, canQueueMore, addMap, addMaps } =
+  const { queue, setQueue, queuedMaps, canQueueMore, addMap, addMaps } =
     useMapQueueEditor(initialQueue)
 
-  const selectedMapInfo = useAppSelector(s =>
-    setup.mapId ? s.maps.byId.get(setup.mapId) : undefined,
-  )
+  const selectedMapInfo = useMapChoiceInfo(setup.map)
 
   const formRef = useRef<GameSetupFormHandle>(null)
   const picker = useMapPickerState()
@@ -96,8 +95,8 @@ export function RoomGameSetup({ onClose }: { onClose: () => void }) {
       onMapPicked={pick}
       onMapsQueued={addMaps}
       gameType={setup.gameType}
-      selectedMapId={setup.mapId}
-      queuedMapIds={queueIds}
+      selectedMap={setup.map}
+      queuedMaps={queuedMaps}
       canQueueMore={canQueueMore}
       summary={summary}
       footerActions={
@@ -153,8 +152,9 @@ export function RoomGameSetup({ onClose }: { onClose: () => void }) {
           if (visibility !== initialVisibility) {
             settings.visibility = visibility
           }
-          if (model.mapId !== initialModel.mapId) {
-            settings.map = model.mapId
+          // Files on this PC are uploaded to pick them here, so the server has whatever is picked
+          if (model.map && isServerMap(model.map) && model.map !== initialModel.map) {
+            settings.map = model.map
           }
           if (model.gameType !== initialModel.gameType) {
             settings.gameType = model.gameType
@@ -175,10 +175,10 @@ export function RoomGameSetup({ onClose }: { onClose: () => void }) {
             settings.allowObservers = model.allowObservers
           }
           if (
-            queueIds.length !== initialQueue.length ||
-            queueIds.some((id, i) => id !== initialQueue[i])
+            queuedMaps.length !== initialQueue.length ||
+            queuedMaps.some((id, i) => id !== initialQueue[i])
           ) {
-            settings.mapQueue = queueIds
+            settings.mapQueue = queuedMaps
           }
 
           // A rename, visibility change, or new map queue touches nothing about the game being set

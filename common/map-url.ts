@@ -34,7 +34,7 @@ export enum MapCatalogTab {
   /** The collections the viewer can browse (see {@link MAP_COLLECTIONS_SEGMENT}). */
   Collections = 'collections',
   Yours = 'yours',
-  /** The map files in the user's StarCraft map folders (desktop app only). */
+  /** The map files in the user's map folders (desktop app only). */
   Local = 'local',
 }
 
@@ -44,6 +44,20 @@ export const ALL_MAP_CATALOG_TABS: ReadonlyArray<MapCatalogTab> = Object.values(
 export function urlForMapCatalog(tab: MapCatalogTab, search?: string): string {
   const base = tab === MapCatalogTab.Discover ? '/maps' : urlPath`/maps/${tab}`
   return search ? `${base}?${search}` : base
+}
+
+/**
+ * The path segment after `/maps/local` for the page of a single map file on this PC (desktop app
+ * only), which the `path` query param names.
+ */
+export const MAP_LOCAL_FILE_SEGMENT = 'file'
+
+/** The query param of a local map file's page that holds the file's absolute path. */
+export const MAP_LOCAL_FILE_PATH_PARAM = 'path'
+
+/** Returns the URL of the page of the map file at `filePath` on this PC. */
+export function urlForLocalMapFile(filePath: string): string {
+  return urlPath`/maps/${MapCatalogTab.Local}/${MAP_LOCAL_FILE_SEGMENT}?${MAP_LOCAL_FILE_PATH_PARAM}=${filePath}`
 }
 
 /**

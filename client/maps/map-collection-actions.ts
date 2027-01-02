@@ -11,10 +11,11 @@ import { redirectToLogin, useSelfUser } from '../auth/auth-utils'
 import { graphql } from '../gql'
 import { push } from '../navigation/routing'
 import { fetchJson } from '../network/fetch'
-import { makeServerRsUrl, makeServerUrl } from '../network/server-url'
+import { makeServerRsUrl } from '../network/server-url'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import { buildCollectionArchive, CollectionTooLargeError } from './collection-archive'
 import { CollectionChange, collectionErrorText } from './map-collection-text'
+import { useCopyMapLink } from './map-link'
 import { errorCode } from './map-owner-actions'
 
 /** Selects what a collection's views show about its title, description and visibility. */
@@ -135,17 +136,8 @@ export function useLastSettledData<Data>(result: UseQueryState<Data, any>): Data
 
 /** Returns a function that copies the link to a collection's page, saying how that went. */
 export function useCopyCollectionLink(): (id: MapCollectionId, title?: string) => void {
-  const { t } = useTranslation()
-  const snackbarController = useSnackbarController()
-  return (id, title) => {
-    const url = new URL(makeServerUrl(urlForMapCollection(id, title)), location.origin).toString()
-    navigator.clipboard
-      .writeText(url)
-      .then(() => snackbarController.showSnackbar(t('maps.page.linkCopied', 'Link copied')))
-      .catch(() =>
-        snackbarController.showSnackbar(t('maps.page.linkCopyError', "Couldn't copy link")),
-      )
-  }
+  const copyLink = useCopyMapLink()
+  return (id, title) => copyLink(urlForMapCollection(id, title))
 }
 
 /**

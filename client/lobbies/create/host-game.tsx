@@ -1,5 +1,5 @@
 import { TFunction } from 'i18next'
-import { debounce } from 'lodash-es'
+import { debounce, uniq } from 'lodash-es'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
@@ -10,18 +10,29 @@ import { GameType, gameTypeToLabel, isTeamType } from '../../../common/games/gam
 import { LobbyVisibility, MAX_MAP_QUEUE, NUM_RECENT_MAPS } from '../../../common/lobbies'
 import { UpdateLobbyPreferencesRequest } from '../../../common/lobbies/lobby-network'
 import { gameTypeForMap } from '../../../common/lobbies/map-game-type'
+import { LocalMapFileDetails, localMapName } from '../../../common/map-library'
 import { makeMapCollectionId, makeSbMapId, MapCollectionId, SbMapId } from '../../../common/maps'
 import { useSelfUser } from '../../auth/auth-utils'
 import { openDialog, openSimpleDialog } from '../../dialogs/action-creators'
 import { DialogType } from '../../dialogs/dialog-type'
 import { graphql } from '../../gql'
-import { getMapInfo } from '../../maps/action-creators'
+import { getMapInfo, mapUploadErrorMessage } from '../../maps/action-creators'
+import { canReadLocalMapPath } from '../../maps/local-map-paths'
+import {
+  chooseLocalMap,
+  followLocalMapFiles,
+  readPlayableMapFile,
+  useUploadLocalMap,
+} from '../../maps/local-maps'
+import { isServerMap, MapChoice, useMapChoiceInfo } from '../../maps/map-choice'
 import { MapPickerMode } from '../../maps/map-picker'
+import { uploadStatusText } from '../../maps/map-uploads'
 import { FilledButton } from '../../material/button'
 import { TextField } from '../../material/text-field'
 import { useLocationSearchParam } from '../../navigation/router-hooks'
 import DotsIndicator, { LoadingDotsArea } from '../../progress/dots'
 import { useAppDispatch, useAppSelector } from '../../redux-hooks'
+import { useSnackbarController } from '../../snackbars/snackbar-overlay'
 import {
   createLobby,
   CreateLobbyParams,
@@ -40,6 +51,14 @@ import {
   SectionHeader,
 } from './game-setup-form'
 import { formatGameSetupSummary, GameSetupPage, useMapPickerState } from './game-setup-page'
+import {
+  MapChoiceUploadError,
+  MapChoiceUploadProgress,
+  ServerMapSetup,
+  toUploadedSetup,
+  uploadedMapId,
+  uploadMapChoices,
+} from './upload-map-choices'
 import { VisibilityPicker } from './visibility-picker'
 
 const LoadingContainer = styled.div`
@@ -71,9 +90,16 @@ function updateRecentMaps(selectedId: SbMapId, recentMaps: ReadonlyArray<SbMapId
 const PRESELECTED_MAP_PARAM = 'map'
 /**
  * The search param naming a collection whose first map is preselected in the form, with the maps
- * after it queued. Ignored when {@link PRESELECTED_MAP_PARAM} is set.
+ * after it queued. Ignored when {@link PRESELECTED_MAP_PARAM} or {@link PRESELECTED_FILE_PARAM} is
+ * set.
  */
 const PRESELECTED_COLLECTION_PARAM = 'collection'
+
+/**
+ * The search param naming a map file on this PC, by its path, that's preselected in the form. Ignored
+ * when {@link PRESELECTED_MAP_PARAM} is set.
+ */
+const PRESELECTED_FILE_PARAM = 'file'
 
 const HostGameCollectionMapsQuery = graphql(/* GraphQL */ `
   query HostGameCollectionMaps($id: UUID!, $first: Int!) {
@@ -159,11 +185,58 @@ function useCollectionSeed(collectionId: MapCollectionId | undefined): SbMapId[]
   return seed && seed.collectionId === collectionId ? seed.mapIds : undefined
 }
 
+/** What the map file a lobby is being created from turned out to be. */
+interface FileSeed {
+  path: string
+  /** Undefined when the file can't be played. */
+  map?: MapChoice
+}
+
+/**
+ * Reads the map file at `path` that a lobby is being created from, saying why if it can't be played.
+ * Undefined until it's read, and when there's no path.
+ */
+function useFileSeed(path: string | undefined): FileSeed | undefined {
+  const client = useClient()
+  const selfUserId = useSelfUser()?.id
+  const snackbarController = useSnackbarController()
+  const [seed, setSeed] = useState<FileSeed>()
+  const showError = useEffectEvent((err: unknown) => {
+    snackbarController.showSnackbar(mapUploadErrorMessage(err))
+  })
+
+  useEffect(() => {
+    if (!path) {
+      return undefined
+    }
+
+    let cancelled = false
+    chooseLocalMap(client, path, selfUserId)
+      .then(map => {
+        if (!cancelled) {
+          setSeed({ path, map })
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setSeed({ path })
+          showError(err)
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [client, path, selfUserId])
+
+  return seed && seed.path === path ? seed : undefined
+}
+
 /**
  * The "Host a game" surface: a form built on the shared `GameSetupForm` core, prefilled from the
  * user's saved lobby preferences. A valid map ID in the `map` search param takes precedence over
- * the saved map selection. Without one, a valid collection ID in the `collection` search param
- * preselects the collection's first map and queues the maps after it.
+ * the saved map selection, as does the path of a map file on this PC in the `file` one. Without
+ * either, a valid collection ID in the `collection` search param preselects the collection's first
+ * map and queues the maps after it.
  */
 export function HostGame(props: HostGameProps) {
   const dispatch = useAppDispatch()
@@ -171,15 +244,20 @@ export function HostGame(props: HostGameProps) {
   const isRequesting = useAppSelector(s => s.lobbyPreferences.isRequesting)
 
   const [mapParam] = useLocationSearchParam(PRESELECTED_MAP_PARAM)
+  const [fileParam] = useLocationSearchParam(PRESELECTED_FILE_PARAM)
   const [collectionParam] = useLocationSearchParam(PRESELECTED_COLLECTION_PARAM)
   const paramMapId = UUID_PATTERN.test(mapParam) ? makeSbMapId(mapParam.toLowerCase()) : undefined
+  const filePath = !paramMapId && canReadLocalMapPath(fileParam) ? fileParam : undefined
+  const fileSeed = useFileSeed(filePath)
+  const preselectedFile = fileSeed?.map && !isServerMap(fileSeed.map) ? fileSeed.map : undefined
+  const fileMapId = fileSeed?.map && isServerMap(fileSeed.map) ? fileSeed.map : undefined
   const collectionId =
-    !paramMapId && UUID_PATTERN.test(collectionParam)
+    !paramMapId && !filePath && UUID_PATTERN.test(collectionParam)
       ? makeMapCollectionId(collectionParam.toLowerCase())
       : undefined
   const collectionMapIds = useCollectionSeed(collectionId)
   const collectionSplit = splitMapAndQueue(collectionMapIds ?? [])
-  const preselectedMapId = paramMapId ?? collectionSplit.mapId
+  const preselectedMapId = paramMapId ?? fileMapId ?? collectionSplit.mapId
   const preselectedMapLoaded = useAppSelector(s =>
     preselectedMapId ? s.maps.byId.has(preselectedMapId) : true,
   )
@@ -212,6 +290,7 @@ export function HostGame(props: HostGameProps) {
   if (
     isRequesting ||
     !hasLoaded ||
+    (filePath && !fileSeed) ||
     (collectionId && !collectionMapIds) ||
     (preselectedMapId && !preselectedMapLoaded && settledMapId !== preselectedMapId)
   ) {
@@ -225,20 +304,21 @@ export function HostGame(props: HostGameProps) {
   return (
     <HostGameContent
       {...props}
-      preselectedMapId={preselectedMapLoaded ? preselectedMapId : undefined}
+      preselectedMap={preselectedFile ?? (preselectedMapLoaded ? preselectedMapId : undefined)}
       initialQueue={collectionSplit.queue}
     />
   )
 }
 
 function HostGameContent({
-  preselectedMapId,
+  preselectedMap,
   initialQueue,
   onNavigateToList,
   createLobbyOverride,
   savePreferencesOverride,
 }: HostGameProps & {
-  preselectedMapId?: SbMapId
+  /** The map the form starts with, whose info is in the store if it's one the server has. */
+  preselectedMap?: MapChoice
   /** The maps the queue starts with. Only read when this mounts. */
   initialQueue: ReadonlyArray<SbMapId>
 }) {
@@ -263,10 +343,7 @@ function HostGameContent({
   const prefsAllowObservers = useAppSelector(s => s.lobbyPreferences.allowObservers)
   const prefsSelectedMap = useAppSelector(s => s.lobbyPreferences.selectedMap)
   const prefsRecentMaps = useAppSelector(s => s.lobbyPreferences.recentMaps)
-  // The preselected map is only passed in once its info is in the store
-  const preselectedMapKind = useAppSelector(s =>
-    preselectedMapId ? s.maps.byId.get(preselectedMapId)?.kind : undefined,
-  )
+  const preselectedMapKind = useMapChoiceInfo(preselectedMap)?.kind
 
   // Captured once when this mounts (which only happens once preferences have loaded): the form's
   // starting point. Later preference changes -- including this component's own autosaves as the
@@ -283,12 +360,13 @@ function HostGameContent({
     lockedAlliances: prefsLockedAlliances ?? false,
     visibility: prefsVisibility ?? ('listed' as LobbyVisibility),
     allowObservers: prefsAllowObservers ?? true,
-    selectedMap: preselectedMapId ?? prefsSelectedMap ?? undefined,
+    selectedMap: preselectedMap ?? prefsSelectedMap ?? undefined,
     // A preselected map is promoted into the recents like a picked one, which also keeps the
     // invariant that any selected map is among the saved recent maps.
-    recentMaps: preselectedMapId
-      ? updateRecentMaps(preselectedMapId, prefsRecentMaps)
-      : prefsRecentMaps,
+    recentMaps:
+      preselectedMap && isServerMap(preselectedMap)
+        ? updateRecentMaps(preselectedMap, prefsRecentMaps)
+        : prefsRecentMaps,
   }))
 
   const [isCreating, setIsCreating] = useState(false)
@@ -302,7 +380,7 @@ function HostGameContent({
   // Mirrors whatever `GameSetupForm` currently holds, so a name/visibility edit's autosave (which
   // doesn't go through the form at all) still saves the setup fields alongside them.
   const [setup, setSetup] = useState<ReadonlyDeep<GameSetupModel>>({
-    mapId: initial.selectedMap,
+    map: initial.selectedMap,
     gameType: initial.gameType,
     gameSubType: initial.gameSubType,
     useLegacyLimits: initial.useLegacyLimits,
@@ -311,9 +389,23 @@ function HostGameContent({
     allowObservers: initial.allowObservers,
   })
 
-  const selectedMapInfo = useAppSelector(s =>
-    setup.mapId ? s.maps.byId.get(setup.mapId) : undefined,
+  // The map and game type to save in the preferences. Those only take maps the server has, so while a
+  // file on this PC is selected, this stays the setup from before it was.
+  const [savedSetup, setSavedSetup] = useState<Partial<ServerMapSetup>>(() =>
+    initial.selectedMap && !isServerMap(initial.selectedMap)
+      ? {
+          map: prefsSelectedMap ?? undefined,
+          gameType: prefsGameType ?? GameType.Melee,
+          gameSubType: prefsGameSubType,
+        }
+      : {
+          map: initial.selectedMap,
+          gameType: initial.gameType,
+          gameSubType: initial.gameSubType,
+        },
   )
+
+  const selectedMapInfo = useMapChoiceInfo(setup.map)
 
   const savePreferences = (prefs: ReadonlyDeep<UpdateLobbyPreferencesRequest>) => {
     if (savePreferencesOverride) {
@@ -330,10 +422,10 @@ function HostGameContent({
   const saveNow = useEffectEvent(() => {
     savePreferences({
       name,
-      selectedMap: setup.mapId,
+      selectedMap: savedSetup.map,
       recentMaps,
-      gameType: setup.gameType,
-      gameSubType: setup.gameSubType,
+      gameType: savedSetup.gameType,
+      gameSubType: savedSetup.gameSubType,
       useLegacyLimits: setup.useLegacyLimits,
       starcraftCompatibleReplays: setup.starcraftCompatibleReplays,
       lockedAlliances: setup.lockedAlliances,
@@ -359,52 +451,163 @@ function HostGameContent({
 
   const formRef = useRef<GameSetupFormHandle>(null)
   const picker = useMapPickerState()
-  const { queue, setQueue, queueIds, canQueueMore, addMap, addMaps } =
-    useMapQueueEditor(initialQueue)
+  const { queue, setQueue, queuedMaps, canQueueMore, addMap, addMaps } =
+    useMapQueueEditor<MapChoice>(initialQueue)
 
   // Maps added to the queue keep the picker open, so several can be added in one go
-  const pick = (mapId: SbMapId) => {
+  const pick = (map: MapChoice) => {
     if (picker.mode === MapPickerMode.Queue) {
-      addMap(mapId)
+      addMap(map)
     } else {
-      setRecentMaps(maps => updateRecentMaps(mapId, maps))
-      formRef.current?.setMap(mapId)
+      if (isServerMap(map)) {
+        setRecentMaps(maps => updateRecentMaps(map, maps))
+      }
+      formRef.current?.setMap(map)
       picker.close()
     }
   }
 
-  const showErrorDialog = () => {
+  // Shows new saves of the chosen files on this PC. One that can't be read anymore stays as it was:
+  // creating the lobby says what's wrong with it, if that's still the case by then.
+  const localPathsKey = JSON.stringify(
+    uniq(
+      [...(setup.map ? [setup.map] : []), ...queuedMaps].flatMap(map =>
+        isServerMap(map) ? [] : [map.path],
+      ),
+    ),
+  )
+  const showNewSave = useEffectEvent((file: LocalMapFileDetails) => {
+    formRef.current?.updateLocalMap(file)
+    setQueue(q =>
+      q.map(entry =>
+        !isServerMap(entry.map) && entry.map.path === file.path ? { ...entry, map: file } : entry,
+      ),
+    )
+  })
+  useEffect(
+    () =>
+      followLocalMapFiles(JSON.parse(localPathsKey) as string[], path => {
+        readPlayableMapFile(path)
+          .then(file => showNewSave(file))
+          .catch(() => {})
+      }),
+    [localPathsKey],
+  )
+
+  const uploadLocalMap = useUploadLocalMap()
+  const [uploadProgress, setUploadProgress] = useState<MapChoiceUploadProgress>()
+  // Leaving the page during the uploads means the lobby isn't created
+  const uploadAbortRef = useRef<AbortController>(undefined)
+  useEffect(() => {
+    return () => uploadAbortRef.current?.abort()
+  }, [])
+
+  const onCreateError = (message?: string) => {
+    setIsCreating(false)
     dispatch(
       openSimpleDialog(
         t('lobbies.createLobby.errorDialogTitle', 'Error creating lobby'),
-        t(
-          'lobbies.createLobby.errorGeneric',
-          'Something went wrong while creating the lobby. Please try again.',
-        ),
+        message ??
+          t(
+            'lobbies.createLobby.errorGeneric',
+            'Something went wrong while creating the lobby. Please try again.',
+          ),
       ),
     )
   }
 
+  /** Uploads the chosen maps that are files on this PC, then creates the lobby. */
+  const uploadAndCreateLobby = (
+    params: Omit<CreateLobbyParams, 'map' | 'gameType' | 'gameSubType' | 'mapQueue'>,
+    model: ReadonlyDeep<GameSetupModel> & { map: MapChoice },
+  ) => {
+    setIsCreating(true)
+    const { signal } = (uploadAbortRef.current = new AbortController())
+    uploadMapChoices([model.map, ...queuedMaps], {
+      upload: uploadLocalMap,
+      onProgress: setUploadProgress,
+      signal,
+    })
+      .finally(() => setUploadProgress(undefined))
+      .then(uploaded => {
+        const uploadedSetup = toUploadedSetup(model, uploaded)
+        if (!isServerMap(model.map)) {
+          saveSubmitted(uploadedSetup, model)
+        }
+        const { map, gameType, gameSubType } = uploadedSetup
+        doCreateLobby({
+          ...params,
+          map,
+          gameType,
+          gameSubType: isTeamType(gameType) ? gameSubType : undefined,
+          mapQueue: queuedMaps.length
+            ? queuedMaps.map(queued => uploadedMapId(queued, uploaded))
+            : undefined,
+        })
+      })
+      .catch((err: unknown) => {
+        if (signal.aborted) {
+          return
+        }
+        onCreateError(
+          err instanceof MapChoiceUploadError
+            ? t('lobbies.createLobby.errorMapUpload', {
+                defaultValue: '{{fileName}}: {{reason}}',
+                fileName: err.fileName,
+                reason: mapUploadErrorMessage(err.cause),
+              })
+            : undefined,
+        )
+      })
+  }
+
   const doCreateLobby = (params: CreateLobbyParams) => {
     if (createLobbyOverride) {
+      setIsCreating(false)
       createLobbyOverride(params)
       return
     }
 
-    setIsCreating(true)
     dispatch(
       createLobby(params, {
         onSuccess: result => navigateToLobby(result.id, params.name),
-        onError: () => {
-          setIsCreating(false)
-          showErrorDialog()
-        },
+        onError: () => onCreateError(),
       }),
     )
   }
 
+  /** Saves the setup a lobby is created with, in place of any save that's still pending. */
+  const saveSubmitted = (
+    submitted: ServerMapSetup,
+    options: Pick<
+      GameSetupModel,
+      'useLegacyLimits' | 'starcraftCompatibleReplays' | 'lockedAlliances' | 'allowObservers'
+    >,
+  ) => {
+    debouncedSaveRef.current?.cancel()
+
+    const newRecentMaps = updateRecentMaps(submitted.map, recentMaps)
+    setSavedSetup(submitted)
+    setRecentMaps(newRecentMaps)
+    savePreferences({
+      // The preferences record what the user actually typed (possibly nothing), so a
+      // left-empty name stays a ghost placeholder on the next visit instead of
+      // materializing the auto-generated name into the field.
+      name,
+      selectedMap: submitted.map,
+      recentMaps: newRecentMaps,
+      gameType: submitted.gameType,
+      gameSubType: submitted.gameSubType,
+      useLegacyLimits: options.useLegacyLimits,
+      starcraftCompatibleReplays: options.starcraftCompatibleReplays,
+      lockedAlliances: options.lockedAlliances,
+      visibility,
+      allowObservers: options.allowObservers,
+    })
+  }
+
   const setupModel: GameSetupModel = {
-    mapId: initial.selectedMap,
+    map: initial.selectedMap,
     gameType: initial.gameType,
     gameSubType: initial.gameSubType,
     useLegacyLimits: initial.useLegacyLimits,
@@ -430,7 +633,16 @@ function HostGameContent({
     }
   }
 
-  const summary = formatGameSetupSummary(t, { visibility, setup, mapInfo: selectedMapInfo })
+  // One upload says all there is to say on the button, but with several it starts over for each
+  const summary =
+    uploadProgress && uploadProgress.total > 1
+      ? t('lobbies.hostGame.uploadingMap', {
+          defaultValue: 'Uploading {{name}} ({{number}} of {{total}})',
+          name: localMapName(uploadProgress.file),
+          number: uploadProgress.number,
+          total: uploadProgress.total,
+        })
+      : formatGameSetupSummary(t, { visibility, setup, mapInfo: selectedMapInfo })
 
   return (
     <GameSetupPage
@@ -438,15 +650,21 @@ function HostGameContent({
       onBack={onNavigateToList}
       picker={picker}
       onMapPicked={pick}
+      onLocalFilePicked={IS_ELECTRON ? pick : undefined}
       onMapsQueued={addMaps}
       gameType={setup.gameType}
-      selectedMapId={setup.mapId}
-      queuedMapIds={queueIds}
+      selectedMap={setup.map}
+      queuedMaps={queuedMaps}
       canQueueMore={canQueueMore}
+      disabled={isCreating}
       summary={summary}
       footerActions={
         <FilledButton
-          label={t('lobbies.createLobby.title', 'Create lobby')}
+          label={
+            uploadProgress
+              ? uploadStatusText(uploadProgress.fraction, t)
+              : t('lobbies.createLobby.title', 'Create lobby')
+          }
           iconStart={isCreating ? <DotsIndicator /> : undefined}
           disabled={isCreating}
           onClick={() => formRef.current?.submit()}
@@ -496,6 +714,7 @@ function HostGameContent({
         mapQueueSection={
           <MapQueueSection
             queue={queue}
+            disabled={isCreating}
             onChange={setQueue}
             onAddMap={() => picker.open(MapPickerMode.Queue, setup.gameType)}
           />
@@ -503,56 +722,48 @@ function HostGameContent({
         onChangeMap={() => picker.open(MapPickerMode.Map, setup.gameType)}
         onValidatedChange={model => {
           setSetup(model)
+          if (!model.map || isServerMap(model.map)) {
+            const { map, gameType, gameSubType } = model
+            setSavedSetup({ map, gameType, gameSubType })
+          }
           debouncedSaveRef.current?.()
         }}
         onSubmit={model => {
+          const { map } = model
+          if (!map) {
+            return
+          }
           const finalName = name.trim() ? name.trim() : placeholderName
 
-          const params: CreateLobbyParams = {
+          const params = {
             name: finalName,
-            map: model.mapId!,
-            gameType: model.gameType,
-            gameSubType: isTeamType(model.gameType) ? model.gameSubType : undefined,
             useLegacyLimits: model.useLegacyLimits,
             starcraftCompatibleReplays: model.starcraftCompatibleReplays,
             lockedAlliances: model.lockedAlliances,
             allowObservers: model.allowObservers,
             visibility,
-            mapQueue: queueIds.length ? queueIds : undefined,
             leaveCurrentLobby: inCurrentLobby,
           }
+          const onConfirm = () => uploadAndCreateLobby(params, { ...model, map })
 
           // Trading the current lobby for a new one is worth confirming before it happens;
-          // the dialog performs no request of its own, so `doCreateLobby` runs unchanged once
+          // the dialog performs no request of its own, so nothing is uploaded or created unless
           // it's confirmed.
           if (inCurrentLobby) {
             dispatch(
               openDialog({
                 type: DialogType.LobbyLeaveAndCreate,
-                initData: { onConfirm: () => doCreateLobby(params) },
+                initData: { onConfirm },
               }),
             )
           } else {
-            doCreateLobby(params)
+            onConfirm()
           }
 
-          debouncedSaveRef.current?.cancel()
-
-          savePreferences({
-            // The preferences record what the user actually typed (possibly nothing), so a
-            // left-empty name stays a ghost placeholder on the next visit instead of
-            // materializing the auto-generated name into the field.
-            name,
-            selectedMap: model.mapId,
-            recentMaps: updateRecentMaps(model.mapId!, recentMaps),
-            gameType: model.gameType,
-            gameSubType: model.gameSubType,
-            useLegacyLimits: model.useLegacyLimits,
-            starcraftCompatibleReplays: model.starcraftCompatibleReplays,
-            lockedAlliances: model.lockedAlliances,
-            visibility,
-            allowObservers: model.allowObservers,
-          })
+          if (isServerMap(map)) {
+            const { gameType, gameSubType } = model
+            saveSubmitted({ map, gameType, gameSubType }, model)
+          }
         }}
       />
     </GameSetupPage>

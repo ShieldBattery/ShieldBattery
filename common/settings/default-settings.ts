@@ -68,6 +68,7 @@ export const DEFAULT_LOCAL_SETTINGS: ReadonlyDeep<
   battleNetPath: undefined,
   keepReplaysAlongsideGames: false,
   replayLibraryFolders: undefined,
+  mapLibraryFolders: undefined,
 }
 
 export const DEFAULT_SCR_SETTINGS: ReadonlyDeep<Omit<ScrSettings, 'version'>> = {

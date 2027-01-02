@@ -40,6 +40,15 @@ export function useCollectionHostAction(): (collectionId: MapCollectionId) => vo
 }
 
 /**
+ * Returns a function that opens the Create lobby screen with the map file at `path` on this PC
+ * selected. It's only uploaded once the lobby is created.
+ */
+export function useLocalMapHostAction(): (path: string) => void {
+  const openCreateLobby = useOpenCreateLobby()
+  return path => openCreateLobby(urlPath`/play/lobbies/create?file=${path}`)
+}
+
+/**
  * Returns how a map file gets played from a map's page: hosting a lobby with it, or, while the
  * viewer is hosting a lobby in the app, switching that lobby to it. `isLobbyHost` says which.
  */

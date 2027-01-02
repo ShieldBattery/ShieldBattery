@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT m.family_id, m.id as \"id: SbMapId\", m.uploaded_by as \"uploaded_by: SbUserId\",\n                a.chk_hash as \"chk_hash?\"\n            FROM maps m\n            LEFT JOIN map_analysis a ON a.map_id = m.id\n            WHERE m.family_id = ANY($1)\n            ORDER BY m.first_seen_at, m.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "family_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "maps",
+            "name": "family_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "id: SbMapId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "maps",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "uploaded_by: SbUserId",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "maps",
+            "name": "uploaded_by"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "chk_hash?",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "map_analysis",
+            "name": "chk_hash"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "fc3164da4c7d8f66fa936abe303595c922ff779e0abea8c3eb14f47e82d777b2"
+}

@@ -6,7 +6,7 @@ import { ConditionalKeys, ReadonlyDeep } from 'type-fest'
 import swallowNonBuiltins from '../../common/async/swallow-non-builtins'
 import { getErrorStack } from '../../common/errors'
 import logger from '../logging/logger'
-import { useImmerState } from '../react/state-hooks'
+import { useImmerState, useStableCallback } from '../react/state-hooks'
 
 export interface FormHook<ModelType extends Record<string, any>> {
   /**
@@ -468,14 +468,28 @@ export class FormCallbackRegistry<ModelType extends Record<string, any>> {
 
 export function useFormCallbacks<ModelType extends Record<string, any>>(
   form: React.RefObject<FormCallbackRegistry<ModelType>>,
-  formCallbacks: Partial<FormCallbacks<ModelType>>,
+  { onSubmit, onChange, onValidatedChange }: Partial<FormCallbacks<ModelType>>,
 ) {
+  // The registered functions stay the same for as long as the form is mounted. Swapping them whenever
+  // the callbacks change would leave a moment without any while the effects of that render run, which
+  // is also when a form changed by the same render reports it.
+  const handleSubmit = useStableCallback((model: ReadonlyDeep<ModelType>) => onSubmit?.(model))
+  const handleChange = useStableCallback((model: ReadonlyDeep<ModelType>) => onChange?.(model))
+  const handleValidatedChange = useStableCallback((model: ReadonlyDeep<ModelType>) =>
+    onValidatedChange?.(model),
+  )
+
   useEffect(() => {
     const _form = form.current
-
-    _form.registerListeners(formCallbacks)
-    return () => {
-      _form.unregisterListeners(formCallbacks)
+    const callbacks = {
+      onSubmit: handleSubmit,
+      onChange: handleChange,
+      onValidatedChange: handleValidatedChange,
     }
-  }, [form, formCallbacks])
+
+    _form.registerListeners(callbacks)
+    return () => {
+      _form.unregisterListeners(callbacks)
+    }
+  }, [form, handleSubmit, handleChange, handleValidatedChange])
 }

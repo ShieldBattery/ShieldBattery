@@ -4,6 +4,7 @@ import {
   MAP_COLLECTIONS_SEGMENT,
   MAP_COMPARE_SEGMENT,
   MAP_FAVORITES_SEGMENT,
+  MAP_LOCAL_FILE_PATH_PARAM,
   MapCatalogTab,
   mapCollectionIdFromSegment,
   MapCompareView,
@@ -12,6 +13,7 @@ import {
   mapPageFromUrl,
   MapPageSubPage,
   mapSlug,
+  urlForLocalMapFile,
   urlForMap,
   urlForMapCatalog,
   urlForMapCollection,
@@ -163,6 +165,14 @@ describe('common/map-url', () => {
     expect(urlForMapCatalog(MapCatalogTab.Discover)).toBe('/maps')
     expect(urlForMapCatalog(MapCatalogTab.Discover, 'lens=ums')).toBe('/maps?lens=ums')
     expect(ALL_MAP_CATALOG_TABS[0]).toBe(MapCatalogTab.Discover)
+  })
+
+  test('urlForLocalMapFile keeps any path intact in a query param', () => {
+    const filePath = 'C:\\Maps & more\\50% #1\\(2)투혼+.scx'
+    const url = new URL(urlForLocalMapFile(filePath), 'https://example.org')
+    expect(url.pathname).toBe('/maps/local/file')
+    expect(url.searchParams.get(MAP_LOCAL_FILE_PATH_PARAM)).toBe(filePath)
+    expect(mapPageFromUrl(url)).toBeUndefined()
   })
 })
 

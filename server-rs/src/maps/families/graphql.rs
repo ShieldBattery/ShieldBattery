@@ -32,9 +32,11 @@ use crate::maps::families::edit::{
 use crate::maps::families::history::{self, MapFamilyHistory};
 use crate::maps::families::owners::MapOwnerKind;
 use crate::maps::families::owners_graphql::{notify_file_move, notify_ownership_removed};
+use crate::maps::families::publish::is_publishing_restricted;
 use crate::maps::families::tags_graphql::{
     MapTag, can_edit_tags, family_tags, viewer_locked_tag_ids,
 };
+use crate::maps::families::uploads::{FamilyUploads, FamilyUploadsLoader};
 use crate::maps::families::{resolve_family_id, resolve_map_page_id, resolve_map_page_ids};
 use crate::maps::features_graphql::family_featured_weeks;
 use crate::maps::search::MapSearchRepo;
@@ -224,21 +226,41 @@ async fn load_family_files(ctx: &Context<'_>, id: Uuid) -> Result<Arc<Vec<Family
         .unwrap_or_default())
 }
 
-/// Which of `ids` (unlisted files) are in the viewer's library.
-async fn in_viewer_library(
+async fn load_family_uploads(ctx: &Context<'_>, id: Uuid) -> Result<Arc<FamilyUploads>> {
+    Ok(ctx
+        .data::<DataLoader<FamilyUploadsLoader>>()?
+        .load_one(id)
+        .await?
+        .unwrap_or_default())
+}
+
+/// Which of `ids` (unlisted files of the family) the viewer can see for having them: their own
+/// versions, whether or not they keep them in their library, and any file in their library.
+async fn viewer_unlisted_files(
     ctx: &Context<'_>,
     viewer: &CurrentUser,
-    ids: impl Iterator<Item = SbMapId>,
+    family_id: Uuid,
+    ids: Vec<SbMapId>,
 ) -> Result<HashSet<SbMapId>> {
+    if ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let mut visible: HashSet<SbMapId> = load_family_uploads(ctx, family_id)
+        .await?
+        .versions_of(viewer.id)
+        .filter(|id| ids.contains(id))
+        .collect();
     let flags = ctx
         .data::<DataLoader<ViewerMapFlagsLoader>>()?
-        .load_many(ids.map(|id| (viewer.id, id)))
+        .load_many(ids.into_iter().map(|id| (viewer.id, id)))
         .await?;
-    Ok(flags
-        .into_iter()
-        .filter(|(_, flags)| flags.in_library)
-        .map(|((_, id), _)| id)
-        .collect())
+    visible.extend(
+        flags
+            .into_iter()
+            .filter(|(_, flags)| flags.in_library)
+            .map(|((_, id), _)| id),
+    );
+    Ok(visible)
 }
 
 pub struct MapFamily(pub MapFamilyRow);
@@ -261,9 +283,9 @@ impl MapFamily {
         self.0.listed
     }
 
-    /// The file players get when they pick this map: the picked default while it's eligible,
-    /// otherwise the most played (listed files before unlisted ones), then the newest. A listed
-    /// map's current file is always listed.
+    /// The file players get when they pick this map: the picked default while it's listed,
+    /// otherwise the most played listed file, then the newest. When none of the map's files is
+    /// listed, it's the newest one.
     async fn current(&self, ctx: &Context<'_>) -> Result<SbMap> {
         load_sb_map(ctx, self.0.current_map_id).await
     }
@@ -304,8 +326,8 @@ impl MapFamily {
     }
 
     /// The file staff or the map's owner picked as its default, even while it isn't eligible (it's
-    /// unlisted while another file is listed). Null when the default is derived, or when the viewer
-    /// can't see the picked file (see `files`).
+    /// unlisted). Null when the default is derived, or when the viewer can't see the picked file (see
+    /// `files`).
     async fn default_map(&self, ctx: &Context<'_>) -> Result<Option<SbMap>> {
         let Some(id) = self.0.default_map_id else {
             return Ok(None);
@@ -317,7 +339,7 @@ impl MapFamily {
         let Some(viewer) = ctx.data::<Option<CurrentUser>>()? else {
             return Ok(None);
         };
-        Ok(in_viewer_library(ctx, viewer, [id].into_iter())
+        Ok(viewer_unlisted_files(ctx, viewer, self.0.id, vec![id])
             .await?
             .contains(&id)
             .then_some(map))
@@ -336,19 +358,22 @@ impl MapFamily {
 
     /// The map's files that the viewer can see, the current file first, then the most played, then
     /// the newest. Users who can manage maps see every file; everyone else sees the listed files,
-    /// the current file, and the unlisted files in their own library.
+    /// the current file, the versions they were the first to upload, and the unlisted files in their
+    /// own library.
     async fn files(&self, ctx: &Context<'_>) -> Result<Vec<SbMap>> {
         let files = load_family_files(ctx, self.0.id).await?;
         let staff = is_staff(ctx).await;
         let own: HashSet<SbMapId> = match ctx.data::<Option<CurrentUser>>()? {
             Some(viewer) if !staff => {
-                in_viewer_library(
+                viewer_unlisted_files(
                     ctx,
                     viewer,
+                    self.0.id,
                     files
                         .iter()
                         .filter(|f| !f.listed && f.id != self.0.current_map_id)
-                        .map(|f| f.id),
+                        .map(|f| f.id)
+                        .collect(),
                 )
                 .await?
             }
@@ -368,6 +393,42 @@ impl MapFamily {
             .load_many(ordered.iter().copied())
             .await?;
         Ok(ordered.iter().filter_map(|id| maps.remove(id)).collect())
+    }
+
+    /// Whether the viewer can add files to the map (see `mapFileLink`): they can manage maps, or
+    /// they aren't restricted from publishing and are its owner or, while nobody owns it, uploaded
+    /// one of its versions.
+    async fn can_add_files(&self, ctx: &Context<'_>) -> Result<bool> {
+        let Some(viewer) = ctx.data::<Option<CurrentUser>>()? else {
+            return Ok(false);
+        };
+        if is_staff(ctx).await {
+            return Ok(true);
+        }
+        let adds = match self.0.owner_id {
+            Some(owner) => owner == viewer.id,
+            None => load_family_uploads(ctx, self.0.id)
+                .await?
+                .has_version_of(viewer.id),
+        };
+        if !adds {
+            return Ok(false);
+        }
+        let mut conn = ctx.data::<MapSearchRepo>()?.db().acquire().await?;
+        Ok(!is_publishing_restricted(&mut conn, viewer.id).await?)
+    }
+
+    /// The ids of the map's files that the viewer was the first to upload. A copy of a version that
+    /// someone else uploaded earlier isn't included: it's in the map for having the same scenario.
+    /// Empty when logged out.
+    async fn viewer_version_ids(&self, ctx: &Context<'_>) -> Result<Vec<SbMapId>> {
+        let Some(viewer) = ctx.data::<Option<CurrentUser>>()? else {
+            return Ok(Vec::new());
+        };
+        Ok(load_family_uploads(ctx, self.0.id)
+            .await?
+            .versions_of(viewer.id)
+            .collect())
     }
 
     /// The staff collections, then the public players' collections, holding this map (or one of
@@ -971,9 +1032,9 @@ impl MapFamiliesMutation {
         load_family(ctx, into_family_id).await
     }
 
-    /// Makes a file its map's default, the file players get. Only a listed file can be the default
-    /// of a map with listed files. Returns the file's map. Only available to the map's owner (while
-    /// they aren't restricted from publishing) and users who can manage maps.
+    /// Makes a listed file its map's default, the file players get. Returns the file's map. Only
+    /// available to the map's owner (while they aren't restricted from publishing) and users who can
+    /// manage maps.
     async fn map_family_set_default(
         &self,
         ctx: &Context<'_>,

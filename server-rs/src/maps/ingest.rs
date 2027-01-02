@@ -20,6 +20,7 @@ use crate::configuration::Settings;
 use crate::file_store::{FileStore, WriteOptions};
 use crate::maps::catalog::resolve_map_id;
 use crate::maps::families::join_identical_files_now;
+use crate::maps::families::saves::join_earlier_save;
 use crate::maps::parse::{
     AnalysisTables, FINGERPRINT_VERSION, MAP_PARSER_VERSION, MapAnalysis, MapExtension,
     MapParseError, ParsedMap, ParsedMapFile, is_mojibake_of, map_file_hash, parse_map,
@@ -239,12 +240,15 @@ impl MapIngester {
         .await
     }
 
-    /// Stores an uploaded map and adds it to the uploader's library. A file that's already stored
-    /// isn't parsed again.
+    /// Stores an uploaded map and, if `add_to_library`, adds it to the uploader's library. A file
+    /// that's already stored isn't parsed again. A new file joins the map of the same file's
+    /// `earlier_save`, if the uploader has one and it can (see [`join_earlier_save`]).
     pub async fn upload(
         &self,
         bytes: Vec<u8>,
         extension: MapExtension,
+        earlier_save: Option<MapHash>,
+        add_to_library: bool,
         uploaded_by: SbUserId,
     ) -> Result<SbMapId, MapIngestError> {
         let hash = MapHash(map_file_hash(extension, &bytes));
@@ -267,22 +271,30 @@ impl MapIngester {
                 if let Err(e) = join_identical_files_now(&self.db, Some(&[map_id])).await {
                     error!("Joining a new map to a family with the same scenario failed: {e:?}");
                 }
+                if let Some(earlier_save) = earlier_save
+                    && let Err(e) =
+                        join_earlier_save(&self.db, map_id, &earlier_save, uploaded_by).await
+                {
+                    error!("Joining a new save to its earlier save's family failed: {e:?}");
+                }
                 map_id
             }
         };
 
-        sqlx::query!(
-            r#"
+        if add_to_library {
+            sqlx::query!(
+                r#"
                 INSERT INTO map_library (user_id, map_id, added_at)
                 VALUES ($1, $2, now())
                 ON CONFLICT (user_id, map_id) DO UPDATE SET added_at = now()
             "#,
-            uploaded_by as _,
-            map_id as _,
-        )
-        .execute(&self.db)
-        .await
-        .wrap_err("Failed to add map to library")?;
+                uploaded_by as _,
+                map_id as _,
+            )
+            .execute(&self.db)
+            .await
+            .wrap_err("Failed to add map to library")?;
+        }
 
         Ok(map_id)
     }
@@ -358,9 +370,9 @@ impl MapIngester {
                 INSERT INTO maps (hash, extension, title, description, width, height, tileset,
                     players_melee, players_ums, lobby_init_data, is_eud, parser_version,
                     image_version, start_locations, ums_content, render_version, render_fallback,
-                    render_failed_version, render_error, family_id)
+                    render_failed_version, render_error, uploaded_by, family_id)
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1, $13, $14, $15, $16,
-                    $17, $18, sb_uuid())
+                    $17, $18, $19, sb_uuid())
                 ON CONFLICT (hash) DO NOTHING
                 RETURNING id as "id: SbMapId", family_id
             "#,
@@ -382,6 +394,7 @@ impl MapIngester {
             render_fallback,
             render_error.as_ref().map(|_| MAP_RENDER_VERSION),
             render_error,
+            uploaded_by as _,
         )
         .fetch_optional(&mut *tx)
         .await

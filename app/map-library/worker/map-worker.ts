@@ -1,4 +1,5 @@
 import { rmSync } from 'node:fs'
+import { access } from 'node:fs/promises'
 import { isMainThread, parentPort, workerData } from 'node:worker_threads'
 import { getErrorStack } from '../../../common/errors'
 import { MapDb } from '../map-db'
@@ -54,6 +55,25 @@ function openMapDb(path: string): MapDb {
   }
 }
 
+/**
+ * The path of an indexed map file with this hash. One that's there now is preferred, as others can
+ * be on a drive that's unplugged.
+ */
+async function findPathByHash(hash: string): Promise<string | undefined> {
+  const paths = db.findPathsByHash(hash)
+  if (paths.length > 1) {
+    for (const path of paths) {
+      try {
+        await access(path)
+        return path
+      } catch {
+        // Not there; one of the others might be
+      }
+    }
+  }
+  return paths[0]
+}
+
 const db = openMapDb(dbPath)
 const watcher = new MapWatcher(
   roots,
@@ -74,7 +94,7 @@ const calls: MapIndexCalls = {
     progress: watcher.getProgress(),
     roots: watcher.getRoots(),
   }),
-  findPathByHash: hash => db.findPathByHash(hash),
+  findPathByHash,
   setRoots: nextRoots => watcher.setRoots(nextRoots),
 }
 

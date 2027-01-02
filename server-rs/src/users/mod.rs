@@ -286,17 +286,21 @@ impl CurrentUser {
             .map(|t| t + DISPLAY_NAME_CHANGE_COOLDOWN))
     }
 
-    /// The maps in this user's library (the maps they uploaded), listed or not. Takes the same
-    /// arguments as `maps`; `NEWEST` sorts by when each map was added.
+    /// The maps in this user's library (the maps they uploaded), listed or not, one per family. A
+    /// map is found by any of its files in the library, and shown as the one of them that was added
+    /// last; with a filter or search, as the last added one that matches. With `everyFile`, each
+    /// file is listed on its own instead. Takes the same arguments as `maps`; `NEWEST` sorts by when
+    /// the file shown was added.
     async fn map_library(
         &self,
         ctx: &Context<'_>,
+        #[graphql(default)] every_file: bool,
         filter: Option<MapFilter>,
         sort: Option<MapSort>,
         after: Option<String>,
         first: Option<i32>,
     ) -> Result<MapLibraryConnection> {
-        load_map_library(ctx, self.id, filter, sort, after, first).await
+        load_map_library(ctx, self.id, every_file, filter, sort, after, first).await
     }
 
     /// The maps this user has favorited, listed or not. Takes the same arguments as `maps`;

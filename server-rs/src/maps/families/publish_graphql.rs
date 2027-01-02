@@ -8,22 +8,24 @@ use typeshare::typeshare;
 use uuid::Uuid;
 
 use crate::graphql::errors::graphql_error;
-use crate::maps::SbMapId;
 use crate::maps::catalog::{
-    SbMap, UNBATCHED_COMPLEXITY, is_staff, load_sb_map, require_current_user,
+    MapKind, SbMap, UNBATCHED_COMPLEXITY, is_staff, load_sb_map, require_current_user,
     resolve_existing_map_id,
 };
 use crate::maps::families::graphql::{
     MapFamily, MapFamilyFileMove, MapFamilyReport, PublishedMapFamilyReportMessage, edit_error,
     load_family, load_report, publish_report_message, resolve_existing_family_id,
 };
+use crate::maps::families::kind::FileKind;
 use crate::maps::families::owners_graphql::{notify_file_added, notify_file_move};
 use crate::maps::families::publish::{
     self, PublishAnswer, PublishBlock, PublishError, PublishPreview,
 };
+use crate::maps::families::saves;
 use crate::maps::families::tags_graphql::tag_error;
 use crate::maps::search::MapSearchRepo;
 use crate::maps::similarity::PublishSuggestion;
+use crate::maps::{MapHash, SbMapId};
 use crate::redis::RedisPool;
 use crate::users::SbUserId;
 use crate::users::names::NameChecker;
@@ -88,7 +90,10 @@ fn publish_error(error: PublishError) -> async_graphql::Error {
                 PublishError::TooManyMoves => "TOO_MANY_MOVES",
                 PublishError::ProtectedMap => "PROTECTED_MAP",
                 PublishError::HasExistingMap => "HAS_EXISTING_MAP",
-                PublishError::NotPublisher | PublishError::NotPublisherOrOwner => "FORBIDDEN",
+                PublishError::MapHasOwner => "MAP_HAS_OWNER",
+                PublishError::NotPublisher
+                | PublishError::NotPublisherOrOwner
+                | PublishError::NotUploader => "FORBIDDEN",
                 PublishError::InLadderPool(_) => "IN_LADDER_POOL",
                 _ => "BAD_REQUEST",
             };
@@ -117,7 +122,7 @@ impl MapPublishSuggestion {
         load_family(ctx, self.suggestion.family_id).await
     }
 
-    /// The suggested map's listed file most similar to the file.
+    /// The suggested map's file most similar to the file, among the ones it was suggested for.
     async fn file(&self, ctx: &Context<'_>) -> Result<SbMap> {
         load_sb_map(ctx, self.suggestion.file_id).await
     }
@@ -170,9 +175,9 @@ impl MapPublishPreview {
         self.preview.blocked
     }
 
-    /// The map the file is already in along with other files, because it's the same as one of
-    /// them. Publishing lists the file in this map, and asks nothing. While none of this map's
-    /// files is listed, a `JOIN` into a map the current user owns takes the file out of it instead.
+    /// The map the file is already in along with other files. Publishing lists the file in this
+    /// map, and asks nothing. While none of this map's files is listed, a `JOIN` into a map the
+    /// current user owns takes the file out of it instead.
     async fn existing_map(&self, ctx: &Context<'_>) -> Result<Option<MapFamily>> {
         match self.preview.existing_family {
             Some(id) => load_family(ctx, id).await.map(Some),
@@ -247,6 +252,17 @@ impl MapPublishResult {
     }
 }
 
+/// What a map file says about how it can be played.
+#[derive(InputObject)]
+pub struct MapSaveInput {
+    kind: MapKind,
+    /// The number of player slots in every game type but Use Map Settings.
+    players_melee: i32,
+    /// The number of player slots with Use Map Settings.
+    players_ums: i32,
+    is_eud: bool,
+}
+
 #[derive(Default)]
 pub struct MapPublishingQuery;
 
@@ -290,6 +306,54 @@ impl MapPublishingQuery {
             .map_err(publish_error)?;
         Ok(suggestion_objects(file_id, suggestions))
     }
+
+    /// The map that a new save of a map file joins, as an unlisted version, when the current user
+    /// uploads it along with the hash of the file's earlier save (`earlierSave`, see `mapsByHash`).
+    /// It's the earlier save's map, if the current user was the first to upload that save, nobody
+    /// else is the map's maker, and the new save is of the map's kind. Null if the new save would
+    /// start a map of its own.
+    #[graphql(complexity = "UNBATCHED_COMPLEXITY + child_complexity")]
+    async fn map_for_new_save(
+        &self,
+        ctx: &Context<'_>,
+        earlier_save: String,
+        new_save: MapSaveInput,
+    ) -> Result<Option<MapFamily>> {
+        let user = require_current_user(ctx)?;
+        let earlier_save = MapHash::from_hex(&earlier_save)
+            .ok_or_else(|| graphql_error("BAD_REQUEST", "invalid map hash"))?;
+        let kind = FileKind::new(
+            new_save.kind,
+            new_save.players_melee,
+            new_save.players_ums,
+            new_save.is_eud,
+        );
+        let db = ctx.data::<MapSearchRepo>()?.db();
+        match saves::family_for_new_save(db, &earlier_save, kind, user.id).await? {
+            Some(id) => load_family(ctx, id).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// The map that an unlisted file looks like a new version of, which the current user can add it
+    /// to with `mapFileLink`. Only for a file they were the first to upload and that's the only one
+    /// of its map, and only going by files they uploaded earlier, listed or not. A map they took the
+    /// file out of isn't suggested again. Null for everyone else.
+    #[graphql(complexity = "UNBATCHED_COMPLEXITY + child_complexity")]
+    async fn map_version_suggestion(
+        &self,
+        ctx: &Context<'_>,
+        file_id: SbMapId,
+    ) -> Result<Option<MapPublishSuggestion>> {
+        let user = require_current_user(ctx)?;
+        let db = ctx.data::<MapSearchRepo>()?.db();
+        let file_id = resolve_existing_map_id(db, file_id).await?;
+        let suggestion = saves::suggested_map(db, file_id, user.id).await?;
+        Ok(suggestion.map(|suggestion| MapPublishSuggestion {
+            file_id,
+            suggestion,
+        }))
+    }
 }
 
 #[derive(Default)]
@@ -298,20 +362,22 @@ pub struct MapPublishingMutation;
 #[Object]
 impl MapPublishingMutation {
     /// Publishes a file from the current user's library: lists it in the catalog, in the map
-    /// `answer` says. `JOIN` takes one of the suggested maps or a map the current user owns, and is
-    /// refused when the file's own map has a credit or an owner other than the current user.
+    /// `answer` says. Only its owner can publish the files of a map that has one, and while nobody
+    /// owns a map, only users who uploaded several of its versions, if there are any
+    /// (`OTHERS_VERSION`). `JOIN` takes one of the suggested maps or a map the current user owns,
+    /// and is refused when the file's own map has a credit or an owner other than the current user.
     /// `JOIN` and `UNSURE` are refused for a file with an `existingMap`, except a `JOIN` into a map
     /// the current user owns while none of the `existingMap`'s files is listed. Users who can
     /// manage maps can publish any file, and `JOIN` it to any map other than its own, as
     /// `mapFamilyMoveFile` would move it. A file that's already listed is left as it is. A file
-    /// whose name or description needs a look is held for staff instead (`heldForReview`), who
-    /// list it or not.
+    /// whose name or description needs a look is held for staff instead (`heldForReview`), who list
+    /// it or not.
     ///
-    /// `tags` sets the tags of the file's map when the file is left as the only file of its map
-    /// (`KEEP` or `UNSURE` for a file without an `existingMap`, including when the file is held for
-    /// review), as `mapFamilySetTags` would but without needing the map to be listed or counting
-    /// toward the hourly limit; otherwise it's ignored. An invalid tag set refuses the publish before
-    /// anything changes. Null leaves the map's tags alone.
+    /// `tags` sets the tags of the file's map when none of that map's files is listed yet (`KEEP`
+    /// or `UNSURE`, including when the file is held for review), as `mapFamilySetTags` would but
+    /// without needing the map to be listed or counting toward the hourly limit; otherwise it's
+    /// ignored. An invalid tag set refuses the publish before anything changes. Null leaves the
+    /// map's tags alone.
     async fn map_publish(
         &self,
         ctx: &Context<'_>,
@@ -486,11 +552,18 @@ impl MapPublishingMutation {
         load_sb_map(ctx, file_id).await
     }
 
-    /// Moves a listed file the current user published, while it's the only file of its map, into
-    /// one of the maps suggested for it (see `mapLinkSuggestions`) or a map the current user owns.
-    /// Its old map is merged into that map, so this is refused when that map has a credit or an
-    /// owner other than the current user. Users who can manage maps can move any listed file into
-    /// any other map, as `mapFamilyMoveFile` would.
+    /// Moves a file into another map, listed or not as it was. A map that's left without files is
+    /// merged into that map, so this is refused when it has a credit or an owner other than the
+    /// current user.
+    ///
+    /// A listed file can be moved by the user who published it, while it's the only file of its
+    /// map, into one of the maps suggested for it (see `mapLinkSuggestions`) or a map they own. An
+    /// unlisted file can be added by the map's owner if they were the first to upload it or it's in
+    /// their library, or, while nobody owns the map, by a user who was the first to upload both
+    /// this file and one of the map's versions (see `MapFamily.canAddFiles`). It's refused if it
+    /// shares its map with other files and any of them is listed, or only others can publish them.
+    /// Users who can manage maps can move any file into any other map, as `mapFamilyMoveFile`
+    /// would.
     async fn map_file_link(
         &self,
         ctx: &Context<'_>,
@@ -510,7 +583,8 @@ impl MapPublishingMutation {
     }
 
     /// Moves a file out of a map holding other files, into a new map of its own. Only available to
-    /// the file's publisher and the map's owner (while they aren't restricted from publishing).
+    /// the file's publisher, the map's owner and, for an unlisted file, the user who was the first
+    /// to upload it (while they aren't restricted from publishing).
     /// Refused while a current or scheduled ladder map pool holds the file (`IN_LADDER_POOL`).
     async fn map_file_unlink(
         &self,

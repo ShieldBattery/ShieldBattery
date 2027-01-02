@@ -2,37 +2,12 @@ import { describe, expect, test } from 'vitest'
 import {
   countByFolder,
   folderSegments,
-  isInsideFolder,
   listReplayFolders,
-  normalizeFolderPath,
   ReplayFolderSort,
   sortReplayFolders,
 } from './replay-folders'
 
 const ROOT = 'C:\\Users\\Me\\Documents\\StarCraft\\Maps\\Replays'
-
-describe('common/replay-folders/normalizeFolderPath', () => {
-  test('converts forward slashes and drops trailing separators', () => {
-    expect(normalizeFolderPath('C:/replays/2024/')).toBe('C:\\replays\\2024')
-    expect(normalizeFolderPath('C:\\replays\\\\')).toBe('C:\\replays')
-  })
-})
-
-describe('common/replay-folders/isInsideFolder', () => {
-  test('a folder is inside itself and its ancestors', () => {
-    expect(isInsideFolder('C:\\replays\\2024', 'C:\\replays\\2024')).toBe(true)
-    expect(isInsideFolder('C:\\replays\\2024\\ASL', 'C:\\replays')).toBe(true)
-  })
-
-  test('rejects a sibling that only shares a name prefix', () => {
-    expect(isInsideFolder('C:\\replays\\2024-old', 'C:\\replays\\2024')).toBe(false)
-    expect(isInsideFolder('C:\\replays\\2024-old\\x', 'C:\\replays\\2024')).toBe(false)
-  })
-
-  test('is case-insensitive and separator-agnostic', () => {
-    expect(isInsideFolder('c:/REPLAYS/2024', 'C:\\replays\\')).toBe(true)
-  })
-})
 
 describe('common/replay-folders/countByFolder', () => {
   test('tallies files by the folder they sit directly in', () => {

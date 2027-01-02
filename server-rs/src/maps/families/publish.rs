@@ -2,8 +2,12 @@
 //! out again; staff can delist any file, which keeps players from listing it again, and relist it.
 //! A file's publisher can also link it to a map the server suggests it's a version of (or to a map
 //! they own), or unlink it into a map of its own; a map's owner can unlink any file from it. Staff
-//! can publish a file into any map, or link a listed file to one, as moving the file with their own
-//! tools would.
+//! can publish a file into any map, or link a file to one, as moving the file with their own tools
+//! would.
+//!
+//! A map can also hold unlisted files: versions its owner added without publishing them, or, while
+//! nobody owns it, ones added by the players who uploaded its files. Only the owner can publish the
+//! ones in their map, and [`uploads`] says whose the others are.
 //!
 //! Like the edits in [`edit`], every change takes the families lock before touching anything,
 //! recomputes the current file of the families it touched before its transaction commits, and
@@ -24,7 +28,7 @@ use crate::maps::families::edit::{
 use crate::maps::families::history::{self, HistoryDetails, HistoryEntry, MapFamilyHistoryKind};
 use crate::maps::families::owners::{self, FamilyOwner};
 use crate::maps::families::tags::{self, TagDef, TagError, TagSource};
-use crate::maps::families::{kind, lock_families, refresh_families, resolve_family_id};
+use crate::maps::families::{kind, lock_families, refresh_families, resolve_family_id, uploads};
 use crate::maps::parse::filter_color_codes;
 use crate::maps::similarity::{PublishSuggestion, publish_suggestions};
 use crate::matchmaking::MatchmakingType;
@@ -54,14 +58,15 @@ pub enum PublishBlock {
     EmailUnverified,
     /// The user published too many files recently.
     RateLimited,
-    /// The file isn't in the user's library.
+    /// The user wasn't the first to upload the file, and it isn't in their library.
     NotInLibrary,
     /// The file's name is empty once color codes are stripped.
     EmptyName,
     /// Staff took the file out of the listings, so only staff can list it again.
     StaffDelisted,
-    /// The file belongs to a map whose owner lets nobody else add files to it.
-    MapLocked,
+    /// The file is in a map someone else owns, or, if nobody owns it, one that someone else uploaded
+    /// several versions of. Only they can publish its versions.
+    OthersVersion,
 }
 
 impl PublishBlock {
@@ -74,7 +79,7 @@ impl PublishBlock {
             Self::NotInLibrary => "NOT_IN_LIBRARY",
             Self::EmptyName => "EMPTY_NAME",
             Self::StaffDelisted => "STAFF_DELISTED",
-            Self::MapLocked => "MAP_LOCKED",
+            Self::OthersVersion => "OTHERS_VERSION",
         }
     }
 
@@ -84,10 +89,10 @@ impl PublishBlock {
             Self::Restricted => "you are currently restricted from publishing maps",
             Self::EmailUnverified => "you need to verify your email address to publish maps",
             Self::RateLimited => "you've published too many files recently, please try again later",
-            Self::NotInLibrary => "only files in your maps can be published",
+            Self::NotInLibrary => "only files you uploaded or have in your maps can be published",
             Self::EmptyName => "the file has no name",
             Self::StaffDelisted => "staff took this file out of the listings",
-            Self::MapLocked => "this file's map only takes files from its owner",
+            Self::OthersVersion => "only the user who made this map's versions can publish them",
         }
     }
 }
@@ -124,7 +129,7 @@ pub enum PublishError {
     InLadderPool(MatchmakingType),
     #[error("only the file's publisher can do that")]
     NotPublisher,
-    #[error("only the file's publisher or its map's owner can do that")]
+    #[error("only the file's publisher or uploader, or its map's owner, can do that")]
     NotPublisherOrOwner,
     #[error(
         "this file's map has an owner or a credit, so the file can't be moved into another map; \
@@ -133,6 +138,10 @@ pub enum PublishError {
     ProtectedMap,
     #[error("the file already shares its map with other files")]
     NotAlone,
+    #[error("only that map's owner can add files to it")]
+    MapHasOwner,
+    #[error("you can only add files you uploaded to maps you uploaded a version of")]
+    NotUploader,
     #[error("the file is already the only file of its map")]
     AlreadyAlone,
     #[error("the note must be at most {MAX_DELIST_NOTE_LENGTH} characters")]
@@ -160,9 +169,11 @@ impl PublishError {
     fn is_waived_for_staff_moves(&self) -> bool {
         matches!(
             self,
-            Self::Blocked(PublishBlock::Restricted)
+            Self::Blocked(PublishBlock::Restricted | PublishBlock::NotInLibrary)
                 | Self::NotPublisher
                 | Self::NotAlone
+                | Self::MapHasOwner
+                | Self::NotUploader
                 | Self::ProtectedMap
                 | Self::NotSuggested
                 | Self::HasExistingMap
@@ -199,6 +210,8 @@ struct PublishFile {
     listed: bool,
     name: String,
     description: String,
+    /// Who first uploaded the file, if that's known.
+    uploaded_by: Option<SbUserId>,
     published_by: Option<SbUserId>,
     /// Who delisted the file (`publisher` or `staff`), while it's delisted.
     delisted_kind: Option<String>,
@@ -236,6 +249,7 @@ async fn load_file(conn: &mut PgConnection, file_id: SbMapId) -> Result<PublishF
         r#"
             SELECT m.family_id, m.listed as "listed!", m.name as "name!",
                 COALESCE(m.public_description, m.description) as "description!",
+                m.uploaded_by as "uploaded_by: SbUserId",
                 m.published_by as "published_by: SbUserId", m.delisted_kind,
                 (SELECT count(*) FROM maps o WHERE o.family_id = m.family_id) as "family_size!",
                 EXISTS (
@@ -260,20 +274,39 @@ async fn load_file(conn: &mut PgConnection, file_id: SbMapId) -> Result<PublishF
 struct PublisherState {
     email_verified: bool,
     restricted: bool,
-    in_library: bool,
-    /// Whether the file is in a map that someone else locked.
-    map_locked: bool,
+    /// Whether the file is one of the user's versions (see [`is_own_version`]) or in their library.
+    has_file: bool,
+    /// Whether the file is one of a map's versions that are someone else's to publish (see
+    /// [`is_others_version`]).
+    others_version: bool,
     /// Files the user published in the last 24 hours, plus their open publish reviews from then.
     recent_publishes: i64,
+}
+
+/// Whether an unlisted `file` is someone else's to publish, or to move into another map: they own
+/// its family, or, if nobody does, they uploaded several of its versions and `user` didn't.
+async fn is_others_version(
+    conn: &mut PgConnection,
+    file: &PublishFile,
+    user: SbUserId,
+) -> eyre::Result<bool> {
+    match file.family_owner_id {
+        Some(owner) => Ok(owner != user),
+        None => Ok(uploads::family_uploads(conn, file.family_id)
+            .await?
+            .kept_from(user)),
+    }
 }
 
 async fn load_publisher(
     conn: &mut PgConnection,
     user: SbUserId,
     file_id: SbMapId,
+    file: &PublishFile,
 ) -> eyre::Result<PublisherState> {
-    sqlx::query_as!(
-        PublisherState,
+    let others_version = is_others_version(conn, file, user).await?;
+    let own_version = is_own_version(conn, file, file_id, user).await?;
+    let row = sqlx::query!(
         r#"
             SELECT
                 COALESCE((SELECT email_verified FROM users WHERE id = $1), false)
@@ -286,11 +319,6 @@ async fn load_publisher(
                 EXISTS (
                     SELECT 1 FROM map_library WHERE user_id = $1 AND map_id = $2
                 ) as "in_library!",
-                EXISTS (
-                    SELECT 1 FROM maps m
-                    INNER JOIN map_families f ON f.id = m.family_id
-                    WHERE m.id = $2 AND f.files_locked AND f.owner_id IS DISTINCT FROM $1
-                ) as "map_locked!",
                 (
                     SELECT count(*) FROM maps
                     WHERE published_by = $1 AND published_at > now() - interval '24 hours'
@@ -305,10 +333,20 @@ async fn load_publisher(
     )
     .fetch_one(&mut *conn)
     .await
-    .wrap_err("Failed to load the publisher")
+    .wrap_err("Failed to load the publisher")?;
+    Ok(PublisherState {
+        email_verified: row.email_verified,
+        restricted: row.restricted,
+        has_file: own_version || row.in_library,
+        others_version,
+        recent_publishes: row.recent_publishes,
+    })
 }
 
-async fn is_publishing_restricted(conn: &mut PgConnection, user: SbUserId) -> eyre::Result<bool> {
+pub(crate) async fn is_publishing_restricted(
+    conn: &mut PgConnection,
+    user: SbUserId,
+) -> eyre::Result<bool> {
     sqlx::query_scalar!(
         r#"
             SELECT EXISTS (
@@ -335,12 +373,12 @@ fn block_reason(file: &PublishFile, publisher: Option<&PublisherState>) -> Optio
         Some(PublishBlock::Restricted)
     } else if !publisher.email_verified {
         Some(PublishBlock::EmailUnverified)
-    } else if !publisher.in_library {
+    } else if !publisher.has_file {
         Some(PublishBlock::NotInLibrary)
     } else if file.delisted_kind.as_deref() == Some("staff") {
         Some(PublishBlock::StaffDelisted)
-    } else if publisher.map_locked {
-        Some(PublishBlock::MapLocked)
+    } else if publisher.others_version {
+        Some(PublishBlock::OthersVersion)
     } else if filter_color_codes(&file.name).trim().is_empty() {
         Some(PublishBlock::EmptyName)
     } else if publisher.recent_publishes >= MAX_PUBLISHES_PER_DAY {
@@ -435,7 +473,7 @@ pub async fn preview(
     }
     let publisher = match staff {
         true => None,
-        false => Some(load_publisher(&mut conn, user, file_id).await?),
+        false => Some(load_publisher(&mut conn, user, file_id, &file).await?),
     };
     let existing_family = (file.family_size > 1).then_some(file.family_id);
     let suggestions = if existing_family.is_some() || file.move_erases_protected_map(user) {
@@ -443,7 +481,7 @@ pub async fn preview(
     } else {
         publish_suggestions(&mut conn, file_id, (!staff).then_some(user)).await?
     };
-    let claimable = existing_family.is_none()
+    let claimable = !file.family_listed
         && owners::claimable_once_listed(&mut conn, file.family_id, user, staff).await?;
     drop(conn);
     let needs_review = !staff && hits_restricted_names(names, &file).await?;
@@ -537,10 +575,10 @@ async fn check_answer_target(
 /// listed, so it's only ever listed in the map it joins.
 ///
 /// `tags`, when given, is checked as a tag set for the file before anything changes (see
-/// [`tags::check_list_for_file`]), and becomes its map's tags when the file stays the only file of
-/// its map: for a `Keep` or `Unsure` answer about a file alone in its map, whether the file is listed
-/// or held for review. They're set as [`tags::editor_source`] says `user` edits that map's tags,
-/// except that the map needn't be listed. Otherwise they're ignored.
+/// [`tags::check_list_for_file`]), and becomes its map's tags when publishing is what lists the map:
+/// for a `Keep` or `Unsure` answer about a file of a map with no listed file, whether the file is
+/// listed or held for review. They're set as [`tags::editor_source`] says `user` edits that map's
+/// tags, except that the map needn't be listed. Otherwise they're ignored.
 pub async fn publish(
     db: &PgPool,
     names: &NameChecker,
@@ -578,7 +616,7 @@ pub async fn publish(
         });
     }
     if !staff {
-        let publisher = load_publisher(&mut tx, user, file_id).await?;
+        let publisher = load_publisher(&mut tx, user, file_id, &file).await?;
         if let Some(block) = block_reason(&file, Some(&publisher)) {
             return Err(PublishError::Blocked(block));
         }
@@ -597,7 +635,7 @@ pub async fn publish(
         }
     }
     let new_tags: Option<(Vec<TagDef>, TagSource)> = match requested_tags {
-        Some(requested) if stays_alone(&file, answer) => {
+        Some(requested) if lists_map(&file, answer) => {
             let source =
                 tags::check_at_publish(&mut tx, file.family_id, &requested, user, staff).await?;
             Some((requested, source))
@@ -682,10 +720,10 @@ pub async fn publish(
     Ok(outcome)
 }
 
-/// Whether publishing `file` with `answer` leaves it the only file of its map, so it may set that
-/// map's tags.
-fn stays_alone(file: &PublishFile, answer: PublishAnswer) -> bool {
-    file.family_size == 1 && !matches!(answer, PublishAnswer::Join(_))
+/// Whether publishing `file` with `answer` makes it the only listed file of the map it's in, so it
+/// may set that map's tags.
+fn lists_map(file: &PublishFile, answer: PublishAnswer) -> bool {
+    !file.family_listed && !matches!(answer, PublishAnswer::Join(_))
 }
 
 /// Lists a file as published by `published_by`, recorded as done by `actor`. A file they published
@@ -1091,33 +1129,34 @@ async fn check_move_limit(
     Ok(())
 }
 
-/// Checks that `user` may link or unlink `file`: they aren't restricted from publishing, and they
-/// published it or (with `owner_may`) own its family.
-async fn check_publisher_move(
-    tx: &mut Transaction<'_, Postgres>,
+/// Whether `file` is one of its map's versions that `user` uploaded (see
+/// [`uploads::FamilyUploads::versions_of`]).
+async fn is_own_version(
+    conn: &mut PgConnection,
     file: &PublishFile,
+    file_id: SbMapId,
     user: SbUserId,
-    owner_may: bool,
+) -> eyre::Result<bool> {
+    Ok(file.uploaded_by == Some(user)
+        && uploads::family_uploads(conn, file.family_id)
+            .await?
+            .versions_of(user)
+            .any(|id| id == file_id))
+}
+
+async fn check_not_restricted(
+    tx: &mut Transaction<'_, Postgres>,
+    user: SbUserId,
 ) -> Result<(), PublishError> {
     if is_publishing_restricted(tx, user).await? {
         return Err(PublishError::Blocked(PublishBlock::Restricted));
     }
-    if file.published_by == Some(user) {
-        return Ok(());
-    }
-    if !owner_may {
-        return Err(PublishError::NotPublisher);
-    }
-    if file.family_owner_id == Some(user) {
-        Ok(())
-    } else {
-        Err(PublishError::NotPublisherOrOwner)
-    }
+    Ok(())
 }
 
-/// Checks that `user` may link `file` into `target` as its publisher: the file is listed and alone
-/// in its family, `target` is suggested for it or owned by `user`, and the file's own map, which
-/// the move would merge away, has no credit and no owner other than `user`.
+/// Checks that `user` may link a listed `file` into `target` as its publisher: the file is alone in
+/// its family, `target` is suggested for it or owned by `user`, and the file's own map, which the
+/// move would merge away, has no credit and no owner other than `user`.
 async fn check_publisher_link(
     tx: &mut Transaction<'_, Postgres>,
     file: &PublishFile,
@@ -1125,9 +1164,9 @@ async fn check_publisher_link(
     target: Uuid,
     user: SbUserId,
 ) -> Result<(), PublishError> {
-    check_publisher_move(tx, file, user, false).await?;
-    if !file.listed {
-        return Err(PublishError::NotListed);
+    check_not_restricted(tx, user).await?;
+    if file.published_by != Some(user) {
+        return Err(PublishError::NotPublisher);
     }
     if file.family_size > 1 {
         return Err(PublishError::NotAlone);
@@ -1144,11 +1183,72 @@ async fn check_publisher_link(
     Ok(())
 }
 
-/// Moves a listed file into another map at the request of `user`, who is staff if `staff`. Its
-/// publisher may move it while it's alone in its family, into one of the maps suggested for it or
-/// a map they own, unless the file's own map, which the move would merge away, has a credit or an
-/// owner other than them (see [`check_publisher_link`]). Staff may move any listed file into any
-/// other map, as [`edit::move_file`] would, which is recorded as a staff move.
+/// Checks that `user` may add an unlisted `file` to `target` without publishing it. The owner of
+/// `target` may add their own versions and any file in their library. While nobody owns it, a user
+/// who uploaded one of its versions may add files they were the first to upload.
+///
+/// Refused for a file of another map with listed files, or with versions that are someone else's
+/// (see [`is_others_version`]), and when the file's own map, which the move would merge away, has a
+/// credit or an owner other than `user`.
+async fn check_unlisted_link(
+    tx: &mut Transaction<'_, Postgres>,
+    file: &PublishFile,
+    file_id: SbMapId,
+    target: Uuid,
+    user: SbUserId,
+) -> Result<(), PublishError> {
+    check_not_restricted(tx, user).await?;
+    if owners::owns(tx, target, user).await? {
+        if !is_own_version(tx, file, file_id, user).await?
+            && !is_in_library(tx, file_id, user).await?
+        {
+            return Err(PublishError::Blocked(PublishBlock::NotInLibrary));
+        }
+    } else if !owners::family_owners(tx, &[target]).await?.is_empty() {
+        return Err(PublishError::MapHasOwner);
+    } else if !is_own_version(tx, file, file_id, user).await?
+        || !uploads::family_uploads(&mut **tx, target)
+            .await?
+            .has_version_of(user)
+    {
+        return Err(PublishError::NotUploader);
+    }
+    if file.move_erases_protected_map(user) {
+        return Err(PublishError::ProtectedMap);
+    }
+    if file.family_size > 1 && (file.family_listed || is_others_version(tx, file, user).await?) {
+        return Err(PublishError::HasExistingMap);
+    }
+    Ok(())
+}
+
+async fn is_in_library(
+    conn: &mut PgConnection,
+    file_id: SbMapId,
+    user: SbUserId,
+) -> eyre::Result<bool> {
+    sqlx::query_scalar!(
+        r#"
+            SELECT EXISTS (
+                SELECT 1 FROM map_library WHERE user_id = $1 AND map_id = $2
+            ) as "in_library!"
+        "#,
+        user as _,
+        file_id as _,
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .wrap_err("Failed to check the user's library")
+}
+
+/// Moves a file into another map at the request of `user`, who is staff if `staff`, leaving it
+/// listed or not as it was. The publisher of a listed file may move it (see
+/// [`check_publisher_link`]), while an unlisted one is added by whoever may add versions to the map
+/// (see [`check_unlisted_link`]). Staff may move any file into any other map, as
+/// [`edit::move_file`] would, which is recorded as a staff move.
+///
+/// The outcome of moving an unlisted file has no `target_owner`: a map's owner hears about a version
+/// others added once it's published.
 pub async fn link(
     db: &PgPool,
     file_id: SbMapId,
@@ -1159,10 +1259,12 @@ pub async fn link(
     let mut tx = db.begin().await.wrap_err("Failed to start transaction")?;
     lock_families(&mut tx).await?;
     let file = load_file(&mut tx, file_id).await?;
-    if staff && !file.listed {
-        return Err(PublishError::NotListed);
-    }
-    let by = match check_publisher_link(&mut tx, &file, file_id, family_id, user).await {
+    let checked = if file.listed {
+        check_publisher_link(&mut tx, &file, file_id, family_id, user).await
+    } else {
+        check_unlisted_link(&mut tx, &file, file_id, family_id, user).await
+    };
+    let by = match checked {
         Ok(()) => MoveBy::Publisher,
         Err(e) if staff && e.is_waived_for_staff_moves() => MoveBy::Staff,
         Err(e) => return Err(e),
@@ -1170,13 +1272,24 @@ pub async fn link(
     if !staff && !owners::owns(&mut tx, family_id, user).await? {
         check_move_limit(&mut tx, user).await?;
     }
-    let moved = edit::move_file(&mut tx, file_id, family_id, user, by).await?;
+    let mut moved = edit::move_file(&mut tx, file_id, family_id, user, by).await?;
     tx.commit().await.wrap_err("Failed to commit link")?;
+    if !file.listed {
+        moved.target_owner = None;
+    }
     Ok(moved)
 }
 
+/// Whether `user` may take `file` out of its family: they published it, they own the family, or the
+/// file is unlisted and is their version (`own_version`, see [`is_own_version`]).
+fn may_unlink(file: &PublishFile, user: SbUserId, own_version: bool) -> bool {
+    file.published_by == Some(user)
+        || file.family_owner_id == Some(user)
+        || (!file.listed && own_version)
+}
+
 /// Moves a file out of a family holding other files into a new family of its own, at the request
-/// of its publisher or its family's owner.
+/// of a user who [`may_unlink`] it.
 pub async fn unlink(
     db: &PgPool,
     file_id: SbMapId,
@@ -1185,7 +1298,11 @@ pub async fn unlink(
     let mut tx = db.begin().await.wrap_err("Failed to start transaction")?;
     lock_families(&mut tx).await?;
     let file = load_file(&mut tx, file_id).await?;
-    check_publisher_move(&mut tx, &file, user, true).await?;
+    check_not_restricted(&mut tx, user).await?;
+    let own_version = is_own_version(&mut tx, &file, file_id, user).await?;
+    if !may_unlink(&file, user, own_version) {
+        return Err(PublishError::NotPublisherOrOwner);
+    }
     if file.family_size == 1 {
         return Err(PublishError::AlreadyAlone);
     }
@@ -1207,6 +1324,7 @@ mod tests {
             listed: false,
             name: name.to_string(),
             description: String::new(),
+            uploaded_by: None,
             published_by: None,
             delisted_kind: None,
             family_size: 1,
@@ -1219,8 +1337,8 @@ mod tests {
     const ALLOWED: PublisherState = PublisherState {
         email_verified: true,
         restricted: false,
-        in_library: true,
-        map_locked: false,
+        has_file: true,
+        others_version: false,
         recent_publishes: MAX_PUBLISHES_PER_DAY - 1,
     };
 
@@ -1248,17 +1366,17 @@ mod tests {
             ),
             (
                 PublisherState {
-                    in_library: false,
+                    has_file: false,
                     ..ALLOWED
                 },
                 PublishBlock::NotInLibrary,
             ),
             (
                 PublisherState {
-                    map_locked: true,
+                    others_version: true,
                     ..ALLOWED
                 },
-                PublishBlock::MapLocked,
+                PublishBlock::OthersVersion,
             ),
             (
                 PublisherState {
@@ -1467,14 +1585,20 @@ mod tests {
     }
 
     #[test]
-    fn tags_at_publish_apply_only_to_a_file_left_alone_in_its_map() {
+    fn tags_at_publish_apply_only_to_a_file_that_lists_its_map() {
         let family = Uuid::from_u128(1);
-        let alone = file("Map");
-        assert!(stays_alone(&alone, PublishAnswer::Keep));
-        assert!(stays_alone(&alone, PublishAnswer::Unsure(family)));
-        assert!(!stays_alone(&alone, PublishAnswer::Join(family)));
-        let shared = PublishFile {
+        for family_size in [1, 3] {
+            let unlisted_map = PublishFile {
+                family_size,
+                ..file("Map")
+            };
+            assert!(lists_map(&unlisted_map, PublishAnswer::Keep));
+            assert!(lists_map(&unlisted_map, PublishAnswer::Unsure(family)));
+            assert!(!lists_map(&unlisted_map, PublishAnswer::Join(family)));
+        }
+        let listed_map = PublishFile {
             family_size: 2,
+            family_listed: true,
             ..file("Map")
         };
         for answer in [
@@ -1482,8 +1606,31 @@ mod tests {
             PublishAnswer::Unsure(family),
             PublishAnswer::Join(family),
         ] {
-            assert!(!stays_alone(&shared, answer), "{answer:?}");
+            assert!(!lists_map(&listed_map, answer), "{answer:?}");
         }
+    }
+
+    #[test]
+    fn publishers_owners_and_uploaders_of_unlisted_files_may_unlink_them() {
+        let me = SbUserId(1);
+        assert!(may_unlink(&file("Map"), me, true));
+        assert!(!may_unlink(&file("Map"), me, false));
+        let listed = PublishFile {
+            listed: true,
+            published_by: Some(SbUserId(2)),
+            ..file("Map")
+        };
+        assert!(!may_unlink(&listed, me, true), "listed by someone else");
+        let published = PublishFile {
+            published_by: Some(me),
+            ..listed.clone()
+        };
+        assert!(may_unlink(&published, me, false));
+        let owned = PublishFile {
+            family_owner_id: Some(me),
+            ..listed
+        };
+        assert!(may_unlink(&owned, me, false));
     }
 
     #[test]
@@ -1497,8 +1644,11 @@ mod tests {
     fn staff_moves_skip_only_the_publisher_and_owner_limits() {
         for waived in [
             PublishError::Blocked(PublishBlock::Restricted),
+            PublishError::Blocked(PublishBlock::NotInLibrary),
             PublishError::NotPublisher,
             PublishError::NotAlone,
+            PublishError::MapHasOwner,
+            PublishError::NotUploader,
             PublishError::ProtectedMap,
             PublishError::NotSuggested,
             PublishError::HasExistingMap,

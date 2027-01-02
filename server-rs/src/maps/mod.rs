@@ -7,7 +7,7 @@ use async_graphql::{
     scalar,
 };
 use chrono::{DateTime, Utc};
-use data_encoding::BASE64;
+use data_encoding::{BASE64, HEXLOWER_PERMISSIVE};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use typeshare::typeshare;
@@ -26,6 +26,7 @@ use crate::maps::families::graphql::{MapFamilyFilesLoader, MapFamilyLoader, MapF
 use crate::maps::families::tags_graphql::{
     MapFamilyTagsLoader, MapTagCountLoader, MapTagUsageLoader, TagEditorLoader,
 };
+use crate::maps::families::uploads::FamilyUploadsLoader;
 use crate::maps::features_graphql::MapFeaturedWeeksLoader;
 use crate::maps::ingest::map_image_path;
 use crate::maps::parse::MapStartLocation;
@@ -104,6 +105,10 @@ impl SchemaBuilderModule for MapsModule {
             ))
             .data(DataLoader::new(
                 MapFamilyFilesLoader::new(self.db_pool.clone()),
+                tokio::spawn,
+            ))
+            .data(DataLoader::new(
+                FamilyUploadsLoader::new(self.db_pool.clone()),
                 tokio::spawn,
             ))
             .data(DataLoader::new(
@@ -199,6 +204,14 @@ impl Display for SbMapId {
 #[serde(transparent)]
 #[sqlx(transparent)]
 pub struct MapHash(pub [u8; 32]);
+
+impl MapHash {
+    /// Parses the hex form of a hash, which is how the app and the client name map files.
+    pub fn from_hex(hash: &str) -> Option<Self> {
+        let bytes = HEXLOWER_PERMISSIVE.decode(hash.as_bytes()).ok()?;
+        bytes.try_into().ok().map(Self)
+    }
+}
 
 #[derive(Debug, Clone, SimpleObject)]
 #[graphql(complex)]

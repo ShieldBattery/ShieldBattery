@@ -18,11 +18,13 @@ import { NetcodeV2ServerSetup } from './games/netcode-v2'
 import { GameClientPlayerResult } from './games/results'
 import { SbLobbyId } from './lobbies/sb-lobby-id'
 import {
+  LocalMapFileRead,
   LocalMapFolder,
   LocalMapIndexProgress,
   LocalMapLibraryStatus,
   LocalMapQuery,
   LocalMapQueryResult,
+  LocalMapRootFolder,
 } from './map-library'
 import { MapDownloadOutcome, MapExtension } from './maps'
 import { ReplayChat } from './replays'
@@ -236,6 +238,12 @@ interface IpcInvokeables {
   discordCanShowActivity: () => boolean
 
   // TODO(tec27): Add types for options + returning a string if encoding is specified?
+  /**
+   * Puts `text` on the clipboard, also while the window isn't focused (when the page's own clipboard
+   * API refuses to).
+   */
+  clipboardWriteText: (text: string) => Promise<void>
+
   fsReadFile: (filePath: string) => Promise<ArrayBuffer>
   fsUnlink: (filePath: string) => Promise<void>
 
@@ -305,6 +313,8 @@ interface IpcInvokeables {
   localMapsFolders: (parent?: string) => Promise<LocalMapFolder[]>
   /** Current status of the local map index (total indexed, progress, indexed folders). */
   localMapsStatus: () => Promise<LocalMapLibraryStatus>
+  /** Reads the map file at `path`, which doesn't have to be in an indexed folder. */
+  localMapsReadFile: (path: string) => Promise<LocalMapFileRead>
   /**
    * Lists the folders inside `parent` that hold indexed replays, or the watched folders themselves
    * when `parent` is omitted. A `parent` that no longer holds any replays resolves to its nearest
@@ -433,6 +443,8 @@ interface IpcInvokeables {
    * renderer can't compute the OS documents directory itself.
    */
   settingsGetDefaultReplayFolder: () => Promise<string>
+  /** Returns StarCraft's own map folders, which are always part of the maps on this PC. */
+  settingsGetStarcraftMapFolders: () => Promise<LocalMapRootFolder[]>
   settingsGetPrimaryResolution: () => Promise<{ width: number; height: number }>
   settingsGetMonitorInfo: () => Promise<{ primary: Display; monitors: Display[] }>
   settingsOverwriteBlizzardFile: () => void
@@ -489,6 +501,12 @@ interface IpcRendererSendables {
    * changes, including to `null` on logout.
    */
   discordSetActivity: (activity: DiscordActivity | null) => void
+
+  /**
+   * Starts sending `localMapsFollowedFileChanged` when one of the map files at `paths` changes, and
+   * stops sending it for any other file.
+   */
+  localMapsFollowFiles: (paths: string[]) => void
 
   gameServerRegionsSetList: (regions: GameServerRegion[]) => void
 
@@ -595,6 +613,8 @@ interface IpcMainSendables {
    * work).
    */
   localMapsIndexProgress: (progress: LocalMapIndexProgress | undefined) => void
+  /** Sent after a file followed with `localMapsFollowFiles` was saved, moved or deleted. */
+  localMapsFollowedFileChanged: (path: string) => void
 
   replaysOpen: (replayPaths: string[]) => void
 

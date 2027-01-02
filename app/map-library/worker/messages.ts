@@ -1,18 +1,19 @@
 import {
+  LocalMapDetails,
   LocalMapFolder,
   LocalMapIndexProgress,
   LocalMapInfo,
   LocalMapLibraryStatus,
   LocalMapQuery,
   LocalMapQueryResult,
+  LocalMapRootFolder,
 } from '../../../common/map-library'
-import { MapRootFolder } from '../map-folders'
 
 /** The data handed to the map index worker at construction time (via `workerData`). */
 export interface MapIndexWorkerData {
   /** Absolute path to the SQLite index file. */
   dbPath: string
-  roots: MapRootFolder[]
+  roots: LocalMapRootFolder[]
 }
 
 /**
@@ -25,9 +26,9 @@ export interface MapIndexCalls {
   folders: (parent?: string) => LocalMapFolder[]
   status: () => LocalMapLibraryStatus
   /** The path of an indexed, readable map file with this hash, for rendering its image. */
-  findPathByHash: (hash: string) => string | undefined
+  findPathByHash: (hash: string) => Promise<string | undefined>
   /** Replaces the indexed folders. Rides the call channel so it stays ordered with queries. */
-  setRoots: (roots: MapRootFolder[]) => void
+  setRoots: (roots: LocalMapRootFolder[]) => void
 }
 
 // --- Main thread -> worker ---
@@ -74,14 +75,19 @@ export interface LogMessage {
 
 // --- Index worker <-> map reader worker ---
 
-/** Asks a map reader to read and hash a file, or to read the facts of the file it last hashed. */
+/**
+ * Asks a map reader to read and hash a file, or to read the facts of the file it last hashed
+ * (`summarize` for what the index stores, `describe` for everything about a single file).
+ */
 export type ReaderRequest =
   | { type: 'hash'; id: number; path: string; size: number }
   | { type: 'summarize'; id: number }
+  | { type: 'describe'; id: number }
 
 export type ReaderResponse = { id: number } & (
   | { hash: string }
   | { map: LocalMapInfo }
+  | { details: LocalMapDetails }
   | { error: string }
 )
 
@@ -118,7 +124,11 @@ export type RenderResponse = { id: number } & (
       /** The size of the map file, so the renderer can be replaced after very large ones. */
       fileSize: number
     }
-  | { error: string }
+  | {
+      error: string
+      /** Whether the file was gone, locked or changed, which says nothing about the map itself. */
+      fileUnavailable: boolean
+    }
 )
 
 export type FromWorkerMessage =

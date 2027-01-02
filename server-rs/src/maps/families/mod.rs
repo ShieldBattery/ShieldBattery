@@ -1,13 +1,14 @@
 //! Map families: the maps players know ("Fighting Spirit"), each made of one or more map files.
 //! Every file is in exactly one family and a family always holds at least one file. Each family has
 //! one current file, the one players get: the default picked by staff or the family's owner while
-//! it's eligible, otherwise derived by the database function `refresh_map_families`.
+//! it's listed, otherwise derived by the database function `refresh_map_families`. In a family with
+//! no listed file it's the newest file.
 //!
 //! Files only change families when staff move them (see [`edit`]), when a file's publisher links
-//! it to a suggested family or unlinks it, or when a family's owner adds their own file to it or
-//! removes a file from it (see [`publish`] and [`owners`]), with one exception: an unlisted file
-//! alone in a family nobody owns joins another family holding a file with the same scenario (see
-//! [`join_identical_files`]).
+//! it to a suggested family or unlinks it, or when a family's owner, or a player who uploaded its
+//! files (see [`uploads`]), adds a file to it or removes one from it (see [`publish`] and
+//! [`owners`]), with one exception: an unlisted file alone in a family nobody owns joins another
+//! family holding a file with the same scenario (see [`join_identical_files`]).
 
 pub mod edit;
 pub mod graphql;
@@ -17,9 +18,11 @@ pub mod owners;
 pub mod owners_graphql;
 pub mod publish;
 pub mod publish_graphql;
+pub mod saves;
 pub mod tag_list;
 pub mod tags;
 pub mod tags_graphql;
+pub mod uploads;
 
 use std::collections::HashMap;
 

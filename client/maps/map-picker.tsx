@@ -3,13 +3,14 @@ import { ReactNode, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { GameType } from '../../common/games/game-type'
+import { LocalMapFileDetails } from '../../common/map-library'
 import { SbMapId } from '../../common/maps'
 import { MapLens } from '../gql/graphql'
 import { OutlinedButton, TextButton } from '../material/button'
 import { EllipsizedText } from '../material/ellipsized-text'
 import { TabItem, Tabs } from '../material/tabs'
 import { useUserLocalStorageValue } from '../react/state-hooks'
-import { useAppDispatch } from '../redux-hooks'
+import { useAppDispatch, useAppSelector } from '../redux-hooks'
 import { SearchInput, SearchInputHandle } from '../search/search-input'
 import { bodyMedium, singleLine, titleLarge } from '../styles/typography'
 import { getMapInfo } from './action-creators'
@@ -39,6 +40,7 @@ import {
   validateSavedSort,
   withSearch,
 } from './map-catalog-params'
+import { isServerMap, MapChoice } from './map-choice'
 import {
   LocalMapList,
   LocalMapView,
@@ -338,9 +340,9 @@ const HiddenFileInput = styled.input`
 export interface MapPickerProps {
   mode: MapPickerMode
   /** The lobby's current map, marked in the listing. */
-  selectedMapId?: SbMapId
+  selectedMap?: MapChoice
   /** The maps in the lobby's queue, in order. Their tiles show where they sit in it. */
-  queuedMapIds?: ReadonlyArray<SbMapId>
+  queuedMaps?: ReadonlyArray<MapChoice>
   /** Whether the queue has room for more maps. Only used for {@link MapPickerMode.Queue}. */
   canQueueMore?: boolean
   /** The collection maps are added to. Required for {@link MapPickerMode.Collection}. */
@@ -355,8 +357,13 @@ export interface MapPickerProps {
    * for {@link MapPickerMode.Queue}, where it offers "Add all" on an opened collection.
    */
   onQueueMaps?: (mapIds: ReadonlyArray<SbMapId>) => void
-  /** Uploads map files the viewer picked from disk. */
-  onUploadFiles: (files: Iterable<File>) => void
+  /**
+   * When set, files on this PC that the server doesn't have are picked as they are, by calling this,
+   * instead of being uploaded to pick them.
+   */
+  onPickLocalFile?: (file: LocalMapFileDetails) => void
+  /** Called with the map files the viewer chose from disk, to upload them or to pick one. */
+  onFilesChosen: (files: Iterable<File>) => void
   onClose: () => void
 }
 
@@ -367,13 +374,14 @@ export interface MapPickerProps {
  */
 export function MapPicker({
   mode,
-  selectedMapId,
-  queuedMapIds,
+  selectedMap,
+  queuedMaps,
   canQueueMore = true,
   collection,
   onPick,
   onQueueMaps,
-  onUploadFiles,
+  onPickLocalFile,
+  onFilesChosen,
   onClose,
 }: MapPickerProps) {
   const { t } = useTranslation()
@@ -456,9 +464,18 @@ export function MapPicker({
     },
   }
 
+  const mapsById = useAppSelector(s => s.maps.byId)
+  const hashOf = (map: MapChoice) => (isServerMap(map) ? mapsById.get(map)?.hash : map.hash)
   const queuePositions = new Map<SbMapId, number[]>()
-  queuedMapIds?.forEach((mapId, i) => {
-    queuePositions.set(mapId, [...(queuePositions.get(mapId) ?? []), i + 1])
+  const queuePositionsByHash = new Map<string, number[]>()
+  queuedMaps?.forEach((map, i) => {
+    if (isServerMap(map)) {
+      queuePositions.set(map, [...(queuePositions.get(map) ?? []), i + 1])
+    }
+    const hash = hashOf(map)
+    if (hash) {
+      queuePositionsByHash.set(hash, [...(queuePositionsByHash.get(hash) ?? []), i + 1])
+    }
   })
 
   /** Makes a change to the collection for a pick of the file `mapId`, pending until it's done. */
@@ -477,10 +494,15 @@ export function MapPicker({
     setPendingMapId(undefined)
     setFailedMapId(undefined)
 
-    return async (mapId: SbMapId, familyId?: string) => {
+    return async (map: MapChoice, familyId?: string) => {
       if (isSuperseded()) {
         return true
       }
+      if (!isServerMap(map)) {
+        onPickLocalFile?.(map)
+        return true
+      }
+      const mapId = map
       if (mode === MapPickerMode.Collection && collection) {
         return changeCollection(mapId, () => collection.add(mapId, familyId))
       }
@@ -516,8 +538,14 @@ export function MapPicker({
   const pickOptions: MapPickOptions = {
     onPick: (mapId, familyId) => beginPick()(mapId, familyId),
     beginPick,
-    selectedMapId: mode === MapPickerMode.Map ? selectedMapId : undefined,
+    picksLocalFiles: !!onPickLocalFile,
+    selectedMapId:
+      mode === MapPickerMode.Map && selectedMap && isServerMap(selectedMap)
+        ? selectedMap
+        : undefined,
+    selectedHash: mode === MapPickerMode.Map && selectedMap ? hashOf(selectedMap) : undefined,
     queuePositions: mode === MapPickerMode.Queue ? queuePositions : undefined,
+    queuePositionsByHash: mode === MapPickerMode.Queue ? queuePositionsByHash : undefined,
     pendingMapId,
     failedMapId,
     disabled:
@@ -642,7 +670,7 @@ export function MapPicker({
                 ? t('maps.picker.queuedCount', {
                     defaultValue: '{{count}} maps in queue',
                     defaultValue_one: '{{count}} map in queue',
-                    count: queuedMapIds?.length ?? 0,
+                    count: queuedMaps?.length ?? 0,
                   })
                 : t('maps.picker.queueFull', 'Queue is full')}
             </QueueStatus>
@@ -671,8 +699,12 @@ export function MapPicker({
             />
           )}
           <OutlinedButton
-            label={t('maps.catalog.uploadMaps', 'Upload maps')}
-            iconStart='upload'
+            label={
+              onPickLocalFile
+                ? t('maps.picker.chooseFile', 'Choose file')
+                : t('maps.catalog.uploadMaps', 'Upload maps')
+            }
+            iconStart={onPickLocalFile ? 'file_open' : 'upload'}
             onClick={() => fileInputRef.current?.click()}
           />
         </ControlsRow>
@@ -683,10 +715,10 @@ export function MapPicker({
       <HiddenFileInput
         ref={fileInputRef}
         type='file'
-        multiple={true}
+        multiple={!onPickLocalFile}
         accept={MAP_FILE_EXTENSIONS.map(e => `.${e}`).join(',')}
         onChange={event => {
-          onUploadFiles(event.target.files ?? [])
+          onFilesChosen(event.target.files ?? [])
           event.target.value = ''
         }}
       />

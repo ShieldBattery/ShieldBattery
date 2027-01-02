@@ -2,7 +2,7 @@ import { TFunction } from 'i18next'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled, { keyframes } from 'styled-components'
-import { LocalMapFile, LocalMapInfo, LocalMapKind } from '../../common/map-library'
+import { LocalMapFile, LocalMapInfo, LocalMapKind, localMapName } from '../../common/map-library'
 import { urlForMap } from '../../common/map-url'
 import { filterColorCodes, SbMapId, Tileset, tilesetToName } from '../../common/maps'
 import { matchmakingTypeToLabel } from '../../common/matchmaking'
@@ -217,6 +217,19 @@ const QueueChip = styled.div`
   pointer-events: none;
 `
 
+/** Says where a map sits in the lobby's map queue. */
+function InQueueChip({ positions }: { positions: ReadonlyArray<number> }) {
+  const { t } = useTranslation()
+  return (
+    <QueueChip>
+      {t('maps.picker.inQueue', {
+        defaultValue: '{{positions}} in queue',
+        positions: positions.map(p => `#${p}`).join(', '),
+      })}
+    </QueueChip>
+  )
+}
+
 /** A word over the top left corner of a map or collection image, such as "New". */
 export const TileBadge = styled.div`
   ${labelSmall};
@@ -355,8 +368,13 @@ export interface MapTileProps {
   /** When the map was added to the viewer's maps, for {@link MapTileSignal.Added}. */
   addedAt?: string
   /**
+   * How many of the map's versions are among the viewer's own maps, for a tile with
+   * `onRemovedFromLibrary`.
+   */
+  libraryVersionCount?: number
+  /**
    * Whether the tile has a menu with actions for one of the viewer's own maps. Called with the
-   * map's id once it has been removed from them.
+   * map's id once all of the map's versions have been removed from them.
    */
   onRemovedFromLibrary?: (id: SbMapId) => void
   /** The width the tile's image is expected to be drawn at, in CSS pixels. */
@@ -393,6 +411,7 @@ export function MapTile({
   map: mapRef,
   signal,
   addedAt,
+  libraryVersionCount = 1,
   onRemovedFromLibrary,
   imageSize,
   pick,
@@ -430,12 +449,7 @@ export function MapTile({
           <BottomChips>
             {pick?.markedLabel ? <QueueChip>{pick.markedLabel}</QueueChip> : null}
             {!pick?.markedLabel && pick?.queuePositions?.length ? (
-              <QueueChip>
-                {t('maps.picker.inQueue', {
-                  defaultValue: '{{positions}} in queue',
-                  positions: pick.queuePositions.map(p => `#${p}`).join(', '),
-                })}
-              </QueueChip>
+              <InQueueChip positions={pick.queuePositions} />
             ) : null}
             {poolTypes.length ? (
               <PoolChips>
@@ -498,7 +512,11 @@ export function MapTile({
       {onRemovedFromLibrary ? (
         <LibraryFooter>
           {map.listed ? null : <UnlistedChip>{t('maps.page.unlisted', 'Unlisted')}</UnlistedChip>}
-          <LibraryMapMenu map={map} onRemoved={onRemovedFromLibrary} />
+          <LibraryMapMenu
+            map={map}
+            versionCount={libraryVersionCount}
+            onRemoved={onRemovedFromLibrary}
+          />
         </LibraryFooter>
       ) : (
         <CornerActions>
@@ -670,9 +688,11 @@ function MapTileSignalLine({
 
 function LibraryMapMenu({
   map,
+  versionCount,
   onRemoved,
 }: {
   map: Pick<TileMap, 'id' | 'name' | 'listed' | 'publisher'>
+  versionCount: number
   onRemoved: (id: SbMapId) => void
 }) {
   const { t } = useTranslation()
@@ -684,21 +704,26 @@ function LibraryMapMenu({
   const canUnpublish = map.listed && !!selfUser && map.publisher?.id === selfUser.id
   const [anchorRef, anchorX, anchorY, refreshAnchorPos] = useRefAnchorPosition('right', 'bottom')
   const [open, openMenu, closeMenu] = usePopoverController({ refreshAnchorPos })
+  const hasMoreVersions = versionCount > 1
 
   const onRemove = () => {
     dispatch(
-      removeFromMyMaps(mapId, {
-        onSuccess: () => {
-          snackbarController.showSnackbar(
-            t('maps.server.removedFromMyMaps', 'Removed from Your maps'),
-          )
-          onRemoved(mapId)
+      removeFromMyMaps(
+        mapId,
+        { allVersions: hasMoreVersions },
+        {
+          onSuccess: () => {
+            snackbarController.showSnackbar(
+              t('maps.server.removedFromMyMaps', 'Removed from Your maps'),
+            )
+            onRemoved(mapId)
+          },
+          onError: () =>
+            snackbarController.showSnackbar(
+              t('maps.server.removeFromMyMapsError', "Couldn't remove from Your maps"),
+            ),
         },
-        onError: () =>
-          snackbarController.showSnackbar(
-            t('maps.server.removeFromMyMapsError', "Couldn't remove from Your maps"),
-          ),
-      }),
+      ),
     )
   }
 
@@ -755,7 +780,11 @@ function LibraryMapMenu({
             />
           ) : null}
           <DestructiveMenuItem
-            text={t('maps.thumbnail.removeFromMyMaps', 'Remove from Your maps')}
+            text={
+              hasMoreVersions
+                ? t('maps.catalog.removeAllVersions', 'Remove all versions from Your maps')
+                : t('maps.thumbnail.removeFromMyMaps', 'Remove from Your maps')
+            }
             icon={<MaterialIcon icon='delete' />}
             onClick={() => {
               closeMenu()
@@ -786,23 +815,15 @@ function localMapMeta(map: LocalMapInfo, t: TFunction): string {
   )
 }
 
-/** The name a map file on this PC goes by: its own name, else its file name. */
-export function localMapName(file: LocalMapFile): string {
-  if (file.map?.name) {
-    return file.map.name
-  }
-  const dot = file.fileName.lastIndexOf('.')
-  return dot === -1 ? file.fileName : file.fileName.slice(0, dot)
-}
-
 /**
  * A map file on this PC, read from the file itself, with an image the app renders from the
- * StarCraft install. Choosing it uses the server's copy of the map, uploading the file first if the
- * server doesn't have one.
+ * StarCraft install.
  */
 export function LocalMapTile({
   file,
   upload,
+  selected = false,
+  queuePositions,
   disabled = false,
   folderLabel,
   onActivate,
@@ -810,6 +831,10 @@ export function LocalMapTile({
   file: LocalMapFile
   /** What's happening with the file since it was chosen, until that's done or if it failed. */
   upload?: LocalMapUpload
+  /** Whether this is the map currently chosen for the lobby. */
+  selected?: boolean
+  /** Where the map sits in the lobby's map queue (1-based), if it's queued. */
+  queuePositions?: ReadonlyArray<number>
   disabled?: boolean
   /** Where the file is, for listings that span folders. */
   folderLabel?: string
@@ -856,8 +881,12 @@ export function LocalMapTile({
         disabled={!readable || busy || disabled}
         title={file.path}
         onClick={onActivate}>
-        <LocalImage ref={imageAreaRef}>
-          <MaterialIcon icon={readable ? 'map' : 'block'} size={40} />
+        <LocalImage ref={imageAreaRef} $selected={selected}>
+          {readable ? (
+            <PendingImageIcon icon='map' size={40} />
+          ) : (
+            <MaterialIcon icon='block' size={40} />
+          )}
           {image.src ? (
             <LocalMapImg
               src={image.src}
@@ -873,6 +902,11 @@ export function LocalMapTile({
           ) : null}
           {uploading && upload.progress !== undefined ? (
             <UploadProgressBar progress={upload.progress} overImage={!!image.src} />
+          ) : null}
+          {queuePositions?.length ? (
+            <BottomChips>
+              <InQueueChip positions={queuePositions} />
+            </BottomChips>
           ) : null}
           {upload?.checking ? (
             <PendingOverlay>
@@ -897,7 +931,7 @@ export function LocalMapTile({
   )
 }
 
-const LocalImage = styled.div`
+const LocalImage = styled.div<{ $selected: boolean }>`
   position: relative;
   aspect-ratio: 1;
   width: 100%;
@@ -918,6 +952,24 @@ const LocalImage = styled.div`
   ${TilePickButton}:hover:not(:disabled) & {
     outline: 2px solid var(--theme-outline-variant);
   }
+
+  && {
+    ${props => (props.$selected ? 'outline: 2px solid var(--theme-amber);' : '')}
+  }
+`
+
+const fadeIn = keyframes`
+  from {
+    opacity: 0;
+  }
+`
+
+/**
+ * Stands in for a picture that's slow to load, or that can't be. Most load within a few frames, so
+ * it waits before showing instead of flashing.
+ */
+const PendingImageIcon = styled(MaterialIcon)`
+  animation: ${fadeIn} 150ms linear 400ms backwards;
 `
 
 /** Covers the tile's icon once the app's render of the file has loaded. */

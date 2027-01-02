@@ -12,5 +12,14 @@ export async function hashMapFile(file: File): Promise<string> {
   bytes.set(extension)
   bytes.set(contents, extension.length)
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
-  return Array.from(digest, b => b.toString(16).padStart(2, '0')).join('')
+  return toHex(digest)
+}
+
+/** The hash that {@link hashMapFile} gives for a map file, from its `MapFile.id`, which has it in base64. */
+export function mapFileIdToHash(id: string): string {
+  return toHex(Uint8Array.from(atob(id), c => c.charCodeAt(0)))
+}
+
+function toHex(bytes: Uint8Array): string {
+  return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
 }

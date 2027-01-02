@@ -3,8 +3,8 @@ import { Worker } from 'node:worker_threads'
 import createDeferred, { Deferred } from '../../common/async/deferred'
 import { getErrorStack } from '../../common/errors'
 import { TypedIpcMain, TypedIpcSender } from '../../common/ipc'
+import { LocalMapRootFolder } from '../../common/map-library'
 import log from '../logger'
-import { MapRootFolder } from './map-folders'
 import {
   CallRequest,
   FromWorkerMessage,
@@ -18,7 +18,7 @@ const MAX_CONSECUTIVE_RESTARTS = 5
 export interface LocalMapLibraryOptions {
   /** Absolute path to the SQLite index file. */
   dbPath: string
-  roots: ReadonlyArray<MapRootFolder>
+  roots: ReadonlyArray<LocalMapRootFolder>
   /** Returns the sender for the current renderer window, so events reach a recreated window. */
   getSender: () => TypedIpcSender
 }
@@ -35,7 +35,7 @@ export class LocalMapLibraryService {
   private consecutiveRestarts = 0
   private readonly pending = new Map<number, Deferred<any>>()
   /** Kept here so a restarted worker indexes the latest folders, not the ones it started with. */
-  private roots: ReadonlyArray<MapRootFolder>
+  private roots: ReadonlyArray<LocalMapRootFolder>
 
   constructor(private readonly options: LocalMapLibraryOptions) {
     this.roots = options.roots
@@ -54,7 +54,7 @@ export class LocalMapLibraryService {
   }
 
   /** Swaps the indexed folders. */
-  setRoots(roots: ReadonlyArray<MapRootFolder>): void {
+  setRoots(roots: ReadonlyArray<LocalMapRootFolder>): void {
     this.roots = roots
     this.call('setRoots', [...roots]).catch(err => {
       log.error(`Error updating the map folders: ${getErrorStack(err)}`)

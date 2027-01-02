@@ -1158,7 +1158,7 @@ function DraftMapsPicker({
       <MapPicker
         mode={MapPickerMode.Collection}
         collection={target}
-        onUploadFiles={uploadFiles}
+        onFilesChosen={uploadFiles}
         onClose={onClose}
       />
     </PickerRoot>

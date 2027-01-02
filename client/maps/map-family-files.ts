@@ -31,18 +31,19 @@ function compareNewest(a: { firstSeenAt: string }, b: { firstSeenAt: string }): 
 
 /**
  * Orders a map's files for its Files card: the default (the file players get) first, then the
- * most played, then the newest.
+ * most played, then the newest. The files of a map with no listed file are ordered newest first.
  */
 export function orderFamilyFiles<
-  T extends Pick<FamilyFileFacts, 'id' | 'firstSeenAt' | 'gamesTotal'>,
+  T extends Pick<FamilyFileFacts, 'id' | 'listed' | 'firstSeenAt' | 'gamesTotal'>,
 >(files: ReadonlyArray<T>, currentId: SbMapId): T[] {
+  const anyListed = files.some(f => f.listed)
   return files.toSorted((a, b) => {
     if (a.id === currentId) {
       return -1
     } else if (b.id === currentId) {
       return 1
     }
-    return b.gamesTotal - a.gamesTotal || compareNewest(a, b)
+    return (anyListed ? b.gamesTotal - a.gamesTotal : 0) || compareNewest(a, b)
   })
 }
 
@@ -77,11 +78,12 @@ const SWITCH_LEAD_GAMES = 10
 
 /**
  * Predicts the file players will get for a map holding `files`, the same way the server picks it:
- * staff's `defaultMapId` while it's eligible, otherwise the most played eligible file (in the last
- * 28 days, then ever), then the newest. A file is eligible when it's listed, or when none of the
- * map's files are. With `keepCurrent`, an eligible `incumbentId` stays unless the most played file
- * leads it by a clear margin. The server's stats can be newer than the client's, so this is a
- * prediction.
+ * staff's `defaultMapId` while it's listed, otherwise the most played listed file (in the last 28
+ * days, then ever), then the newest. With `keepCurrent`, a listed `incumbentId` stays unless the most
+ * played file leads it by a clear margin. For a map with no listed file, it's the newest file.
+ *
+ * This is a prediction: the server's stats can be newer than the client's, and the server doesn't
+ * let a copy of an older file, uploaded by someone else, count as the newest.
  */
 export function predictCurrentFile(
   files: ReadonlyArray<FamilyFileFacts>,
@@ -91,23 +93,20 @@ export function predictCurrentFile(
     keepCurrent,
   }: { defaultMapId?: SbMapId; incumbentId?: SbMapId; keepCurrent: boolean },
 ): SbMapId | undefined {
-  const anyListed = files.some(f => f.listed)
-  const eligible = files.filter(f => f.listed || !anyListed)
-  if (defaultMapId && eligible.some(f => f.id === defaultMapId)) {
+  const compareNewestThenId = (a: FamilyFileFacts, b: FamilyFileFacts) =>
+    compareNewest(a, b) || (a.id < b.id ? -1 : 1)
+  const listed = files.filter(f => f.listed)
+  if (!listed.length) {
+    return files.toSorted(compareNewestThenId)[0]?.id
+  }
+  if (defaultMapId && listed.some(f => f.id === defaultMapId)) {
     return defaultMapId
   }
 
-  const derived = eligible.toSorted(
-    (a, b) =>
-      b.games28d - a.games28d ||
-      b.gamesTotal - a.gamesTotal ||
-      compareNewest(a, b) ||
-      (a.id < b.id ? -1 : 1),
+  const derived = listed.toSorted(
+    (a, b) => b.games28d - a.games28d || b.gamesTotal - a.gamesTotal || compareNewestThenId(a, b),
   )[0]
-  if (!derived) {
-    return undefined
-  }
-  const incumbent = keepCurrent ? eligible.find(f => f.id === incumbentId) : undefined
+  const incumbent = keepCurrent ? listed.find(f => f.id === incumbentId) : undefined
   if (
     incumbent &&
     !(

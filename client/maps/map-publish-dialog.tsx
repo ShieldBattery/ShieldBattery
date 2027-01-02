@@ -8,6 +8,7 @@ import swallowNonBuiltins from '../../common/async/swallow-non-builtins'
 import { urlForMapCompare } from '../../common/map-url'
 import { filterColorCodes, SbMapId } from '../../common/maps'
 import { makeSbUserId } from '../../common/users/sb-user-id'
+import { useHasAnyPermission } from '../admin/admin-permissions'
 import { useSelfUser } from '../auth/auth-utils'
 import { CommonDialogProps } from '../dialogs/common-dialog-props'
 import { FragmentType, graphql, useFragment } from '../gql'
@@ -38,13 +39,19 @@ import {
   singleLine,
   titleSmall,
 } from '../styles/typography'
-import { joinedMessage, mergedMessage } from './map-add-file'
+import { mergedMessage, publishedInMapMessage } from './map-add-file'
 import { urlForMapFile } from './map-family-files'
 import { MapFileImage } from './map-image'
 import { MakeRecommendedCheckBox, useMakeRecommended } from './map-make-recommended'
 import { pickOrOnlyChoice } from './map-owner'
 import { claimErrorText, errorCode, ownerErrorText, useClaimMapOwner } from './map-owner-actions'
 import { publishBlockedReasonText, publishErrorText, publishEvidenceText } from './map-publish'
+import {
+  SuggestionImage,
+  SuggestionMeta,
+  SuggestionRow,
+  SuggestionText,
+} from './map-suggestion-parts'
 import { MapTagNames, publishTagsToSend, useMapTagList } from './map-tags'
 import { MapTagToggleChips } from './map-tags-dialog'
 
@@ -102,6 +109,10 @@ export const MapPublish_PreviewFragment = graphql(/* GraphQL */ `
     existingMap {
       id
       name
+      listed
+      owner {
+        id
+      }
     }
     suggestions {
       id
@@ -350,43 +361,8 @@ const CompareLink = styled(Link)`
   z-index: 1;
 `
 
-const SuggestionRow = styled.div`
-  width: 100%;
-  min-width: 0;
-  padding-block: 4px;
-
-  display: flex;
-  align-items: center;
-  gap: 12px;
-`
-
-const SuggestionImage = styled.div`
-  width: 64px;
-  height: 64px;
-  flex-shrink: 0;
-  overflow: hidden;
-
-  border-radius: 4px;
-  background-color: var(--theme-container-low);
-`
-
-const SuggestionText = styled.div`
-  flex: 1 1 auto;
-  min-width: 0;
-
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-`
-
 const SuggestionName = styled(EllipsizedText)`
   ${titleSmall};
-`
-
-const SuggestionMeta = styled.div`
-  ${bodySmall};
-  ${singleLine};
-  color: var(--theme-on-surface-variant);
 `
 
 /** Why a map is suggested, and a link comparing its file with the file being published. */
@@ -562,14 +538,18 @@ function SuggestionPair({
 /** How the publisher answers whether a file is a version of a suggested map. */
 export interface PublishAnswer {
   kind: MapPublishAnswerKind
-  /** The suggested map the answer is about. Unset for `KEEP`. */
+  /**
+   * The suggested map the answer is about. For `KEEP`, the map the file is already in, if that has
+   * listed files.
+   */
   family?: { id: string; name: string }
 }
 
 /** What else happens when a file is published. */
 export interface PublishOptions {
   /**
-   * Whether the file, which joins a map the current user owns, becomes that map's recommended file.
+   * Whether the file becomes the recommended file of the map it's published in, which the current user
+   * can pick.
    */
   makeRecommended: boolean
   /** Whether the current user becomes the maker of the file's map. */
@@ -628,6 +608,8 @@ export function PublishDialogContents({
   const [makeRecommended, setMakeRecommended] = useState(true)
   const [claim, setClaim] = useState(false)
   const [pickedTags, setPickedTags] = useState<string[]>()
+  const selfUser = useSelfUser()
+  const canManageMaps = useHasAnyPermission('manageMaps')
 
   const title = t('maps.publish.title', 'Publish map')
   if (!preview || !file || !suggestions) {
@@ -672,21 +654,28 @@ export function PublishDialogContents({
     !preview.blockedReason &&
     !preview.existingMap &&
     (suggestions.length > 1 || ownedChoices.length > 0)
-  // Whether publishing leaves the file as the only file of its map, which can then get tags: it
-  // isn't in a map with other files, and where a list picks the answer, the option chosen keeps the
-  // file as a map of its own (with nothing chosen yet, or a map to join chosen, it doesn't). The
+  // The published map the file is already in, unlike one whose first version is being published
+  const listedMap = preview.existingMap?.listed ? preview.existingMap : undefined
+  // Whether publishing makes the file the only listed file of its map, which can then get tags: none
+  // of its map's other files is listed, and where a list picks the answer, the option chosen keeps
+  // the file as a map of its own (with nothing chosen yet, or a map to join chosen, it doesn't). The
   // picked tags are kept while the row is hidden.
   const offersTags =
-    !preview.blockedReason &&
-    !preview.existingMap &&
-    (!choosesFromList || chosenValue === NONE_VALUE)
+    !preview.blockedReason && !listedMap && (!choosesFromList || chosenValue === NONE_VALUE)
   // Not offered while the buttons ask whether the file is a version of someone's map: only one of
   // the answers would make the publisher its maker
   const offersClaim = preview.canClaim && (choosesFromList ? offersTags : !suggestions.length)
+  // The only listed file of a map is its recommended one anyway
+  const picksRecommended =
+    !preview.blockedReason &&
+    !!listedMap &&
+    (canManageMaps || (!!selfUser && listedMap.owner?.id === selfUser.id))
   const publishAs = (answer: PublishAnswer) =>
     onPublish(answer, {
       makeRecommended:
-        answer.kind === MapPublishAnswerKind.Join && isOwned(answer.family?.id) && makeRecommended,
+        makeRecommended &&
+        (picksRecommended ||
+          (answer.kind === MapPublishAnswerKind.Join && isOwned(answer.family?.id))),
       claim: answer.kind === MapPublishAnswerKind.Keep && offersClaim && claim,
       tags: offersTags ? publishTagsToSend(answer.kind, initialTags, selectedTags) : null,
     })
@@ -714,8 +703,8 @@ export function PublishDialogContents({
         }),
       )
     }
-  } else if (preview.existingMap) {
-    const mapName = filterColorCodes(preview.existingMap.name)
+  } else if (listedMap) {
+    const mapName = filterColorCodes(listedMap.name)
     body = (
       <BodyText>
         <Trans t={t} i18nKey='maps.publish.existingMap'>
@@ -724,8 +713,13 @@ export function PublishDialogContents({
         </Trans>
       </BodyText>
     )
-    buttons = [cancelButton, keepButton]
-  } else if (!suggestions.length && !ownedChoices.length) {
+    buttons = [
+      cancelButton,
+      button('publish', publishLabel, () =>
+        publishAs({ kind: MapPublishAnswerKind.Keep, family: listedMap }),
+      ),
+    ]
+  } else if (preview.existingMap || (!suggestions.length && !ownedChoices.length)) {
     body = (
       <BodyText>
         <Trans t={t} i18nKey='maps.publish.ownPage'>
@@ -834,7 +828,7 @@ export function PublishDialogContents({
       <Layout>
         {errorMessage ? <ErrorText>{errorMessage}</ErrorText> : null}
         {body}
-        {isOwned(joinTarget) ? (
+        {picksRecommended || isOwned(joinTarget) ? (
           <MakeRecommendedCheckBox
             checked={makeRecommended}
             disabled={sending}
@@ -975,12 +969,12 @@ export function MapPublishDialog({ fileId, selectedId, onCancel, close }: MapPub
             'maps.publish.heldForReview',
             'Sent to staff for review. It will be published once approved.',
           )
-        } else if (answer.kind === MapPublishAnswerKind.Join) {
+        } else if (answer.family && answer.kind !== MapPublishAnswerKind.Unsure) {
           const recommended = await makeFileRecommended(
             fileId,
-            makeRecommended && published.file.listed && published.family.id === answer.family?.id,
+            makeRecommended && published.file.listed && published.family.id === answer.family.id,
           )
-          message = joinedMessage({ mapName, recommended, published: true }, t)
+          message = publishedInMapMessage({ mapName, recommended }, t)
         } else if (answer.kind === MapPublishAnswerKind.Unsure) {
           message = t(
             'maps.publish.publishedUnsure',

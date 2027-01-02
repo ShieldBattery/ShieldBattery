@@ -1,14 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import styled from 'styled-components'
 import { TypedIpcRenderer } from '../../../common/ipc'
-import { MaterialIcon } from '../../icons/material/material-icon'
 import logger from '../../logging/logger'
-import { IconButton, OutlinedButton } from '../../material/button'
 import { CheckBox } from '../../material/check-box'
-import { Tooltip } from '../../material/tooltip'
 import { useAppDispatch, useAppSelector } from '../../redux-hooks'
-import { bodySmall, singleLine, titleSmall } from '../../styles/typography'
 import { mergeLocalSettings } from '../action-creators'
 import {
   FormContainer,
@@ -16,97 +11,10 @@ import {
   SettingsSectionDescription,
   SettingsSectionHeader,
 } from '../settings-content'
+import { FolderList } from './folder-list'
 import { ReplayNameTemplateEditor } from './replay-name-template-editor'
 
 const ipcRenderer = new TypedIpcRenderer()
-
-/**
- * Removes duplicate folders case-insensitively (Windows paths compare case-insensitively), keeping
- * the first occurrence's original casing.
- */
-function dedupeFolders(folders: ReadonlyArray<string>): string[] {
-  const seen = new Set<string>()
-  const result: string[] = []
-  for (const folder of folders) {
-    const key = folder.toLowerCase()
-    if (!seen.has(key)) {
-      seen.add(key)
-      result.push(folder)
-    }
-  }
-  return result
-}
-
-/**
- * The final path segment (folder name) of an absolute path, used as the row's prominent label with
- * the full path shown beneath it. Handles both `\` (Windows) and `/` separators and any trailing
- * separator; falls back to the whole (trimmed) path for something without a separator (e.g. a drive
- * root).
- */
-function folderDisplayName(folder: string): string {
-  const trimmed = folder.replace(/[/\\]+$/, '')
-  return trimmed.replace(/^.*[/\\]/, '') || trimmed
-}
-
-const FolderList = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-`
-
-const FolderRow = styled.div`
-  min-height: 56px;
-  padding: 8px 8px 8px 12px;
-
-  display: flex;
-  align-items: center;
-  gap: 12px;
-
-  border-radius: 8px;
-
-  &:hover {
-    background-color: rgb(from var(--theme-on-surface) r g b / 0.08);
-  }
-`
-
-const FolderIconTile = styled.div`
-  flex-shrink: 0;
-  width: 40px;
-  height: 40px;
-
-  display: flex;
-  align-items: center;
-  justify-content: center;
-
-  border-radius: 8px;
-  background-color: var(--theme-container-high);
-  color: var(--theme-on-surface-variant);
-`
-
-const FolderText = styled.div`
-  flex: 1 1 auto;
-  min-width: 0;
-
-  display: flex;
-  flex-direction: column;
-`
-
-const FolderName = styled.div`
-  ${titleSmall};
-  ${singleLine};
-`
-
-const FolderPath = styled.div`
-  ${bodySmall};
-  ${singleLine};
-
-  color: var(--theme-on-surface-variant);
-`
-
-const AddFolderButton = styled(OutlinedButton)`
-  align-self: flex-start;
-  margin-top: 12px;
-`
 
 export function AppReplaySettings() {
   const { t } = useTranslation()
@@ -142,33 +50,10 @@ export function AppReplaySettings() {
   const saveFolders = (folders: ReadonlyArray<string>) => {
     dispatch(
       mergeLocalSettings(
-        { replayLibraryFolders: dedupeFolders(folders) },
+        { replayLibraryFolders: folders },
         { onSuccess: () => {}, onError: () => {} },
       ),
     )
-  }
-
-  const onAddFolderClick = () => {
-    Promise.resolve()
-      .then(async () => {
-        const selection = await ipcRenderer.invoke('settingsBrowseForFolder', {
-          title: t('settings.app.replays.addFolderTitle', 'Select a replay folder'),
-          defaultPath: configuredFolders[0] ?? defaultFolder,
-        })!
-        if (selection.canceled || selection.filePaths.length === 0) {
-          return
-        }
-        saveFolders([...configuredFolders, selection.filePaths[0]])
-      })
-      .catch(err => {
-        logger.error(`Failed to browse for a replay folder: ${err?.stack ?? err}`)
-      })
-  }
-
-  const onRemoveFolder = (folder: string) => {
-    // Removing every folder saves `[]`, which persists: nothing is indexed until the user adds a
-    // folder again.
-    saveFolders(configuredFolders.filter(f => f !== folder))
   }
 
   const onQuickOpenChange = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -179,8 +64,6 @@ export function AppReplaySettings() {
       ),
     )
   }
-
-  const removeFolderLabel = t('settings.app.replays.removeFolder', 'Remove folder')
 
   return (
     <FormContainer>
@@ -197,31 +80,11 @@ export function AppReplaySettings() {
           )}
         </SettingsSectionDescription>
 
-        <FolderList>
-          {configuredFolders.map(folder => (
-            <FolderRow key={folder}>
-              <FolderIconTile>
-                <MaterialIcon icon='folder' />
-              </FolderIconTile>
-              <FolderText>
-                <FolderName title={folder}>{folderDisplayName(folder)}</FolderName>
-                <FolderPath title={folder}>{folder}</FolderPath>
-              </FolderText>
-              <Tooltip text={removeFolderLabel}>
-                <IconButton
-                  icon={<MaterialIcon icon='delete' />}
-                  ariaLabel={removeFolderLabel}
-                  onClick={() => onRemoveFolder(folder)}
-                />
-              </Tooltip>
-            </FolderRow>
-          ))}
-        </FolderList>
-
-        <AddFolderButton
-          label={t('settings.app.replays.addFolder', 'Add folder')}
-          iconStart='add'
-          onClick={onAddFolderClick}
+        <FolderList
+          folders={configuredFolders}
+          browseTitle={t('settings.app.replays.addFolderTitle', 'Select a replay folder')}
+          browsePath={configuredFolders[0] ?? defaultFolder}
+          onChange={saveFolders}
         />
       </SectionContainer>
       <SectionContainer>

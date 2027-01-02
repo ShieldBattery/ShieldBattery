@@ -50,6 +50,19 @@ describe('maps/map-family-files/orderFamilyFiles', () => {
     ])
   })
 
+  test('puts the newest first in a map with no listed file, whatever is played most', () => {
+    const files = [
+      file(1, { listed: false, gamesTotal: 50 }),
+      file(2, { listed: false, firstSeenAt: '2026-03-01T00:00:00.000Z' }),
+      file(3, { listed: false, firstSeenAt: '2026-02-01T00:00:00.000Z', gamesTotal: 5 }),
+    ]
+    expect(orderFamilyFiles(files, fileId(2)).map(f => f.id)).toEqual([
+      fileId(2),
+      fileId(3),
+      fileId(1),
+    ])
+  })
+
   test("doesn't change the list it's given", () => {
     const files = [file(1), file(2, { gamesTotal: 3 })]
     orderFamilyFiles(files, fileId(1))
@@ -84,7 +97,7 @@ describe('maps/map-family-files/visibleFamilyFiles', () => {
 })
 
 describe('maps/map-family-files/predictCurrentFile', () => {
-  test("uses staff's pick while it's eligible", () => {
+  test("uses staff's pick while it's listed", () => {
     const files = [file(1, { games28d: 100 }), file(2)]
     expect(predictCurrentFile(files, { defaultMapId: fileId(2), keepCurrent: true })).toBe(
       fileId(2),
@@ -98,9 +111,24 @@ describe('maps/map-family-files/predictCurrentFile', () => {
     )
   })
 
-  test('picks among unlisted files when none is listed', () => {
-    const files = [file(1, { listed: false }), file(2, { listed: false, games28d: 3 })]
-    expect(predictCurrentFile(files, { keepCurrent: false })).toBe(fileId(2))
+  test('is the newest when none is listed, whatever is picked, played or current', () => {
+    const files = [
+      file(1, { listed: false, games28d: 100, gamesTotal: 100 }),
+      file(2, { listed: false, firstSeenAt: '2026-03-01T00:00:00.000Z' }),
+      file(3, { listed: false, firstSeenAt: '2026-02-01T00:00:00.000Z' }),
+    ]
+    expect(
+      predictCurrentFile(files, {
+        defaultMapId: fileId(3),
+        incumbentId: fileId(1),
+        keepCurrent: true,
+      }),
+    ).toBe(fileId(2))
+  })
+
+  test('is a listed file once there is one, even when an unlisted one is newer', () => {
+    const files = [file(1), file(2, { listed: false, firstSeenAt: '2026-03-01T00:00:00.000Z' })]
+    expect(predictCurrentFile(files, { incumbentId: fileId(2), keepCurrent: true })).toBe(fileId(1))
   })
 
   test('derives by 28-day games, then all-time games, then the newest', () => {

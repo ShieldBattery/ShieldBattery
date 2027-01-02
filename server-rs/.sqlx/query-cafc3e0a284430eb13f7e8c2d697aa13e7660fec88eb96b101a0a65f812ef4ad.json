@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n                INSERT INTO maps (hash, extension, title, description, width, height, tileset,\n                    players_melee, players_ums, lobby_init_data, is_eud, parser_version,\n                    image_version, start_locations, ums_content, render_version, render_fallback,\n                    render_failed_version, render_error, family_id)\n                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1, $13, $14, $15, $16,\n                    $17, $18, sb_uuid())\n                ON CONFLICT (hash) DO NOTHING\n                RETURNING id as \"id: SbMapId\", family_id\n            ",
+  "query": "\n                INSERT INTO maps (hash, extension, title, description, width, height, tileset,\n                    players_melee, players_ums, lobby_init_data, is_eud, parser_version,\n                    image_version, start_locations, ums_content, render_version, render_fallback,\n                    render_failed_version, render_error, uploaded_by, family_id)\n                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1, $13, $14, $15, $16,\n                    $17, $18, $19, sb_uuid())\n                ON CONFLICT (hash) DO NOTHING\n                RETURNING id as \"id: SbMapId\", family_id\n            ",
   "describe": {
     "columns": [
       {
@@ -45,7 +45,8 @@
         "Int4",
         "Bool",
         "Int4",
-        "Text"
+        "Text",
+        "Int4"
       ]
     },
     "nullable": [
@@ -53,5 +54,5 @@
       false
     ]
   },
-  "hash": "ab01d6cf3a32adcd99a76cc7ad6bc315a5cde14683ca38348530b00d2243ba96"
+  "hash": "cafc3e0a284430eb13f7e8c2d697aa13e7660fec88eb96b101a0a65f812ef4ad"
 }

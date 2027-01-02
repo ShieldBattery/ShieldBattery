@@ -1,7 +1,13 @@
 import type { MapSummary } from '@shieldbattery/broodmap'
 import { describe, expect, test } from 'vitest'
 import { LocalMapKind } from '../../common/map-library'
-import { filterColorCodes, normalizeSearch, sortName, toLocalMapInfo } from './map-summary'
+import {
+  filterColorCodes,
+  normalizeSearch,
+  sortName,
+  toLocalMapDetails,
+  toLocalMapInfo,
+} from './map-summary'
 
 const HUMAN = 6
 const COMPUTER = 5
@@ -31,6 +37,41 @@ function summary(overrides: Partial<MapSummary> = {}): MapSummary {
     ...overrides,
   }
 }
+
+describe('app/map-library/map-summary/toLocalMapDetails', () => {
+  test('counts the slots of UMS and of every other game type apart', () => {
+    const details = toLocalMapDetails(
+      summary({
+        startLocations: 4,
+        players: [
+          { controller: HUMAN, race: ANY_RACE, force: 0 },
+          { controller: HUMAN, race: ANY_RACE, force: 1 },
+          { controller: HUMAN, race: ANY_RACE, force: 1 },
+          { controller: COMPUTER, race: ANY_RACE, force: 1 },
+          ...Array.from({ length: 4 }, () => ({ controller: INACTIVE, race: ANY_RACE, force: 0 })),
+        ],
+      }),
+    )
+
+    expect(details.slots).toBe(4)
+    expect(details.umsSlots).toBe(3)
+  })
+
+  test('has no slots of either kind when no player can be in the game', () => {
+    const details = toLocalMapDetails(
+      summary({
+        players: Array.from({ length: 8 }, () => ({
+          controller: INACTIVE,
+          race: ANY_RACE,
+          force: 0,
+        })),
+      }),
+    )
+
+    expect(details.slots).toBe(0)
+    expect(details.umsSlots).toBe(0)
+  })
+})
 
 describe('app/map-library/map-summary/toLocalMapInfo', () => {
   test('a map with melee triggers and two human slots is melee', () => {

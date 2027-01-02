@@ -46,6 +46,7 @@ export const MapComparePicker_FamilyFragment = graphql(/* GraphQL */ `
   fragment MapComparePicker_FamilyFragment on MapFamily {
     id
     name
+    listed
     current {
       id
     }
@@ -336,7 +337,11 @@ function FilesGroup({
             }),
           ]
           if (file.id === family.current.id) {
-            meta.unshift(t('maps.files.recommended', 'Recommended'))
+            meta.unshift(
+              family.listed
+                ? t('maps.files.recommended', 'Recommended')
+                : t('maps.files.newest', 'Newest'),
+            )
           }
           if (!file.listed) {
             meta.push(t('maps.page.unlisted', 'Unlisted'))

@@ -5,7 +5,7 @@ import type { ScrHotkeyAction } from '../../common/hotkeys/scr-hotkey-data'
 import { TranslationLanguage } from '../../common/i18n'
 import { ClientLeagueUserChangeJson, LeagueId, LeagueJson } from '../../common/leagues/leagues'
 import { SbLobbyId } from '../../common/lobbies/sb-lobby-id'
-import { SbMapId } from '../../common/maps'
+import { MapExtension, SbMapId } from '../../common/maps'
 import {
   CancelLoadingEvent,
   LobbyViolationPenaltyEvent,
@@ -82,6 +82,7 @@ export enum DialogType {
   MapOwnerEdit = 'mapOwnerEdit',
   MapOwnerRelinquish = 'mapOwnerRelinquish',
   MapPreview = 'mapPreview',
+  LocalMapPreview = 'localMapPreview',
   MapPublish = 'mapPublish',
   MapTagDelete = 'mapTagDelete',
   MapTagEdit = 'mapTagEdit',
@@ -539,10 +540,12 @@ type MapUploadConfirmDialogPayload = BaseDialogPayload<
 type MapOwnerAddFileDialogPayload = BaseDialogPayload<
   typeof DialogType.MapOwnerAddFile,
   {
-    /** The map the viewer owns, to add files to. */
+    /** The map to add files to. */
     familyId: string
     /** The map's name. */
     mapName: string
+    /** Whether the viewer is the map's maker. */
+    isMaker: boolean
   }
 >
 
@@ -615,6 +618,24 @@ type MapPreviewDialogPayload = BaseDialogPayload<
   typeof DialogType.MapPreview,
   {
     mapId: SbMapId
+  }
+>
+
+/** The map file on this PC that a preview shows, as it was when the preview was opened. */
+export interface LocalMapPreviewFile {
+  name: string
+  /** The hash the server identifies the file by. */
+  hash: string
+  format: MapExtension
+  /** Map size in tiles. */
+  width: number
+  height: number
+}
+
+type LocalMapPreviewDialogPayload = BaseDialogPayload<
+  typeof DialogType.LocalMapPreview,
+  {
+    file: LocalMapPreviewFile
   }
 >
 
@@ -876,6 +897,7 @@ export type DialogPayload =
   | MapOwnerEditDialogPayload
   | MapOwnerRelinquishDialogPayload
   | MapPreviewDialogPayload
+  | LocalMapPreviewDialogPayload
   | MapPublishDialogPayload
   | MapTagDeleteDialogPayload
   | MapTagEditDialogPayload

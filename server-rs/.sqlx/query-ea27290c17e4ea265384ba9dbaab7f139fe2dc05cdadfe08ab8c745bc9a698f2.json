@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT m.width, m.height, m.family_id, m.kind as \"kind!\",\n                COALESCE(m.ums_content, false) as \"ums_content!\",\n                a.terrain_fingerprint as \"fingerprint!\",\n                a.fingerprint_version as \"fingerprint_version!\",\n                a.mineral_fields, a.mineral_total, a.geysers,\n                a.trigger_profile as \"trigger_profile: Json<TriggerProfile>\"\n            FROM maps m\n            INNER JOIN map_analysis a ON a.map_id = m.id\n            WHERE m.id = $1 AND a.terrain_fingerprint IS NOT NULL\n                AND a.fingerprint_version IS NOT NULL\n        ",
+  "query": "\n                SELECT m.width, m.height, m.family_id, m.kind as \"kind!\",\n                    COALESCE(m.ums_content, false) as \"ums_content!\",\n                    a.terrain_fingerprint as \"fingerprint!\",\n                    a.fingerprint_version as \"fingerprint_version!\",\n                    a.mineral_fields, a.mineral_total, a.geysers,\n                    a.trigger_profile as \"trigger_profile: Json<TriggerProfile>\"\n                FROM maps m\n                INNER JOIN map_analysis a ON a.map_id = m.id\n                WHERE m.id = $1 AND a.terrain_fingerprint IS NOT NULL\n                    AND a.fingerprint_version IS NOT NULL\n            ",
   "describe": {
     "columns": [
       {
@@ -139,5 +139,5 @@
       true
     ]
   },
-  "hash": "7a52ca48913c77e54bb3bcdd3a408d20e596e8d1be9fab64e7d381aa4edfcc1f"
+  "hash": "ea27290c17e4ea265384ba9dbaab7f139fe2dc05cdadfe08ab8c745bc9a698f2"
 }

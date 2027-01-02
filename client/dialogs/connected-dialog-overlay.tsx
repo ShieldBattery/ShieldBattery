@@ -182,6 +182,9 @@ const MapTagDeleteDialog = React.lazy(async () => ({
 const MapPreviewDialog = React.lazy(async () => ({
   default: (await import('../maps/map-preview')).MapPreviewDialog,
 }))
+const LocalMapPreviewDialog = React.lazy(async () => ({
+  default: (await import('../maps/map-preview')).LocalMapPreviewDialog,
+}))
 const AcceptMatchDialog = React.lazy(async () => ({
   default: (await import('../matchmaking/accept-match-dialog')).AcceptMatchDialog,
 }))
@@ -426,6 +429,8 @@ function getDialog(dialogType: DialogType): {
       return { component: MapOwnerRelinquishDialog }
     case DialogType.MapPreview:
       return { component: MapPreviewDialog }
+    case DialogType.LocalMapPreview:
+      return { component: LocalMapPreviewDialog }
     case DialogType.MapPublish:
       return { component: MapPublishDialog }
     case DialogType.MapTagDelete:

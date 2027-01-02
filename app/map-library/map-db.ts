@@ -9,7 +9,7 @@ import {
   LocalMapQuery,
   LocalMapQueryResult,
 } from '../../common/map-library'
-import { folderKey } from './map-folders'
+import { folderKey, IndexedMapFileState, MovedMapFile } from './map-folders'
 import { buildMapSqlQuery } from './map-queries'
 import { normalizeSearch, sortName } from './map-summary'
 
@@ -50,12 +50,6 @@ export interface IndexedMapFile {
   map?: LocalMapInfo
 }
 
-/** Existing index state for a path, for reconciling the folders on disk with the index. */
-export interface ExistingMapFile {
-  fileMtime: number
-  fileSize: number
-}
-
 function fromRow(row: DbMapFileRow): LocalMapFile {
   return {
     id: row.id,
@@ -89,7 +83,9 @@ export class MapDb {
   private readonly existingStmt: Statement
   private readonly totalStmt: Statement
   private readonly folderCountsStmt: Statement
-  private readonly deleteTxn: (paths: string[]) => void
+  private readonly moveStmt: Statement
+  private readonly deleteTxn: (paths: ReadonlyArray<string>) => void
+  private readonly moveTxn: (moved: ReadonlyArray<MovedMapFile>) => void
 
   constructor(dbPath: string) {
     this.db = new Database(dbPath)
@@ -119,16 +115,25 @@ export class MapDb {
     `)
     this.deleteByPathStmt = this.db.prepare('DELETE FROM map_files WHERE path = ?')
     this.findByHashStmt = this.db.prepare(
-      'SELECT * FROM map_files WHERE hash = ? AND kind IS NOT NULL LIMIT 1',
+      'SELECT * FROM map_files WHERE hash = ? AND kind IS NOT NULL ORDER BY id',
     )
-    this.existingStmt = this.db.prepare('SELECT path, file_mtime, file_size FROM map_files')
+    this.existingStmt = this.db.prepare('SELECT path, folder, file_mtime, file_size FROM map_files')
     this.totalStmt = this.db.prepare('SELECT COUNT(*) AS total FROM map_files')
     this.folderCountsStmt = this.db.prepare(
       'SELECT folder, COUNT(*) AS count FROM map_files GROUP BY folder',
     )
-    this.deleteTxn = this.db.transaction((paths: string[]) => {
+    // The search text ignores case and names sort without it, so they hold for any spelling
+    this.moveStmt = this.db.prepare(
+      'UPDATE map_files SET path = ?, folder = ?, folder_key = ?, file_name = ? WHERE path = ?',
+    )
+    this.deleteTxn = this.db.transaction((paths: ReadonlyArray<string>) => {
       for (const p of paths) {
         this.deleteByPathStmt.run(p)
+      }
+    })
+    this.moveTxn = this.db.transaction((moved: ReadonlyArray<MovedMapFile>) => {
+      for (const { oldPath, path: newPath, folder } of moved) {
+        this.moveStmt.run(newPath, folder, folderKey(folder), path.win32.basename(newPath), oldPath)
       }
     })
   }
@@ -170,13 +175,16 @@ export class MapDb {
     this.db.pragma(`user_version = ${SCHEMA_VERSION}`)
   }
 
-  /** The indexed files' modification times and sizes, by path. */
-  getExisting(): Map<string, ExistingMapFile> {
+  /** The indexed files' folders, modification times and sizes, by path. */
+  getExisting(): Map<string, IndexedMapFileState> {
     const rows = this.existingStmt.all() as Array<
-      Pick<DbMapFileRow, 'path' | 'file_mtime' | 'file_size'>
+      Pick<DbMapFileRow, 'path' | 'folder' | 'file_mtime' | 'file_size'>
     >
     return new Map(
-      rows.map(row => [row.path, { fileMtime: row.file_mtime, fileSize: row.file_size }]),
+      rows.map(row => [
+        row.path,
+        { folder: row.folder, fileMtime: row.file_mtime, fileSize: row.file_size },
+      ]),
     )
   }
 
@@ -186,10 +194,10 @@ export class MapDb {
     return row ? fromRow(row).map : undefined
   }
 
-  /** The path of an indexed, readable file with this hash. */
-  findPathByHash(hash: string): string | undefined {
-    const row = this.findByHashStmt.get(hash) as DbMapFileRow | undefined
-    return row?.path
+  /** The paths of the indexed files with this hash that could be read as maps. */
+  findPathsByHash(hash: string): string[] {
+    const rows = this.findByHashStmt.all(hash) as DbMapFileRow[]
+    return rows.map(row => row.path)
   }
 
   upsertFile(file: IndexedMapFile): void {
@@ -218,7 +226,12 @@ export class MapDb {
   }
 
   deleteByPaths(paths: ReadonlyArray<string>): void {
-    this.deleteTxn([...paths])
+    this.deleteTxn(paths)
+  }
+
+  /** Lists files under other folders, or other spellings of their paths, without reading them. */
+  moveFiles(moved: ReadonlyArray<MovedMapFile>): void {
+    this.moveTxn(moved)
   }
 
   query(query: LocalMapQuery): LocalMapQueryResult {

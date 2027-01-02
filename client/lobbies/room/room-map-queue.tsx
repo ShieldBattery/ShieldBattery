@@ -2,11 +2,12 @@ import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { MAX_MAP_QUEUE } from '../../../common/lobbies'
 import { MaterialIcon } from '../../icons/material/material-icon'
-import { ReduxMapThumbnail } from '../../maps/map-thumbnail'
+import { isServerMap, MapChoice, useMapChoiceInfo } from '../../maps/map-choice'
+import { LocalMapThumbnail, ReduxMapThumbnail } from '../../maps/map-thumbnail'
 import { IconButton, TextButton } from '../../material/button'
-import { useAppSelector } from '../../redux-hooks'
+import { Tooltip } from '../../material/tooltip'
 import { bodyMedium, bodySmall, labelMedium, singleLine } from '../../styles/typography'
-import { Section, SectionHeader } from '../create/game-setup-form'
+import { localMapNote, Section, SectionHeader } from '../create/game-setup-form'
 import { QueuedMapEntry } from '../map-queue-editor'
 
 const QueueList = styled.ol`
@@ -66,56 +67,73 @@ const AddMapButton = styled(TextButton)`
   align-self: flex-start;
 `
 
+const LocalIcon = styled(MaterialIcon).attrs({ icon: 'computer', size: 16 })`
+  display: block;
+  color: var(--theme-on-surface-variant);
+`
+
 function QueuedMapRow({
   entry,
   index,
   isFirst,
   isLast,
+  disabled,
   onMove,
   onRemove,
 }: {
-  entry: QueuedMapEntry
+  entry: QueuedMapEntry<MapChoice>
   index: number
   isFirst: boolean
   isLast: boolean
+  disabled: boolean
   onMove: (offset: -1 | 1) => void
   onRemove: () => void
 }) {
   const { t } = useTranslation()
-  const mapName = useAppSelector(s => s.maps.byId.get(entry.mapId)?.name)
+  const mapName = useMapChoiceInfo(entry.map)?.name
 
   return (
     <QueueRow>
       <QueueNumber>{index + 1}</QueueNumber>
       <QueueThumbnail>
-        <ReduxMapThumbnail
-          mapId={entry.mapId}
-          size={64}
-          forceAspectRatio={1}
-          hasMapDetailsAction={false}
-          hasDownloadAction={false}
-          hasFavoriteAction={false}
-          hasMapPreviewAction={false}
-          hasRegenMapImageAction={false}
-        />
+        {isServerMap(entry.map) ? (
+          <ReduxMapThumbnail
+            mapId={entry.map}
+            size={64}
+            forceAspectRatio={1}
+            hasMapDetailsAction={false}
+            hasDownloadAction={false}
+            hasFavoriteAction={false}
+            hasMapPreviewAction={false}
+            hasRegenMapImageAction={false}
+          />
+        ) : (
+          <LocalMapThumbnail file={entry.map} />
+        )}
       </QueueThumbnail>
       <QueueMapName title={mapName}>{mapName ?? ''}</QueueMapName>
+      {isServerMap(entry.map) ? null : (
+        <Tooltip text={localMapNote(t)} position='top' tabIndex={-1}>
+          <LocalIcon />
+        </Tooltip>
+      )}
       <QueueActions>
         <QueueActionButton
           icon={<MaterialIcon icon='arrow_upward' size={20} />}
           title={t('lobbies.mapQueue.moveUp', 'Move up')}
-          disabled={isFirst}
+          disabled={disabled || isFirst}
           onClick={() => onMove(-1)}
         />
         <QueueActionButton
           icon={<MaterialIcon icon='arrow_downward' size={20} />}
           title={t('lobbies.mapQueue.moveDown', 'Move down')}
-          disabled={isLast}
+          disabled={disabled || isLast}
           onClick={() => onMove(1)}
         />
         <QueueActionButton
           icon={<MaterialIcon icon='close' size={20} />}
           title={t('lobbies.mapQueue.remove', 'Remove from queue')}
+          disabled={disabled}
           onClick={onRemove}
         />
       </QueueActions>
@@ -128,13 +146,15 @@ function QueuedMapRow({
  * one. Each time a game ends, the lobby moves on to the first of them, and the map it just played
  * goes to the back of the queue.
  */
-export function MapQueueSection({
+export function MapQueueSection<T extends MapChoice>({
   queue,
+  disabled = false,
   onChange,
   onAddMap,
 }: {
-  queue: ReadonlyArray<QueuedMapEntry>
-  onChange: (queue: QueuedMapEntry[]) => void
+  queue: ReadonlyArray<QueuedMapEntry<T>>
+  disabled?: boolean
+  onChange: (queue: QueuedMapEntry<T>[]) => void
   onAddMap: () => void
 }) {
   const { t } = useTranslation()
@@ -158,6 +178,7 @@ export function MapQueueSection({
               index={index}
               isFirst={index === 0}
               isLast={index === queue.length - 1}
+              disabled={disabled}
               onMove={offset => move(index, offset)}
               onRemove={() => onChange(queue.filter(e => e.key !== entry.key))}
             />
@@ -183,7 +204,7 @@ export function MapQueueSection({
       <AddMapButton
         label={t('lobbies.mapQueue.addMap', 'Add map')}
         iconStart='add'
-        disabled={queue.length >= MAX_MAP_QUEUE}
+        disabled={disabled || queue.length >= MAX_MAP_QUEUE}
         onClick={onAddMap}
       />
     </Section>

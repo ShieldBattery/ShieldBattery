@@ -44,8 +44,6 @@ pub enum FamilyEditError {
     SameFamily,
     #[error("a map can't be reported as the same as itself")]
     SelfReport,
-    #[error("only a listed file can be the default of a map with listed files")]
-    DefaultUnlisted,
     #[error("this report needs the file")]
     MissingMap,
     #[error("this report needs the map")]
@@ -478,8 +476,8 @@ pub(crate) async fn check_owner(
     }
 }
 
-/// Makes a file its family's default, as staff (`staff`) or as the family's owner. Only a listed
-/// file can be the default of a family with any listed file. Returns the file's family.
+/// Makes a listed file its family's default, as staff (`staff`) or as the family's owner. Returns
+/// the file's family.
 pub async fn set_default(
     tx: &mut Transaction<'_, Postgres>,
     file_id: SbMapId,
@@ -491,15 +489,8 @@ pub async fn set_default(
     if !staff {
         check_owner(tx, file.family_id, actor).await?;
     }
-    let family_listed = sqlx::query_scalar!(
-        r#"SELECT bool_or(listed) as "listed!" FROM maps WHERE family_id = $1"#,
-        file.family_id,
-    )
-    .fetch_one(&mut **tx)
-    .await
-    .wrap_err("Failed to load whether the family is listed")?;
-    if family_listed && !file.listed {
-        return Err(FamilyEditError::DefaultUnlisted);
+    if !file.listed {
+        return Err(FamilyEditError::NotListedFile);
     }
     let before = load_default(tx, file.family_id).await?;
     if before == Some(file_id) {
