@@ -120,8 +120,9 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
   already vision). Follow camera→카메라 따라가기. The "nobody" row is two words (**플레이어 없음**)
   so it can't be mistaken for a player's name.
 - **Damage, armor and unit sizes (selection panel hint cards):** damage→**공격력** (not 대미지),
-  armor→**방어력** (not 장갑), both as in Blizzard's upgrade names; normal / concussive / explosive
-  damage→**일반형 / 진동형 / 폭발형 공격**, small / medium / large unit→**소형 / 중형 / 대형 유닛**.
+  armor→**장갑** (not 방어력), both as in StarCraft's own status panel tooltips; normal /
+  concussive / explosive damage→**일반형 / 진동형 / 폭발형 공격**, small / medium / large
+  unit→**소형 / 중형 / 대형 유닛**.
 - **Observer team cards / graphs:** minerals→미네랄, gas→가스, supply→**보급품** (matches
   `seriesSupply`; the community's 인구 was passed over to keep the file consistent), control
   groups→**부대 지정** (Blizzard's Korean name for the feature). Grouped graph titles are

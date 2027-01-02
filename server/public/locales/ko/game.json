@@ -239,7 +239,7 @@
     "teamName": "{{number}} 팀",
     "timelineEmpty": "아직 아무 일도 일어나지 않았습니다",
     "underConstruction": "건설 중",
-    "upgradeArmor": "방어력: {{value}}",
+    "upgradeArmor": "장갑: {{value}}",
     "upgradeDamage": "공격력: {{value}}",
     "upgradeShields": "보호막: {{value}}"
   },
