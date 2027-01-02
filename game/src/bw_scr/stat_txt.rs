@@ -133,6 +133,7 @@ impl StatTxt {
         let label = match unit {
             bw_dat::unit::INTERCEPTOR => 791,
             bw_dat::unit::SCARAB => 792,
+            bw_dat::unit::NUCLEAR_MISSILE => 793,
             bw_dat::unit::SPIDER_MINE => 794,
             _ => return None,
         };
@@ -294,6 +295,7 @@ mod test {
         let mut strings: Vec<&[u8]> = vec![b""; 794];
         strings[790] = b"Interceptors";
         strings[791] = b"Scarabs";
+        strings[792] = b"Nukes";
         strings[793] = b"Spider Mines";
         for width in [OffsetWidth::Narrow, OffsetWidth::Wide] {
             let data = buffer(width, &strings);
@@ -314,6 +316,12 @@ mod test {
                 assert_eq!(
                     stat_txt.inventory_name(bw_dat::unit::SCARAB).as_deref(),
                     Some("Scarabs")
+                );
+                assert_eq!(
+                    stat_txt
+                        .inventory_name(bw_dat::unit::NUCLEAR_MISSILE)
+                        .as_deref(),
+                    Some("Nukes")
                 );
                 assert_eq!(
                     stat_txt
