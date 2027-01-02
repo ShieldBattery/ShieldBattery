@@ -1,10 +1,24 @@
-import { describe, expect, test } from 'vitest'
+import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { MatchmakingType, SeasonId } from '../../../common/matchmaking'
+import { asMockedFunction } from '../../../common/testing/mocks'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import { Redis } from '../redis/redis'
+import { getHiddenLadderUsers } from './ladder-hide-models'
 import { getRankings, getRankingsForUser, rankByPoints } from './rankings'
 
+vi.mock('./ladder-hide-models', () => ({ getHiddenLadderUsers: vi.fn() }))
+
 const SEASON = 1 as SeasonId
+
+function hideUsers(type: MatchmakingType, ...userIds: number[]) {
+  asMockedFunction(getHiddenLadderUsers).mockResolvedValue(
+    new Map([[type, new Set(userIds.map(id => makeSbUserId(id)))]]),
+  )
+}
+
+beforeEach(() => {
+  asMockedFunction(getHiddenLadderUsers).mockReset().mockResolvedValue(new Map())
+})
 
 /** Holds sorted sets in memory and answers the commands `rankings.ts` reads them with. */
 class FakeRedisClient {
@@ -30,6 +44,10 @@ class FakeRedisClient {
 
   async zScore(key: string, member: string) {
     return this.sets.get(key)?.get(member) ?? null
+  }
+
+  async zmScore(key: string, members: string[]) {
+    return members.map(m => this.sets.get(key)?.get(m) ?? null)
   }
 
   async zCount(key: string, min: string, max: string) {
@@ -93,6 +111,23 @@ describe('server/lib/ladder/rankings/getRankings', () => {
       { userId: makeSbUserId(4), rank: 5 },
     ])
   })
+
+  test('leaves out hidden users and moves everyone below them up', async () => {
+    const { client, redis } = makeRedis()
+    client.set(MatchmakingType.Match1v1, { 1: 50, 2: 80, 3: 50, 4: 10 })
+    client.set(MatchmakingType.Match2v2, { 1: 50, 2: 80 })
+    hideUsers(MatchmakingType.Match1v1, 2)
+
+    expect(await getRankings(redis, MatchmakingType.Match1v1, SEASON)).toEqual([
+      { userId: makeSbUserId(3), rank: 1 },
+      { userId: makeSbUserId(1), rank: 1 },
+      { userId: makeSbUserId(4), rank: 3 },
+    ])
+    expect(await getRankings(redis, MatchmakingType.Match2v2, SEASON)).toEqual([
+      { userId: makeSbUserId(2), rank: 1 },
+      { userId: makeSbUserId(1), rank: 2 },
+    ])
+  })
 })
 
 describe('server/lib/ladder/rankings/getRankingsForUser', () => {
@@ -113,6 +148,31 @@ describe('server/lib/ladder/rankings/getRankingsForUser', () => {
         [MatchmakingType.Match1v1, 2],
         [MatchmakingType.Match2v2, 2],
       ]),
+    )
+  })
+
+  test('matches the rank from the full list when users are hidden', async () => {
+    const { client, redis } = makeRedis()
+    client.set(MatchmakingType.Match1v1, { 1: 50, 2: 80, 3: 50, 4: 10, 5: 50, 6: 5 })
+    // One above, one tied and one below the others, and one who isn't on the ladder at all
+    hideUsers(MatchmakingType.Match1v1, 2, 3, 6, 99)
+
+    const full = await getRankings(redis, MatchmakingType.Match1v1, SEASON)
+    expect(full.map(r => r.userId)).toEqual([5, 1, 4])
+    for (const { userId, rank } of full) {
+      const ranks = await getRankingsForUser(redis, userId, SEASON)
+      expect(ranks.get(MatchmakingType.Match1v1)).toBe(rank)
+    }
+  })
+
+  test('omits only the matchmaking types a user is hidden in', async () => {
+    const { client, redis } = makeRedis()
+    client.set(MatchmakingType.Match1v1, { 1: 50, 2: 80 })
+    client.set(MatchmakingType.Match2v2, { 1: 50, 2: 80 })
+    hideUsers(MatchmakingType.Match1v1, 2)
+
+    expect(await getRankingsForUser(redis, makeSbUserId(2), SEASON)).toEqual(
+      new Map([[MatchmakingType.Match2v2, 1]]),
     )
   })
 

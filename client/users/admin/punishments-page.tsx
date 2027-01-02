@@ -43,6 +43,7 @@ import {
   adminUnbanUser,
 } from '../action-creators'
 import { ConnectedUsername } from '../connected-username'
+import { LadderVisibility } from './ladder-visibility'
 import {
   openPunishmentRowBackground,
   PunishmentContextPanel,
@@ -245,6 +246,10 @@ export function AdminPunishmentsPage({ user }: AdminPunishmentsPageProps) {
       <AdminAvatarSection user={user} />
       <BanHistory user={user} selfUser={selfUser} />
       <RestrictionHistory user={user} selfUser={selfUser} />
+      <AdminSection data-testid='ladder-visibility-section'>
+        <TitleLarge>Ladder visibility</TitleLarge>
+        <LadderVisibility key={user.id} userId={user.id} isSelf={user.id === selfUser.id} />
+      </AdminSection>
     </>
   )
 }

@@ -1,10 +1,17 @@
-import { GetRankForUserResponse, GetRankingsResponse } from '../../common/ladder/ladder'
+import {
+  AdminGetLadderHidesResponse,
+  AdminHideFromLadderRequest,
+  AdminUnhideFromLadderRequest,
+  GetRankForUserResponse,
+  GetRankingsResponse,
+} from '../../common/ladder/ladder'
 import { MatchmakingType, SeasonId } from '../../common/matchmaking'
 import { apiUrl, urlPath } from '../../common/urls'
+import { SbUserId } from '../../common/users/sb-user-id'
 import { ThunkAction } from '../dispatch-registry'
 import { push } from '../navigation/routing'
 import { abortableThunk, RequestHandlingSpec } from '../network/abortable-thunk'
-import { fetchJson } from '../network/fetch'
+import { encodeBodyAsParams, fetchJson } from '../network/fetch'
 
 const LADDER_RANKINGS_CACHE_TIME_MS = 60 * 1000
 
@@ -203,4 +210,67 @@ export function navigateToLadder(
   transitionFn = push,
 ) {
   transitionFn(urlPath`/ladder/${matchmakingType}` + (seasonId ? urlPath`/${seasonId}` : ''))
+}
+
+/** Makes the next visit to any ladder load its rankings again instead of using the cached ones. */
+function clearRankingsCache() {
+  lastFetchTimeByMatchmakingTypeAndSeasonId.clear()
+  lastSearchInfoByMatchmakingTypeAndSeasonId.clear()
+}
+
+/** Retrieves the ladders that staff have hidden a user from. */
+export function adminGetLadderHides(
+  userId: SbUserId,
+  spec: RequestHandlingSpec<AdminGetLadderHidesResponse>,
+): ThunkAction {
+  return abortableThunk(spec, async dispatch => {
+    const result = await fetchJson<AdminGetLadderHidesResponse>(
+      apiUrl`admin/ladder-hides/${userId}`,
+      { signal: spec.signal },
+    )
+    dispatch({ type: '@users/loadUsers', payload: result.users })
+    return result
+  })
+}
+
+/** Hides a user from the ladders of some matchmaking types in a season. */
+export function adminHideFromLadder(
+  userId: SbUserId,
+  request: AdminHideFromLadderRequest,
+  spec: RequestHandlingSpec<AdminGetLadderHidesResponse>,
+): ThunkAction {
+  return abortableThunk(spec, async dispatch => {
+    const result = await fetchJson<AdminGetLadderHidesResponse>(
+      apiUrl`admin/ladder-hides/${userId}`,
+      {
+        method: 'POST',
+        body: encodeBodyAsParams<AdminHideFromLadderRequest>(request),
+        signal: spec.signal,
+      },
+    )
+    clearRankingsCache()
+    dispatch({ type: '@users/loadUsers', payload: result.users })
+    return result
+  })
+}
+
+/** Puts a user back on a ladder they were hidden from. */
+export function adminUnhideFromLadder(
+  userId: SbUserId,
+  request: AdminUnhideFromLadderRequest,
+  spec: RequestHandlingSpec<AdminGetLadderHidesResponse>,
+): ThunkAction {
+  return abortableThunk(spec, async dispatch => {
+    const result = await fetchJson<AdminGetLadderHidesResponse>(
+      apiUrl`admin/ladder-hides/${userId}/lift`,
+      {
+        method: 'POST',
+        body: encodeBodyAsParams<AdminUnhideFromLadderRequest>(request),
+        signal: spec.signal,
+      },
+    )
+    clearRankingsCache()
+    dispatch({ type: '@users/loadUsers', payload: result.users })
+    return result
+  })
 }

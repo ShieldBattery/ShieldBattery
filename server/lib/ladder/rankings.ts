@@ -3,6 +3,7 @@ import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
 import logger from '../logging/logger'
 import { getAllSeasonMatchmakingRatings, MatchmakingRating } from '../matchmaking/models'
 import { Redis } from '../redis/redis'
+import { getHiddenLadderUsers } from './ladder-hide-models'
 
 /** Locks for updating the rankings in redis, only acquired when doing a full update. */
 const rankingsUpdateLocks = new Map<MatchmakingType, Promise<void>>()
@@ -106,7 +107,8 @@ export function rankByPoints(
 
 /**
  * Returns every user in a matchmaking ranking list with their rank, ordered from most to least
- * points. Users with equal points share a rank (see `rankByPoints`).
+ * points. Users with equal points share a rank (see `rankByPoints`). Users that staff have hidden
+ * from this ladder are left out, and don't count towards anyone else's rank.
  */
 export async function getRankings(
   redis: Redis,
@@ -114,20 +116,28 @@ export async function getRankings(
   seasonId: SeasonId,
 ): Promise<RankedUser[]> {
   const key = rankingsKey(matchmakingType, seasonId)
-  const entries = await redis.client.zRangeWithScores(key, 0, -1, { REV: true })
-  return rankByPoints(entries)
+  const [entries, hiddenUsers] = await Promise.all([
+    redis.client.zRangeWithScores(key, 0, -1, { REV: true }),
+    getHiddenLadderUsers(seasonId),
+  ])
+  const hidden = hiddenUsers.get(matchmakingType)
+  return rankByPoints(
+    hidden ? entries.filter(e => !hidden.has(makeSbUserId(Number(e.value)))) : entries,
+  )
 }
 
 /**
  * Returns the ranks of a given `SbUserId` for a particular season. Only seasons where the user has
- * a rank will be returned. Ranks match those from `getRankings`, so users with equal points share
- * a rank.
+ * a rank will be returned, which excludes any ladder that staff have hidden them from. Ranks match
+ * those from `getRankings`, so users with equal points share a rank, and hidden users don't count
+ * towards it.
  */
 export async function getRankingsForUser(
   redis: Redis,
   userId: SbUserId,
   seasonId: SeasonId,
 ): Promise<Map<MatchmakingType, number>> {
+  const hiddenUsers = await getHiddenLadderUsers(seasonId)
   // Commands issued in the same tick are written to Redis as a single pipeline
   const scores = await Promise.all(
     ALL_MATCHMAKING_TYPES.map(type =>
@@ -137,12 +147,23 @@ export async function getRankingsForUser(
   const ranks = await Promise.all(
     ALL_MATCHMAKING_TYPES.map(async (type, i) => {
       const score = scores[i]
-      if (score === null) {
+      const hidden = hiddenUsers.get(type)
+      if (score === null || hidden?.has(userId)) {
         return null
       }
-      // The rank is one more than the number of users with strictly more points
-      const higher = await redis.client.zCount(rankingsKey(type, seasonId), `(${score}`, '+inf')
-      return higher + 1
+      const key = rankingsKey(type, seasonId)
+      const [higher, hiddenScores] = await Promise.all([
+        redis.client.zCount(key, `(${score}`, '+inf'),
+        hidden
+          ? redis.client.zmScore(
+              key,
+              Array.from(hidden, id => String(id)),
+            )
+          : [],
+      ])
+      const hiddenHigher = hiddenScores.filter(s => s !== null && s > score).length
+      // The rank is one more than the number of visible users with strictly more points
+      return higher - hiddenHigher + 1
     }),
   )
 

@@ -1,3 +1,4 @@
+import { Jsonify } from '../json'
 import {
   DivisionContext,
   isSoloType,
@@ -16,6 +17,10 @@ import { SbUserId } from '../users/sb-user-id'
  * about their play history and current rating.
  */
 export interface LadderPlayer extends RaceStats {
+  /**
+   * The player's place on the ladder, starting at 1. Negative if they have none, e.g. because staff
+   * hid them from it.
+   */
   rank: number
   userId: SbUserId
   matchmakingType: MatchmakingType
@@ -66,6 +71,7 @@ export function getRankedTypesByActivity(
 export enum LadderErrorCode {
   NotFound = 'NotFound',
   OnlyAllowedOnSelf = 'OnlyAllowedOnSelf',
+  NotAllowedOnSelf = 'NotAllowedOnSelf',
 }
 
 // TODO(#658): Implement pagination for this request
@@ -94,4 +100,57 @@ export interface GetRankForUserResponse {
   ranks: Partial<Record<MatchmakingType, LadderPlayer>>
   user: SbUser
   currentSeason: MatchmakingSeasonJson
+}
+
+/** The most characters allowed in the reason for hiding a user from a ladder. */
+export const LADDER_HIDE_REASON_MAX_LENGTH = 500
+
+/**
+ * A user being hidden by staff from the ladder of one matchmaking type in one season. They keep
+ * their rating, points and record, but have no rank, and everyone below them moves up.
+ */
+export interface LadderHide {
+  userId: SbUserId
+  seasonId: SeasonId
+  matchmakingType: MatchmakingType
+  /** The staff member who hid the user. Absent once their account has been deleted. */
+  hiddenBy?: SbUserId
+  hiddenAt: Date
+  /** Why the user was hidden. Only shown to staff. */
+  reason?: string
+}
+
+export type LadderHideJson = Jsonify<LadderHide>
+
+export function toLadderHideJson(hide: LadderHide): LadderHideJson {
+  return {
+    userId: hide.userId,
+    seasonId: hide.seasonId,
+    matchmakingType: hide.matchmakingType,
+    hiddenBy: hide.hiddenBy,
+    hiddenAt: Number(hide.hiddenAt),
+    reason: hide.reason,
+  }
+}
+
+export interface AdminHideFromLadderRequest {
+  seasonId: SeasonId
+  matchmakingTypes: MatchmakingType[]
+  reason?: string
+}
+
+export interface AdminUnhideFromLadderRequest {
+  seasonId: SeasonId
+  matchmakingType: MatchmakingType
+}
+
+/** Returned both when retrieving a user's ladder hides and after changing them. */
+export interface AdminGetLadderHidesResponse {
+  /** Every ladder the user is hidden from, newest season first. */
+  hides: LadderHideJson[]
+  /** Every season that has started, newest first. */
+  seasons: MatchmakingSeasonJson[]
+  currentSeasonId: SeasonId
+  /** The user, and the staff members who hid them. */
+  users: SbUser[]
 }

@@ -1457,6 +1457,8 @@ function getStaffActionUserIds(actions: ReadonlyArray<StaffAction>): SbUserId[] 
       case StaffActionKind.ChannelRename:
       case StaffActionKind.ChannelReopen:
       case StaffActionKind.ChannelDelete:
+      case StaffActionKind.LadderHide:
+      case StaffActionKind.LadderUnhide:
         break
       default:
         assertUnreachable(action)

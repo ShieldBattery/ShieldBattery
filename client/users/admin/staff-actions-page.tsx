@@ -4,6 +4,7 @@ import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
 import { Link } from 'wouter'
 import { SbChannelId } from '../../../common/chat'
+import { matchmakingTypeToLabel } from '../../../common/matchmaking'
 import { SbUser } from '../../../common/users/sb-user'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import {
@@ -270,6 +271,7 @@ function DeletedMessageText({ text, kept }: { text?: string; kept: boolean }) {
 }
 
 function StaffActionDetails({ action }: { action: ReadonlyDeep<StaffAction> }) {
+  const { t } = useTranslation()
   const dateFormatter = useFormat(banDateFormat)
 
   switch (action.kind) {
@@ -376,6 +378,17 @@ function StaffActionDetails({ action }: { action: ReadonlyDeep<StaffAction> }) {
       return (
         <>
           <ChannelLink channelId={action.channelId} channelName={action.details.channelName} />
+          <ReasonLine reason={action.reason} />
+        </>
+      )
+
+    case StaffActionKind.LadderHide:
+    case StaffActionKind.LadderUnhide:
+      return (
+        <>
+          <DetailLine>
+            {matchmakingTypeToLabel(action.details.matchmakingType, t)}, {action.details.seasonName}
+          </DetailLine>
           <ReasonLine reason={action.reason} />
         </>
       )
