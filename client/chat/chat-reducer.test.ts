@@ -2084,6 +2084,20 @@ describe('client/chat/chat-reducer', () => {
   })
 
   describe('@chat/loadMessageHistory', () => {
+    test('an older page landing at the bottom of a full window moves its older edge', () => {
+      const messages = Array.from({ length: 150 }, (_, i) => textMessage(1000 + i))
+      const page = Array.from({ length: 50 }, (_, i) => textMessage(900 + i))
+      const state = makeState({ activated: true, atBottom: true, loadingHistory: true, messages })
+
+      const result = chatReducer(
+        state,
+        loadMessageHistoryAction(historyResponse(page), { beforeTime: 1000 }),
+      )
+
+      // Dropping the page again would leave the next request asking for the very same one.
+      expect(messageIdsOf(result)).toEqual([...page, ...messages].map(m => m.id))
+    })
+
     test('takes the older edge straight from the response instead of inferring it', () => {
       const state = makeState()
 
@@ -3096,6 +3110,66 @@ describe('client/chat/chat-reducer', () => {
 
       expect(messageIdsOf(result)).toEqual(messageIdsOf(deactivated))
       expect(windowOf(result).loadingHistory).toBe(false)
+    })
+  })
+
+  describe('the history cap with join and leave lines hidden', () => {
+    // 50 older texts, then 150 joins with a text after every 10th: 200 messages, 65 of them texts.
+    const messages: ChannelMessage[] = [
+      ...Array.from({ length: 50 }, (_, i) => textMessage(i + 1)),
+      ...Array.from({ length: 150 }, (_, i) =>
+        i % 10 === 9 ? textMessage(1000 + i) : joinMessage(1000 + i),
+      ),
+    ]
+    const ids = messages.map(m => m.id)
+
+    test('a return to the bottom keeps a window whose visible messages are within the cap', () => {
+      const state = makeState({ activated: true, hideJoinLeave: true, hasHistory: false, messages })
+
+      const result = chatReducer(state, updateChannelAtBottomAction(true))
+
+      expect(messageIdsOf(result)).toEqual(ids)
+      expect(windowOf(result).hasHistory).toBe(false)
+    })
+
+    test('a live message keeps a window whose visible messages are within the cap', () => {
+      const state = makeState({ activated: true, atBottom: true, hideJoinLeave: true, messages })
+
+      const result = chatReducer(state, updateMessageAction(2000, false))
+
+      expect(messageIdsOf(result)).toEqual([...ids, 'text-2000'])
+    })
+
+    test('deactivating keeps a window whose visible messages are within the cap', () => {
+      const state = makeState({ activated: true, hideJoinLeave: true, messages })
+
+      const result = chatReducer(state, deactivateChannelAction())
+
+      expect(messageIdsOf(result)).toEqual(ids)
+    })
+
+    test('a window is cut once its visible messages pass the cap', () => {
+      const texts = Array.from({ length: 160 }, (_, i) => textMessage(i + 1))
+      const joins = Array.from({ length: 100 }, (_, i) => joinMessage(1000 + i))
+      const state = makeState({
+        activated: true,
+        hideJoinLeave: true,
+        hasHistory: false,
+        messages: [...texts, ...joins],
+      })
+
+      const result = chatReducer(state, updateChannelAtBottomAction(true))
+
+      expect(messageIdsOf(result)).toEqual([...texts.slice(-150), ...joins].map(m => m.id))
+      expect(windowOf(result).hasHistory).toBe(true)
+    })
+
+    test('join lines count toward the cap while they are shown', () => {
+      const state = makeState({ activated: true, hideJoinLeave: false, messages })
+
+      const result = chatReducer(state, updateChannelAtBottomAction(true))
+
+      expect(messageIdsOf(result)).toEqual(ids.slice(-150))
     })
   })
 

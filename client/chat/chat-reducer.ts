@@ -18,7 +18,11 @@ import {
 } from '../../common/chat'
 import { SbUserId } from '../../common/users/sb-user-id'
 import type { HistoryLoadError } from '../messaging/message-load-error'
-import { isServerOriginMessage, LocalMessage } from '../messaging/message-records'
+import {
+  isJoinLeaveMessage,
+  isServerOriginMessage,
+  LocalMessage,
+} from '../messaging/message-records'
 import {
   isUnreadLinePassed,
   isUnreadLineSpent,
@@ -28,7 +32,8 @@ import {
 } from '../messaging/unread-line'
 import { immerKeyedReducer } from '../reducers/keyed-reducer'
 
-// How many messages should be kept for inactive channels
+// How many messages a channel keeps once nobody is reading its scrollback, not counting the ones its
+// preferences hide (see `trimToHistoryCap`)
 const INACTIVE_CHANNEL_MAX_HISTORY = 150
 
 // How many client-only messages (join/leave banners, command output and the like) a channel keeps
@@ -820,6 +825,39 @@ function dropMessageWindow(
 }
 
 /**
+ * Drops the oldest messages of a channel's window past the history cap.
+ *
+ * Join and leave lines don't count toward the cap while the channel's `hideJoinLeave` preference is
+ * on. They take up no room in the list then, so in a channel where they outnumber the chat, a cap
+ * that counted them could leave too few visible messages to fill the viewport.
+ */
+function trimToHistoryCap(
+  state: ChatState,
+  channelId: SbChannelId,
+  channelMessages: MessagesState,
+) {
+  const { messages } = channelMessages
+  if (messages.length <= INACTIVE_CHANNEL_MAX_HISTORY) {
+    return
+  }
+
+  const { hideJoinLeave } = state.idToSelfPreferences.get(channelId) ?? DEFAULT_CHANNEL_PREFERENCES
+
+  let counted = 0
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (hideJoinLeave && isJoinLeaveMessage(messages[i])) {
+      continue
+    }
+    if (counted === INACTIVE_CHANNEL_MAX_HISTORY) {
+      channelMessages.messages = messages.slice(i + 1)
+      channelMessages.hasHistory = true
+      return
+    }
+    counted += 1
+  }
+}
+
+/**
  * What a live arrival is, as far as the channel's unread preferences are concerned:
  *
  * - `message`: a text message, which always counts toward unreadness.
@@ -886,17 +924,13 @@ function updateMessages(
     !channelMessages.loadingHistory &&
     (!isChannelActivated || state.atBottomChannels.has(channelId))
 
-  let sliced = false
-  if (canTrim && channelMessages.messages.length > INACTIVE_CHANNEL_MAX_HISTORY) {
-    channelMessages.messages = channelMessages.messages.slice(-INACTIVE_CHANNEL_MAX_HISTORY)
-    sliced = true
+  if (canTrim) {
+    trimToHistoryCap(state, channelId, channelMessages)
   }
 
   if (arrival) {
     recordLiveArrival(state, channelId, arrival)
   }
-
-  channelMessages.hasHistory = channelMessages.hasHistory || sliced
 }
 
 /**
@@ -1343,8 +1377,11 @@ export default immerKeyedReducer(DEFAULT_CHAT_STATE, {
 
     channelMessages.hasHistory = action.payload.hasMoreBefore
 
-    updateMessages(state, channelId, undefined, messages =>
-      dedupeAgainst(newMessages, messages).concat(messages),
+    // An older page is never trimmed on arrival, even with the view at the bottom. A list whose
+    // visible messages don't fill the viewport asks for older ones from there, and trimming would
+    // drop the very messages it asked for, leaving it to request the same page forever.
+    channelMessages.messages = dedupeAgainst(newMessages, channelMessages.messages).concat(
+      channelMessages.messages,
     )
     // The older edge just moved (or, for a window left holding only carried messages by a prior
     // drop, was established for the first time), so re-check whether it now reaches any of them.
@@ -1700,8 +1737,6 @@ export default immerKeyedReducer(DEFAULT_CHAT_STATE, {
       // and the next visit starts from the present like any other fresh open.
       dropMessageWindow(state, channelId, channelMessages)
     } else {
-      const hasHistory = channelMessages.messages.length > INACTIVE_CHANNEL_MAX_HISTORY
-
       if (channelMessages.loadingHistory || channelMessages.loadingNewer) {
         // A page in flight was fetched against the window's edges, which the trim below moves;
         // applying it afterwards would splice it in ahead of a gap in the middle of the history.
@@ -1717,8 +1752,7 @@ export default immerKeyedReducer(DEFAULT_CHAT_STATE, {
       channelMessages.historyError = undefined
       channelMessages.newerError = false
 
-      channelMessages.messages = channelMessages.messages.slice(-INACTIVE_CHANNEL_MAX_HISTORY)
-      channelMessages.hasHistory = channelMessages.hasHistory || hasHistory
+      trimToHistoryCap(state, channelId, channelMessages)
     }
   },
 
@@ -1804,14 +1838,12 @@ export default immerKeyedReducer(DEFAULT_CHAT_STATE, {
       // end of what's loaded rather than the newest message, and the user is still paging through
       // it, so nothing is dropped there. An older page in flight was fetched against the window's
       // current oldest message, so trimming past it would leave that page splicing in ahead of a
-      // gap; the trim waits for the page instead, since the list is on screen and discarding the
-      // page by advancing the generation would read as the window being replaced under the user.
+      // gap; the trim is left to the next live message or return to the bottom instead, since the
+      // list is on screen and discarding the page by advancing the generation would read as the
+      // window being replaced under the user.
       const channelMessages = state.idToMessages.get(channelId)
       if (channelMessages && !channelMessages.hasNewer && !channelMessages.loadingHistory) {
-        const hasHistory = channelMessages.messages.length > INACTIVE_CHANNEL_MAX_HISTORY
-
-        channelMessages.messages = channelMessages.messages.slice(-INACTIVE_CHANNEL_MAX_HISTORY)
-        channelMessages.hasHistory = channelMessages.hasHistory || hasHistory
+        trimToHistoryCap(state, channelId, channelMessages)
       }
     }
   },

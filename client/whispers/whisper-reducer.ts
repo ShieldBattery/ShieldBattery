@@ -799,9 +799,10 @@ export default immerKeyedReducer(DEFAULT_STATE, {
 
     session.hasHistory = action.payload.hasMoreBefore
 
-    updateMessages(state, target, undefined, messages =>
-      dedupeAgainst(newMessages, messages).concat(messages),
-    )
+    // An older page is never trimmed on arrival, even with the view at the bottom. A list whose
+    // visible messages don't fill the viewport asks for older ones from there, and trimming would
+    // drop the very messages it asked for, leaving it to request the same page forever.
+    session.messages = dedupeAgainst(newMessages, session.messages).concat(session.messages)
     // The older edge just moved (or, for a window left holding only carried messages by a prior
     // drop, was established for the first time), so re-check whether it now reaches any of them.
     mergeCarriedMessages(session)
@@ -1106,8 +1107,9 @@ export default immerKeyedReducer(DEFAULT_STATE, {
         // end of what's loaded rather than the newest message, and the user is still paging through
         // it, so nothing is dropped there. An older page in flight was fetched against the window's
         // current oldest message, so trimming past it would leave that page splicing in ahead of a
-        // gap; the trim waits for the page instead, since the list is on screen and discarding the
-        // page by advancing the generation would read as the window being replaced under the user.
+        // gap; the trim is left to the next live message or return to the bottom instead, since the
+        // list is on screen and discarding the page by advancing the generation would read as the
+        // window being replaced under the user.
         const hasHistory = session.messages.length > INACTIVE_SESSION_MAX_HISTORY
 
         session.messages = session.messages.slice(-INACTIVE_SESSION_MAX_HISTORY)
