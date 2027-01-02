@@ -1889,7 +1889,8 @@ mod tests {
         let (_crate_name, module) = module_path!().split_once("::").unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([&format!("{module}::{name}"), "--exact", "--nocapture"])
-            // Has the test run on the main thread, with no other beside it
+            // The test still gets a thread of its own, but the main thread does nothing beside it
+            // except wait for it to finish
             .arg("--test-threads=1")
             .env(IS_OWN_PROCESS, "1")
             .output()
