@@ -287,8 +287,9 @@ export function pickRatingSeed(
 
 /**
  * Creates an initial matchmaking rating entry for a player, before they've played any games in that
- * matchmaking type for the season. This should only be used when we have some lock on this player
- * for that matchmaking type (for instance, they have been put in the game activity registry).
+ * matchmaking type for the season. If the player already has an entry (e.g. because something else
+ * created it concurrently), that entry is returned as it is. Either way, the returned entry's row is
+ * locked until the end of the client's current transaction, if it's in one.
  *
  * This carries over the player's own MMR from a previous season if they have one. If they don't, it
  * will try to utilize the MMR of other users playing from the same machine (`connectedUsers`).
@@ -363,6 +364,9 @@ export async function createInitialMatchmakingRating(
           ${mmr.wins}, ${mmr.losses}, ${mmr.pWins}, ${mmr.pLosses}, ${mmr.tWins}, ${mmr.tLosses},
           ${mmr.zWins}, ${mmr.zLosses}, ${mmr.rWins}, ${mmr.rLosses}, ${mmr.rPWins},
           ${mmr.rPLosses}, ${mmr.rTWins}, ${mmr.rTLosses}, ${mmr.rZWins}, ${mmr.rZLosses})
+      -- This update changes nothing, but DO NOTHING wouldn't return or lock the existing row
+      ON CONFLICT (user_id, matchmaking_type, season_id)
+        DO UPDATE SET user_id = EXCLUDED.user_id
       RETURNING *
     `)
 

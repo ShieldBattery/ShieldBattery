@@ -76,6 +76,7 @@ import {
 import logger from '../logging/logger'
 import { MatchmakingSeasonsService } from '../matchmaking/matchmaking-seasons'
 import {
+  createInitialMatchmakingRating,
   getMatchmakingRatingChangesForGame,
   getMatchmakingRatingsWithLock,
   insertMatchmakingRatingChange,
@@ -103,7 +104,8 @@ import { Redis } from '../redis/redis'
 import { Clock, TimeoutId } from '../time/clock'
 import { getOpponentRatingGap, PlayerResultForProgress } from '../titles/game-progress'
 import { TitleProgressService, TitleUnlocks } from '../titles/title-progress-service'
-import { ClientIdentifierString } from '../users/client-ids'
+import { ClientIdentifierString, MIN_IDENTIFIER_MATCHES } from '../users/client-ids'
+import { findConnectedUsers } from '../users/user-identifiers'
 import {
   incrementUserStatsCount,
   makeCountKeys,
@@ -1323,15 +1325,29 @@ export default class GameResultService {
         gameRecord.config.gameSourceExtra.type,
         season.id,
       )
+      // Queueing creates a player's rating for the season that's current at that moment, so a player
+      // who queued just before a season started and played just after has none for this game's season
+      const usersWithMmr = new Set(mmrs.map(mmr => mmr.userId))
+      for (const userId of userIds) {
+        if (!usersWithMmr.has(userId)) {
+          const connectedUsers = await findConnectedUsers(userId, MIN_IDENTIFIER_MATCHES, client)
+          mmrs.push(
+            await createInitialMatchmakingRating(
+              userId,
+              gameRecord.config.gameSourceExtra.type,
+              season,
+              connectedUsers,
+              client,
+            ),
+          )
+        }
+      }
       const activeLeagues = await getActiveLeaguesForUsersWithLock(
         userIds,
         gameRecord.config.gameSourceExtra.type,
         gameRecord.startTime,
         client,
       )
-      if (mmrs.length !== userIds.length) {
-        throw new Error('missing MMR for some users')
-      }
 
       const {
         config: { gameSourceExtra },

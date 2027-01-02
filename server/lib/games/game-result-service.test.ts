@@ -18,7 +18,12 @@ import {
 } from '../../../common/games/results'
 import { makeLeagueId } from '../../../common/leagues/leagues'
 import { makeSbMapId } from '../../../common/maps'
-import { makeSeasonId, MatchmakingSeason, MatchmakingType } from '../../../common/matchmaking'
+import {
+  makeSeasonId,
+  MATCHMAKING_SEASON_FINALIZED_TIME_MS,
+  MatchmakingSeason,
+  MatchmakingType,
+} from '../../../common/matchmaking'
 import { AssignedRaceChar } from '../../../common/races'
 import { asMockedFunction } from '../../../common/testing/mocks'
 import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
@@ -31,6 +36,7 @@ import {
   updateLeagueUser,
 } from '../leagues/league-models'
 import {
+  createInitialMatchmakingRating,
   DEFAULT_MATCHMAKING_RATING,
   getMatchmakingRatingChangesForGame,
   getMatchmakingRatingsWithLock,
@@ -59,6 +65,8 @@ import {
   getCreditedPlayTimes,
   getGameResultsProgress,
 } from '../titles/game-progress'
+import { MIN_IDENTIFIER_MATCHES } from '../users/client-ids'
+import { findConnectedUsers } from '../users/user-identifiers'
 import { incrementUserStatsCount, makeCountKeys } from '../users/user-stats-model'
 import { GameLifecycleEvents } from './game-lifecycle-events'
 import {
@@ -106,12 +114,17 @@ vi.mock('../matchmaking/models', async () => {
     await vi.importActual<typeof import('../matchmaking/models')>('../matchmaking/models')
   return {
     ...actual,
+    createInitialMatchmakingRating: vi.fn(),
     getMatchmakingRatingsWithLock: vi.fn(),
     getMatchmakingRatingChangesForGame: vi.fn(),
     insertMatchmakingRatingChange: vi.fn(),
     updateMatchmakingRating: vi.fn(),
   }
 })
+
+vi.mock('../users/user-identifiers', () => ({
+  findConnectedUsers: vi.fn(),
+}))
 
 vi.mock('../leagues/league-models', async () => {
   const actual = await vi.importActual<typeof import('../leagues/league-models')>(
@@ -2365,6 +2378,160 @@ describe('games/game-result-service replay violations', () => {
     )
     expect(insertMatchmakingRatingChange).not.toHaveBeenCalled()
     expect(incrementUserStatsCount).not.toHaveBeenCalled()
+  })
+})
+
+describe('games/game-result-service ratings missing for the season of the game', () => {
+  const GAME_ID = 'game-season-boundary-1'
+  const SEASON_START = new Date(500_000)
+  const OLD_SEASON: MatchmakingSeason = {
+    id: makeSeasonId(1),
+    name: 'Season 1',
+    startDate: new Date(0),
+    resetMmr: true,
+    divisionTableVersion: 2,
+  }
+  const SEASON: MatchmakingSeason = {
+    id: makeSeasonId(2),
+    name: 'Season 2',
+    startDate: SEASON_START,
+    resetMmr: false,
+    divisionTableVersion: 2,
+  }
+
+  let service: GameResultService
+  let game: GameRecord
+  let seasonEnd: Date | undefined
+
+  function makeMmr(userId: SbUserId, rating: number): MatchmakingRating {
+    return {
+      ...DEFAULT_MATCHMAKING_RATING,
+      userId,
+      matchmakingType: MatchmakingType.Match1v1,
+      seasonId: SEASON.id,
+      rating,
+    }
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    const clock = new FakeClock()
+    clock.setCurrentTime(1_000_000)
+    seasonEnd = undefined
+    service = new GameResultService(
+      { on: vi.fn() } as any,
+      { publish: vi.fn() } as any,
+      { publish: vi.fn() } as any,
+      { scheduleJob: vi.fn(), scheduleImmediateJob: vi.fn(), unscheduleJob: vi.fn() } as any,
+      {
+        getSeasonForDate: vi.fn(async (date: Date) =>
+          date < SEASON_START ? [OLD_SEASON, SEASON_START] : [SEASON, seasonEnd],
+        ),
+      } as any,
+      clock,
+      {} as any,
+      new GameLifecycleEvents(new FakeClock()),
+      titleProgressService as any,
+    )
+    vi.spyOn(service as any, 'publishReconciledGame').mockResolvedValue(undefined)
+    game = {
+      id: GAME_ID,
+      startTime: new Date(Number(SEASON_START) + 1),
+      mapId: makeSbMapId('1'),
+      config: matchmakingConfig(DEFAULT_TEAMS),
+      disputable: false,
+      disputeRequested: false,
+      disputeReviewed: false,
+      gameLength: null,
+      results: null,
+      selectedMatchup: null,
+      assignedMatchup: null,
+      manuallyResolved: false,
+    }
+    asMockedFunction(getGameRecord).mockImplementation(async () => game)
+    asMockedFunction(lockGameAndCheckUnavailableForReconciliation).mockResolvedValue(false)
+    asMockedFunction(getDesyncEventsForGame).mockResolvedValue([])
+    asMockedFunction(getDepartureTimesForGame).mockResolvedValue(new Map())
+    asMockedFunction(getActiveLeaguesForUsersWithLock).mockResolvedValue(new Map())
+    asMockedFunction(getCurrentReportedResults).mockResolvedValue(
+      [p1, p2].map(reporter =>
+        rawStoredReport(reporter, [
+          [p1, 't', GameClientResult.Victory],
+          [p2, 'z', GameClientResult.Defeat],
+        ]),
+      ),
+    )
+    asMockedFunction(findConnectedUsers).mockImplementation(async userId =>
+      userId === p2 ? [p3] : [],
+    )
+    asMockedFunction(createInitialMatchmakingRating).mockImplementation(async userId =>
+      makeMmr(userId, 1800),
+    )
+  })
+
+  test('creates only the missing ratings and applies the result to them', async () => {
+    asMockedFunction(getMatchmakingRatingsWithLock).mockResolvedValue([makeMmr(p1, 1700)])
+
+    await service.forceReconcileGame(GAME_ID)
+
+    expect(findConnectedUsers).toHaveBeenCalledExactlyOnceWith(
+      p2,
+      MIN_IDENTIFIER_MATCHES,
+      expect.anything(),
+    )
+    expect(createInitialMatchmakingRating).toHaveBeenCalledExactlyOnceWith(
+      p2,
+      MatchmakingType.Match1v1,
+      SEASON,
+      [p3],
+      expect.anything(),
+    )
+
+    const updates = asMockedFunction(updateMatchmakingRating).mock.calls.map(([, mmr]) => mmr)
+    expect(updates).toHaveLength(2)
+    const winner = updates.find(mmr => mmr.userId === p1)!
+    const loser = updates.find(mmr => mmr.userId === p2)!
+    expect(winner).toMatchObject({ seasonId: SEASON.id, numGamesPlayed: 1, wins: 1 })
+    expect(winner.rating).toBeGreaterThan(1700)
+    expect(loser).toMatchObject({ seasonId: SEASON.id, numGamesPlayed: 1, losses: 1 })
+    expect(loser.rating).toBeLessThan(1800)
+    expect(setReconciledResult).toHaveBeenCalledOnce()
+  })
+
+  test('creates ratings for every player if none of them have one', async () => {
+    asMockedFunction(getMatchmakingRatingsWithLock).mockResolvedValue([])
+
+    await service.forceReconcileGame(GAME_ID)
+
+    expect(
+      asMockedFunction(createInitialMatchmakingRating).mock.calls.map(([userId]) => userId),
+    ).toEqual([p1, p2])
+    expect(insertMatchmakingRatingChange).toHaveBeenCalledTimes(2)
+  })
+
+  test('creates no ratings if everyone already has one', async () => {
+    asMockedFunction(getMatchmakingRatingsWithLock).mockResolvedValue([
+      makeMmr(p1, 1700),
+      makeMmr(p2, 1700),
+    ])
+
+    await service.forceReconcileGame(GAME_ID)
+
+    expect(createInitialMatchmakingRating).not.toHaveBeenCalled()
+    expect(insertMatchmakingRatingChange).toHaveBeenCalledTimes(2)
+  })
+
+  test('creates no ratings in a season that has been finalized', async () => {
+    seasonEnd = new Date(Number(SEASON_START) + 2)
+    ;(service as any).clock.setCurrentTime(
+      Number(seasonEnd) + MATCHMAKING_SEASON_FINALIZED_TIME_MS + 1,
+    )
+    asMockedFunction(getMatchmakingRatingsWithLock).mockResolvedValue([])
+
+    await service.forceReconcileGame(GAME_ID)
+
+    expect(createInitialMatchmakingRating).not.toHaveBeenCalled()
+    expect(setReconciledResult).toHaveBeenCalledOnce()
   })
 })
 
