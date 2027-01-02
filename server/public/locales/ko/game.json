@@ -464,6 +464,7 @@
     "restartNoReturn": "이 맵은 0:00으로 돌아갈 수 없습니다.",
     "restartNote": "{{time}} 시점으로 돌아갑니다.",
     "restartPointSet": "이제 다시 시작하면 여기로 돌아옵니다.",
+    "seconds": "{{seconds}}초",
     "setRestartPoint": "다시 시작 지점 설정",
     "setRestartPointNote": "다시 시작하면 이 순간으로 돌아옵니다.",
     "shields": "보호막",

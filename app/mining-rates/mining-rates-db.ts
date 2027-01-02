@@ -4,7 +4,7 @@ import Database from 'better-sqlite3/win32-x64'
 import { RaceMining } from '../../common/mining-rates'
 import { AssignedRaceChar } from '../../common/races'
 
-const SCHEMA_VERSION = 1
+const SCHEMA_VERSION = 2
 
 /**
  * Keeps what was measured of bases, by base key and race. This is not a cache of anything on the PC

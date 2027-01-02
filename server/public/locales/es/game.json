@@ -500,6 +500,7 @@
     "restartNoReturn": "Este mapa no puede volver a 0:00.",
     "restartNote": "Vuelve a {{time}}.",
     "restartPointSet": "Ahora Reiniciar vuelve aquí.",
+    "seconds": "{{seconds}} s",
     "setRestartPoint": "Fijar punto de reinicio",
     "setRestartPointNote": "Reiniciar volverá a este momento.",
     "shields": "Escudos",

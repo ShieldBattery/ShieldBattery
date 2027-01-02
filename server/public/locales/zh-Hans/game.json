@@ -464,6 +464,7 @@
     "restartNoReturn": "此地图无法回到 0:00。",
     "restartNote": "回到 {{time}}。",
     "restartPointSet": "现在重新开始会回到这里。",
+    "seconds": "{{seconds}} 秒",
     "setRestartPoint": "设置重新开始点",
     "setRestartPointNote": "重新开始将回到这一刻。",
     "shields": "护盾",

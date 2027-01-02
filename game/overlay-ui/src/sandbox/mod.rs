@@ -341,6 +341,10 @@ pub struct MiningView {
     pub best_spots: Option<BestSpotsView>,
     /// Where a building has the selected geyser give more, where there is such a place.
     pub gas_spot: Option<GasSpotView>,
+    /// When to press Return Cargo for the selected worker, where that gains enough.
+    pub timed_return: Option<TimedReturnView>,
+    /// The key Return Cargo is on, as it is written.
+    pub return_key: String,
     /// Whether the bases are being measured, unless there is nothing to measure.
     pub measure: Option<MeasureView>,
 }
@@ -351,6 +355,8 @@ pub struct FieldView {
     /// The left, top, right and bottom map pixels of its box.
     pub area: [i32; 4],
     pub rate: FieldRate,
+    /// What one worker gets from it with Return Cargo pressed on every trip, where that gains enough.
+    pub with_return: Option<u32>,
 }
 
 /// What a mineral field or a geyser gives a minute.
@@ -403,6 +409,20 @@ pub struct BestSpotsView {
     /// The map pixels to send it from, [`SPOT_SIZE`] apart.
     pub spots: Vec<(i32, i32)>,
     pub per_minute: u32,
+}
+
+/// When to press Return Cargo for a worker on its way back from its mineral field, and what that
+/// does.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimedReturnView {
+    /// The map pixels it walks over then, from the mineral field to the town hall.
+    pub walk: Vec<(i32, i32)>,
+    /// Those it walks over when it is left alone.
+    pub walk_alone: Vec<(i32, i32)>,
+    /// Those it is at while the key is to be pressed.
+    pub press_at: Vec<(i32, i32)>,
+    /// From when to when that is, in seconds after the worker has its cargo.
+    pub press_after: (f32, f32),
 }
 
 /// A place for a building beside a geyser.

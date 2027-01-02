@@ -105,6 +105,7 @@ pub(crate) use sandbox::debug as sandbox_debug;
 pub(crate) use sandbox::gas_spots_updated as sandbox_gas_spots_updated;
 pub(crate) use sandbox::map_file_saved as sandbox_map_file_saved;
 pub(crate) use sandbox::mining_updated as sandbox_mining_updated;
+pub(crate) use sandbox::set_return_cargo_key;
 mod sdf_cache;
 mod selection;
 pub(crate) mod sent_group_changes;

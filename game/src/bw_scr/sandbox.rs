@@ -9,9 +9,10 @@
 //! some of its computers off ([`computer_ai`]), and its players at start locations its setup picked
 //! ([`start`]). Nobody in it is ever defeated ([`defeat`]). What its workers bring in is counted,
 //! for the controls to show ([`mining`]) beside what the app measured that they could at best
-//! ([`best_rates`]) and where a building has a geyser give more ([`gas_spots`]). A game on a map file that is being edited follows the file ([`map_file`]):
-//! minerals, geysers and critters change as they do there ([`map_units`]), and anything else starts
-//! the game again ([`reload`]), in the position it was in ([`carry_over`]).
+//! ([`best_rates`]), when to press Return Cargo for that ([`return_cargo`]) and where a building has
+//! a geyser give more ([`gas_spots`]). A game on a map file that is being edited follows the file
+//! ([`map_file`]): minerals, geysers and critters change as they do there ([`map_units`]), and
+//! anything else starts the game again ([`reload`]), in the position it was in ([`carry_over`]).
 //!
 //! The overlay's sandbox controls only queue what the player asks for. Everything queued is carried
 //! out at one fixed point, the start of a logic step before it simulates its frame, so every power
@@ -65,6 +66,7 @@ mod orders;
 mod pace;
 mod possessions;
 mod reload;
+pub(super) mod return_cargo;
 mod reveal;
 mod standing;
 mod start;
@@ -88,6 +90,7 @@ use neutral_sight::TargetOrders;
 pub(super) use neutral_sight::{hook as hook_target_orders, with_target_seen};
 pub(super) use orders::running_commands;
 pub use pace::{SPEEDS, Speed};
+pub use return_cargo::set_key as set_return_cargo_key;
 use start::log_starting_players;
 pub(super) use start::{create_starting_units, keep_colors};
 pub use state::StatePanel;

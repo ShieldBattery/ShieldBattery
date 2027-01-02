@@ -1403,6 +1403,7 @@ fn what_is_mined_is_written_on_its_field_and_over_its_town_hall() {
                 per_minute: 657,
                 best: None,
             },
+            with_return: None,
         }],
         bases: vec![BaseView {
             area: hall,
@@ -1476,10 +1477,61 @@ fn a_field_says_what_it_gives_or_would() {
             fields: vec![FieldView {
                 area: [400, 100, 464, 132],
                 rate,
+                with_return: None,
             }],
             ..MiningView::default()
         });
         assert_eq!(texts, says, "{rate:?}");
+    }
+}
+
+#[test]
+fn a_field_names_the_key_of_return_cargo_where_it_gains() {
+    let ahead = |straight, best| FieldRate::Minerals(Ahead { straight, best });
+    let mined = |per_minute, best| FieldRate::MineralsMined { per_minute, best };
+    for (rate, says) in [
+        (ahead(57, Some(65)), &["57\u{2013}65", "Q", "74"][..]),
+        (ahead(65, None), &["65", "Q", "74"]),
+        (mined(57, Some(65)), &["57", "/ 65", "Q", "74"]),
+        (mined(65, Some(65)), &["65", "Q", "74"]),
+    ] {
+        let texts = written_of_mining(MiningView {
+            fields: vec![FieldView {
+                area: [400, 100, 464, 132],
+                rate,
+                with_return: Some(74),
+            }],
+            return_key: "Q".into(),
+            ..MiningView::default()
+        });
+        assert_eq!(texts, says, "{rate:?}");
+    }
+}
+
+#[test]
+fn when_to_press_return_cargo_is_written_beside_where_on_the_side_away_from_the_other_walk() {
+    let (_, mut view) = demo();
+    let screen = Rect::from_min_size(pos2(0.0, 0.0), SCREEN);
+    for other_is_below in [true, false] {
+        let row = |y: i32| -> Vec<(i32, i32)> { (0..100).map(|x| (600 - x, y)).collect() };
+        view.mining = Some(MiningView {
+            timed_return: Some(TimedReturnView {
+                walk: row(200),
+                walk_alone: row(if other_is_below { 220 } else { 180 }),
+                press_at: row(200)[..10].to_vec(),
+                press_after: (0.0, 0.42),
+            }),
+            return_key: "Q".into(),
+            ..MiningView::default()
+        });
+        let texts = written(&view);
+        let at = |text: &str| texts.iter().find(|x| x.0 == text).map(|x| x.1);
+        let label = at("Q").unwrap().union(at("0\u{2013}0.4 s").unwrap());
+        let press = view.map_window.to_screen(screen, (600, 200));
+        match other_is_below {
+            true => assert!(label.bottom() < press.y && label.bottom() > press.y - 30.0),
+            false => assert!(label.top() > press.y && label.top() < press.y + 30.0),
+        }
     }
 }
 

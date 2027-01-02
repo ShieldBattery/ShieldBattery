@@ -8,7 +8,7 @@ use overlay_ui::sandbox::{
     Ahead, BaseMinerals, BaseView, BestSpotsView, BlockedTiles, Cheat, FieldRate, FieldView,
     GasSpotView, MapSave, MapUnitView, MapWindow, MeasureView, MiningView, Mode, NEUTRAL_PLAYER,
     PlayerView, Research, ResearchState, SPOT_SIZE, SandboxUi, SandboxView, SelectedUpgradeView,
-    SelectionView, SpawnRace, StateUnavailable, research_views, spawn_units,
+    SelectionView, SpawnRace, StateUnavailable, TimedReturnView, research_views, spawn_units,
 };
 use serde::{Deserialize, Serialize};
 
@@ -119,6 +119,21 @@ impl MiningKnob {
             (64, 64),
             (65, 65),
         ];
+        /// What those give with Return Cargo that gain enough by it.
+        const WITH_RETURN: [Option<u32>; 9] =
+            [Some(73), None, None, Some(70), None, None, None, None, None];
+        /// The way from the first of them to the town hall, without Return Cargo and with it.
+        const WALK_ALONE: [(i32, i32); 5] =
+            [(139, 196), (150, 214), (168, 228), (190, 236), (215, 240)];
+        const WALK: [(i32, i32); 7] = [
+            (139, 196),
+            (139, 200),
+            (135, 203),
+            (158, 203),
+            (177, 205),
+            (196, 211),
+            (215, 218),
+        ];
         const GEYSER: [i32; 4] = [216, 61, 344, 125];
         const HALL: [i32; 4] = [227, 210, 355, 306];
         let ahead = |(straight, best): (u32, u32)| Ahead {
@@ -181,11 +196,17 @@ impl MiningKnob {
             fields: FIELDS
                 .into_iter()
                 .zip(rates)
-                .map(|((x, y), rate)| FieldView {
+                .zip(WITH_RETURN)
+                .map(|(((x, y), rate), with_return)| FieldView {
                     area: [x, y, x + 64, y + 32],
                     rate,
+                    with_return: with_return.filter(|_| has_strip || self == MiningKnob::Ahead),
                 })
-                .chain(geyser.map(|rate| FieldView { area: GEYSER, rate }))
+                .chain(geyser.map(|rate| FieldView {
+                    area: GEYSER,
+                    rate,
+                    with_return: None,
+                }))
                 .collect(),
             bases: (minerals.is_some() || gas.is_some())
                 .then_some(BaseView {
@@ -208,6 +229,13 @@ impl MiningKnob {
                 geyser: (280, 93),
                 per_minute: 306,
             }),
+            timed_return: has_strip.then(|| TimedReturnView {
+                walk: WALK.to_vec(),
+                walk_alone: WALK_ALONE.to_vec(),
+                press_at: WALK[..3].to_vec(),
+                press_after: (0.0, 0.42),
+            }),
+            return_key: "C".into(),
             measure: match self {
                 MiningKnob::Nothing | MiningKnob::OneEach => Some(MeasureView::Offered),
                 MiningKnob::Measuring => Some(MeasureView::Running {

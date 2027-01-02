@@ -6,17 +6,21 @@ use std::collections::HashMap;
 use bw_dat::Unit;
 use overlay_ui::sandbox::{
     Ahead, BaseMinerals, BaseView, BestSpotsView, FieldRate, FieldView, GasSpotView, MiningView,
+    TimedReturnView,
 };
 
 use super::BwVars;
 use super::sandbox_controls::{is_seen, unit_area};
-use crate::app_messages::{MapPoint, MiningBase};
+use crate::app_messages::{MapPoint, MiningBase, PatchRate, TimedReturn};
 use crate::bw::get_bw;
 use crate::bw::players::AssignedRace;
-use crate::bw_scr::sandbox::{self, BestRates, MinedField, PanelState, PerMinute};
+use crate::bw_scr::sandbox::{self, BestRates, MinedField, PanelState, PerMinute, return_cargo};
 
 /// From how much more a minute on something is said to make a difference to what is brought in.
 const DIFFERENCE: u32 = 2;
+
+/// How long a frame takes at Fastest, in seconds.
+const FRAME: f32 = 0.042;
 
 /// The size of a town hall, in map pixels.
 const HALL_SIZE: [i32; 2] = [128, 96];
@@ -55,6 +59,8 @@ struct Scene {
     race: Option<AssignedRace>,
     /// The field the worker selected mines or was last sent to, if that is all that is selected.
     selected: Option<MapPoint>,
+    /// How many frames before a command is to act its key has to be pressed.
+    input_delay: u32,
 }
 
 /// What the controls say of mining, or `None` while they don't show it.
@@ -112,9 +118,11 @@ pub(super) fn mining_view(bw: &BwVars, state: &PanelState) -> Option<MiningView>
         halls,
         race: sandbox::shown_race(selection, person.and_then(|x| x.race)),
         selected: selected.map(center),
+        input_delay: return_cargo::input_delay(),
     };
     Some(MiningView {
         gas_spot,
+        return_key: return_cargo::key(),
         ..sandbox::with_best_rates(|best| scene.view(best, is_known))
     })
 }
@@ -175,6 +183,13 @@ fn is_same_place(a: MapPoint, b: MapPoint) -> bool {
     (a[0] - b[0]).abs() < HALL_SIZE[0] && (a[1] - b[1]).abs() < HALL_SIZE[1]
 }
 
+impl Field {
+    /// What the workers on a mineral field bring in, as far as the person sees it.
+    fn mined(&self) -> Option<f32> {
+        self.per_minute.minerals.filter(|_| self.is_seen)
+    }
+}
+
 impl Scene {
     /// What to say of it with what is known of the map's bases. `is_known` tells whether the person
     /// knows the ground at a map pixel.
@@ -188,38 +203,56 @@ impl Scene {
                         true => self.minerals(field, best),
                         false => self.gas(field, best),
                     };
-                    let area = field.area;
-                    rate.map(|rate| FieldView { area, rate })
+                    let timed = field.is_minerals.then(|| self.timed_return(field, best));
+                    Some(FieldView {
+                        area: field.area,
+                        rate: rate?,
+                        with_return: timed.flatten().map(|x| whole(x.per_minute)),
+                    })
                 })
                 .collect(),
             bases: self.bases(best, is_known),
             best_spots: self.best_spots(best),
             gas_spot: None,
+            timed_return: self.timed_return_view(best),
+            return_key: String::new(),
             measure: best.measure_view(),
         }
     }
 
-    /// What to say of a mineral field.
-    fn minerals(&self, field: &Field, best: &BestRates) -> Option<FieldRate> {
+    /// What was measured of a mineral field: for the worker that has it to itself once it is mined,
+    /// and for the race shown until then.
+    fn measured<'a>(&self, field: &Field, best: &'a BestRates) -> Option<&'a PatchRate> {
         // With more workers than mineral fields, none of them has one to itself for long.
         let base = best.base_with_minerals(field.position);
-        let base = base.filter(|x| !self.is_crowded(x));
-        let rate = |race| {
-            let patches = &base?.race(race)?.patches;
-            let patch = patches.iter().find(|x| x.position == field.position)?;
-            patch.rate.as_ref()
+        let base = base.filter(|x| !self.is_crowded(x))?;
+        let race = match field.mined() {
+            Some(_) => Some(field.lone_worker?),
+            None => self.race.filter(|_| field.is_known),
         };
-        if let Some(mined) = field.per_minute.minerals.filter(|_| field.is_seen) {
-            let best = field.lone_worker.and_then(|race| rate(Some(race)));
+        let patches = &base.race(race)?.patches;
+        let patch = patches.iter().find(|x| x.position == field.position)?;
+        patch.rate.as_ref()
+    }
+
+    /// What pressing Return Cargo does for the worker on a mineral field, if it gains enough.
+    fn timed_return<'a>(&self, field: &Field, best: &'a BestRates) -> Option<&'a TimedReturn> {
+        self.measured(field, best)?.timed_return.as_ref()
+    }
+
+    /// What to say of a mineral field.
+    fn minerals(&self, field: &Field, best: &BestRates) -> Option<FieldRate> {
+        let rate = self.measured(field, best);
+        if let Some(mined) = field.mined() {
             return Some(FieldRate::MineralsMined {
                 per_minute: whole(mined),
-                best: best.map(|x| whole(x.best)),
+                best: rate.map(|x| whole(x.best)),
             });
         }
         if !field.is_known {
             return None;
         }
-        match rate(self.race) {
+        match rate {
             Some(rate) => Some(FieldRate::Minerals(ahead(rate.straight, rate.best))),
             None => best
                 .is_being_measured(field.position)
@@ -320,9 +353,32 @@ impl Scene {
         let rate = patch.rate.as_ref()?;
         Some(BestSpotsView {
             per_minute: ahead(rate.straight, rate.best).best?,
-            spots: rate.spots.iter().map(|&[x, y]| (x, y)).collect(),
+            spots: points(&rate.spots),
         })
     }
+
+    /// When to press Return Cargo for the selected worker, if that gains enough.
+    fn timed_return_view(&self, best: &BestRates) -> Option<TimedReturnView> {
+        let selected = self.selected?;
+        let field = self.fields.iter().find(|x| x.position == selected)?;
+        let timed = self.timed_return(field, best)?;
+        // Before the worker has its cargo the key does nothing.
+        let (from, to) = timed.window;
+        let (from, to) = (
+            from.saturating_sub(self.input_delay),
+            to.saturating_sub(self.input_delay),
+        );
+        Some(TimedReturnView {
+            walk: points(&timed.walk),
+            walk_alone: points(&timed.walk_alone),
+            press_at: points(timed.walk.get(from as usize..=to as usize)?),
+            press_after: (from as f32 * FRAME, to as f32 * FRAME),
+        })
+    }
+}
+
+fn points(points: &[MapPoint]) -> Vec<(i32, i32)> {
+    points.iter().map(|&[x, y]| (x, y)).collect()
 }
 
 #[cfg(test)]
@@ -331,7 +387,7 @@ mod tests {
 
     use super::*;
     use crate::app_messages::{
-        GeyserMining, MiningMeasureState, PatchMining, PatchRate, RaceMining, SandboxMiningUpdate,
+        GeyserMining, MiningMeasureState, PatchMining, RaceMining, SandboxMiningUpdate,
     };
 
     const HALL: MapPoint = [288, 208];
@@ -372,23 +428,42 @@ mod tests {
         Scene {
             fields: [TOP, BOTTOM, GEYSER].map(field).to_vec(),
             race: TERRAN,
+            input_delay: 6,
             ..Scene::default()
         }
     }
 
+    /// Return Cargo bringing in `per_minute`, on a walk a pixel a frame.
+    fn timed(per_minute: f32) -> TimedReturn {
+        TimedReturn {
+            per_minute,
+            acts: 9,
+            window: (7, 11),
+            walk: (0..40).map(|x| [130 + x, 100]).collect(),
+            walk_alone: (0..50).map(|x| [130 + x, 110]).collect(),
+        }
+    }
+
     fn base(is_measured: bool) -> MiningBase {
-        let patch = |position, straight, best, spots| PatchMining {
+        let patch = |position, straight, best, spots, timed_return| PatchMining {
             position,
             rate: Some(PatchRate {
                 straight,
                 best,
                 spots,
+                timed_return,
             }),
         };
         let race = |by: f32| RaceMining {
             patches: vec![
-                patch(TOP, 57.3 + by, 65.1 + by, vec![[200, 80], [208, 80]]),
-                patch(BOTTOM, 64.6 + by, 65.4 + by, Vec::new()),
+                patch(
+                    TOP,
+                    57.3 + by,
+                    65.1 + by,
+                    vec![[200, 80], [208, 80]],
+                    Some(timed(72.5 + by)),
+                ),
+                patch(BOTTOM, 64.6 + by, 65.4 + by, Vec::new(), None),
             ],
             geysers: vec![GeyserMining {
                 position: GEYSER,
@@ -430,6 +505,11 @@ mod tests {
 
     fn rates(view: &MiningView) -> Vec<FieldRate> {
         view.fields.iter().map(|x| x.rate).collect()
+    }
+
+    /// What each field gives with Return Cargo.
+    fn with_return(view: &MiningView) -> Vec<Option<u32>> {
+        view.fields.iter().map(|x| x.with_return).collect()
     }
 
     fn ahead_of(straight: u32, best: Option<u32>) -> FieldRate {
@@ -611,5 +691,51 @@ mod tests {
             scene.view(&told(base(false), false), |_| true).best_spots,
             None
         );
+    }
+
+    #[test]
+    fn return_cargo_shows_where_it_gains_for_the_race_the_rates_are_of() {
+        let mut scene = scene();
+        assert_eq!(with_return(&view(&scene)), [Some(73), None, None]);
+        scene.race = Some(AssignedRace::Zerg);
+        assert_eq!(with_return(&view(&scene)), [Some(83), None, None]);
+        scene.fields[0] = mined(TOP, 57.0, AssignedRace::Terran);
+        assert_eq!(with_return(&view(&scene)), [Some(73), None, None]);
+        // Two workers share the field.
+        scene.fields[0].lone_worker = None;
+        assert_eq!(with_return(&view(&scene)), [None; 3]);
+        // Three workers on two fields.
+        scene.fields[0] = mined(TOP, 57.0, AssignedRace::Terran);
+        scene.fields[1].workers = 2;
+        assert!(with_return(&view(&scene)).iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn the_guide_marks_where_to_press_as_long_before_as_a_command_takes() {
+        let mut scene = scene();
+        scene.selected = Some(TOP);
+        let guide = view(&scene).timed_return.expect("a guide");
+        assert_eq!((guide.walk.len(), guide.walk_alone.len()), (40, 50));
+        let press_at: Vec<_> = (131..=135).map(|x| (x, 100)).collect();
+        assert_eq!(guide.press_at, press_at);
+        assert_eq!(guide.press_after, (FRAME, 5.0 * FRAME));
+
+        // With more input delay than there is time, from when the worker has its cargo.
+        scene.input_delay = 8;
+        let guide = view(&scene).timed_return.expect("a guide");
+        assert_eq!(guide.press_at[0], (130, 100));
+        assert_eq!(guide.press_after, (0.0, 3.0 * FRAME));
+    }
+
+    #[test]
+    fn the_guide_shows_only_beside_what_it_gains() {
+        let mut scene = scene();
+        assert_eq!(view(&scene).timed_return, None);
+        scene.selected = Some(BOTTOM);
+        assert_eq!(view(&scene).timed_return, None);
+        scene.selected = Some(TOP);
+        assert!(view(&scene).timed_return.is_some());
+        scene.fields[1].workers = 3;
+        assert_eq!(view(&scene).timed_return, None);
     }
 }

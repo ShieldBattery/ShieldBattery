@@ -482,6 +482,7 @@
     "restartNoReturn": "This map can't go back to 0:00.",
     "restartNote": "Back to {{time}}.",
     "restartPointSet": "Restart now comes back here.",
+    "seconds": "{{seconds}} s",
     "setRestartPoint": "Set restart point",
     "setRestartPointNote": "Restart will come back to this moment.",
     "shields": "Shields",

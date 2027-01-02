@@ -820,6 +820,7 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
       replayNameTemplate: config.replayNameTemplate,
       language: config.language,
       openBehind: config.openBehind === true,
+      returnCargoKey: (await this.scrSettings.getHotkeys()).STR_RETURN,
       // `local` only stores the active preset *names* plus the custom pools; the DLL has no
       // preset tables of its own, so the active preset is mapped to concrete colors here and the
       // DLL only ever receives resolved hex pools.

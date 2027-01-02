@@ -518,6 +518,7 @@
     "restartNoReturn": "Эту карту нельзя вернуть к 0:00.",
     "restartNote": "Возврат к {{time}}.",
     "restartPointSet": "Теперь «Заново» возвращает сюда.",
+    "seconds": "{{seconds}} с",
     "setRestartPoint": "Задать точку возврата",
     "setRestartPointNote": "«Заново» будет возвращать к этому моменту.",
     "shields": "Щиты",

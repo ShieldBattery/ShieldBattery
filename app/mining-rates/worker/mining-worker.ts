@@ -11,6 +11,7 @@ import {
   PatchRate,
   PlacedUnit,
   RaceMining,
+  TimedReturn,
 } from '../../../common/mining-rates'
 import { AssignedRaceChar } from '../../../common/races'
 import { hashMapBytes, readMapSummary, toLocalMapInfo } from '../../map-library/map-summary'
@@ -49,6 +50,15 @@ interface BroodlingBase {
   depot: BroodlingPoint
   minerals: BroodlingPoint[]
   geysers: BroodlingPoint[]
+}
+
+interface BroodlingTimedReturn {
+  per_minute: number
+  from: MapPoint | null
+  acts: number
+  window: [number, number]
+  walk: MapPoint[]
+  walk_alone: MapPoint[]
 }
 
 type FailureReason = Extract<MiningWorkerMessage, { type: 'failed' }>['reason']
@@ -153,9 +163,10 @@ function start(): void {
     }))
 
   const measureBase = ({ base, race }: MeasureRequest) => {
-    const rates = measure(surveyed.survey, base, surveyed.bases[base], BROODLING_RACES[race])
     const key = surveyed.keys[base]
-    if (fileKeys.has(key)) {
+    const isOfFile = fileKeys.has(key)
+    const rates = measure(surveyed, base, BROODLING_RACES[race], { withTimedReturns: isOfFile })
+    if (isOfFile) {
       try {
         db?.save(key, race, rates)
       } catch (err) {
@@ -188,7 +199,26 @@ function start(): void {
   post({ type: 'opened', bases: withKeptRates(surveyed), fileBases: withKeptRates(ofFile) })
 }
 
-function measure(survey: MapSurvey, index: number, base: BroodlingBase, race: string): RaceMining {
+/**
+ * @param withTimedReturns whether to find out what pressing Return Cargo does as well, which takes
+ *   more than half as long again.
+ */
+function measure(
+  { survey, bases }: SurveyedBases,
+  index: number,
+  race: string,
+  { withTimedReturns }: { withTimedReturns: boolean },
+): RaceMining {
+  const base = bases[index]
+  const rate = (patch: number): PatchRate | undefined => {
+    const best = JSON.parse(survey.bestJson(index, race, patch)) as PatchRate | null
+    if (!best) {
+      return undefined
+    }
+    return withTimedReturns
+      ? { ...best, timedReturn: findTimedReturn(survey, index, race, patch, best) }
+      : best
+  }
   const gas = (geyser: number, workers: number) => {
     const income = JSON.parse(survey.gasJson(index, race, geyser, workers, true)) as {
       per_minute: number
@@ -198,7 +228,7 @@ function measure(survey: MapSurvey, index: number, base: BroodlingBase, race: st
   return {
     patches: base.minerals.map((mineral, i) => ({
       position: toMapPoint(mineral),
-      rate: (JSON.parse(survey.bestJson(index, race, i)) as PatchRate | null) ?? undefined,
+      rate: rate(i),
     })),
     geysers: base.geysers.map((geyser, i) => ({
       position: toMapPoint(geyser),
@@ -206,6 +236,28 @@ function measure(survey: MapSurvey, index: number, base: BroodlingBase, race: st
       fourWorkers: gas(i, 4),
     })),
   }
+}
+
+function findTimedReturn(
+  survey: MapSurvey,
+  base: number,
+  race: string,
+  patch: number,
+  { best, spots }: PatchRate,
+): TimedReturn | undefined {
+  const found = JSON.parse(
+    survey.timedReturnJson(base, race, patch, best, Uint16Array.from(spots.flat())),
+  ) as BroodlingTimedReturn | null
+  return found
+    ? {
+        perMinute: found.per_minute,
+        from: found.from ?? undefined,
+        acts: found.acts,
+        window: found.window,
+        walk: found.walk,
+        walkAlone: found.walk_alone,
+      }
+    : undefined
 }
 
 function findGasSpots(

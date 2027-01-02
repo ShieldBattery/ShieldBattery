@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GameLaunchConfig } from '../../common/games/game-launch-config'
 import { GameStatus } from '../../common/games/game-status'
 import { NetcodeV2ServerSetup } from '../../common/games/netcode-v2'
+import { resolveScrHotkeys } from '../../common/hotkeys/scr-hotkeys'
 import { InGameReportRequest } from '../../common/ipc'
 import { MapDownloadOutcome } from '../../common/maps'
 import { DemoGasSpotsRequest, DemoMiningRequest } from '../../common/mining-rates'
@@ -96,7 +97,11 @@ function makeConnectableManager(mapStore: object = {}): ActiveGameManager {
   const localSettings = Object.assign(new EventEmitter(), {
     get: async () => ({ starcraftPath: 'StarCraft' }),
   })
-  const scrSettings = { get: async () => ({}), syncWithGameSettingsFile: vi.fn(async () => {}) }
+  const scrSettings = {
+    get: async () => ({}),
+    getHotkeys: async () => resolveScrHotkeys({ STR_RETURN: 'q' }),
+    syncWithGameSettingsFile: vi.fn(async () => {}),
+  }
   const manager = new ActiveGameManager(
     { getPath: () => 'map.scx', ...mapStore } as any,
     { getPath: () => 'copy.scx' } as any,
@@ -486,6 +491,9 @@ describe('ActiveGameManager relaunch after a crash before connecting', () => {
     ])
     expect(commands.find(([, command]) => command === 'netcodeV2Setup')?.[2]).toMatchObject({
       clientPrivateKey: expect.any(String),
+    })
+    expect(commands.find(([, command]) => command === 'settings')?.[2]).toMatchObject({
+      returnCargoKey: 'q',
     })
     expect(manager.getStatus()?.state).toBe('configuring')
   })

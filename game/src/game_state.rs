@@ -210,6 +210,7 @@ impl GameState {
                     .and_then(|x| x.as_bool())
                     .unwrap_or(false),
             );
+            crate::bw_scr::set_return_cargo_key(settings.return_cargo_key);
             crate::frame_pacing::configure(
                 settings.local.get("framePacing").and_then(|x| x.as_str()),
                 settings.scr.get("vsyncOn").and_then(|x| x.as_u64()) == Some(1),

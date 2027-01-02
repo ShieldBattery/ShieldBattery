@@ -40,6 +40,9 @@ pub struct Settings {
     /// or the mouse from it.
     #[serde(default)]
     pub open_behind: bool,
+    /// The key the player has Return Cargo on, or `None` from a client that doesn't send it.
+    #[serde(default)]
+    pub return_cargo_key: Option<char>,
 }
 
 /// Fully-resolved custom team-color scheme, as sent by the app. Colors are `#RRGGBB` strings; the
@@ -811,6 +814,27 @@ pub struct PatchRate {
     pub best: f32,
     /// Every spot that gives the best rate. Empty if no spot makes a difference.
     pub spots: Vec<MapPoint>,
+    /// What pressing Return Cargo does, if it gains enough over `best`. Never known of a base that
+    /// was changed in the game.
+    #[serde(default)]
+    pub timed_return: Option<TimedReturn>,
+}
+
+/// What one worker alone on a mineral field brings in with Return Cargo pressed on every trip, and
+/// when to press it.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimedReturn {
+    /// In minerals a minute, with each press a little early or late, as a person's are.
+    pub per_minute: f32,
+    /// When the command best acts, in frames after the worker has its cargo.
+    pub acts: u32,
+    /// The first and the last such moment that keeps at least half of what is gained.
+    pub window: (u32, u32),
+    /// Where the worker is on each frame from when it has its cargo until it hands it in.
+    pub walk: Vec<MapPoint>,
+    /// The same of a worker that is left alone.
+    pub walk_alone: Vec<MapPoint>,
 }
 
 /// What a geyser gives, in gas a minute.
@@ -1404,9 +1428,25 @@ mod tests {
                         "patches": [
                             {
                                 "position": [3984, 100],
-                                "rate": { "straight": 62.6, "best": 65, "spots": [[3888, 176]] },
+                                "rate": {
+                                    "straight": 62.6,
+                                    "best": 65,
+                                    "spots": [[3888, 176]],
+                                    "timedReturn": {
+                                        "perMinute": 72.5,
+                                        "from": [3888, 176],
+                                        "acts": 9,
+                                        "window": [6, 16],
+                                        "walk": [[3956, 203], [3878, 219]],
+                                        "walkAlone": [[3956, 197], [3878, 261]],
+                                    },
+                                },
                             },
-                            { "position": [3984, 132] },
+                            {
+                                "position": [3984, 132],
+                                "rate": { "straight": 70, "best": 70, "spots": [] },
+                            },
+                            { "position": [3984, 164] },
                         ],
                         "geysers": [
                             { "position": [3808, 80], "threeWorkers": 305.5, "fourWorkers": 307 },
@@ -1428,7 +1468,17 @@ mod tests {
         let rate = terran.patches[0].rate.as_ref().expect("a rate");
         assert_eq!((rate.straight, rate.best), (62.6, 65.0));
         assert_eq!(rate.spots, [[3888, 176]]);
-        assert_eq!(terran.patches[1].rate, None);
+        let timed = TimedReturn {
+            per_minute: 72.5,
+            acts: 9,
+            window: (6, 16),
+            walk: vec![[3956, 203], [3878, 219]],
+            walk_alone: vec![[3956, 197], [3878, 261]],
+        };
+        assert_eq!(rate.timed_return, Some(timed));
+        let other = terran.patches[1].rate.as_ref().expect("a rate");
+        assert_eq!(other.timed_return, None);
+        assert_eq!(terran.patches[2].rate, None);
         assert_eq!(terran.geysers[0].four_workers, 307.0);
     }
 

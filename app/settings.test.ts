@@ -307,6 +307,17 @@ describe('ScrSettingsManager', () => {
     expect((await manager.get()).customHotkeys).toEqual({ STR_MAKE_T_MARINE: 'a' })
   })
 
+  test('tells the keys a launched game has', async () => {
+    const battleNet = { Hotkeys: ['STR_RETURN=q', 'STR_MOVE=n'].join('\n') }
+    const own = await createManager({ customHotkeys: { STR_RETURN: 'x' } }, battleNet)
+    expect(await own.getHotkeys()).toMatchObject({ STR_RETURN: 'x', STR_MOVE: 'm' })
+  })
+
+  test("tells Battle.net's keys while the player has none of their own", async () => {
+    const manager = await createManager({ mouseSensitivity: 15 }, { Hotkeys: 'STR_RETURN=q' })
+    expect(await manager.getHotkeys()).toMatchObject({ STR_RETURN: 'q', STR_MOVE: 'm' })
+  })
+
   test("a game launched with Battle.net's hotkeys doesn't lose them", async () => {
     const hotkeys = ['STR_MAKE_T_MARINE=a', 'STR_MOVE=m'].join('\n')
     const manager = await createManager({ mouseSensitivity: 15 }, { Hotkeys: hotkeys })

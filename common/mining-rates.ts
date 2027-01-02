@@ -3,6 +3,28 @@ import { AssignedRaceChar } from './races'
 /** A place on a map, in pixels. */
 export type MapPoint = readonly [x: number, y: number]
 
+/**
+ * What one worker alone on a mineral field brings in with Return Cargo pressed on every trip, and
+ * when to press it.
+ */
+export interface TimedReturn {
+  /** In minerals a minute at Fastest, with each press a little early or late, as a person's are. */
+  perMinute: number
+  /** Where it is sent to the field from first. Left out if that's straight from the town hall. */
+  from?: MapPoint
+  /**
+   * When the command best acts, in frames after the worker has its cargo. The key has to be pressed
+   * before that, by as long as a command takes to act.
+   */
+  acts: number
+  /** The first and the last such moment that keeps at least half of what is gained. */
+  window: readonly [first: number, last: number]
+  /** Where the worker is on each frame from when it has its cargo until it hands it in. */
+  walk: ReadonlyArray<MapPoint>
+  /** The same of a worker that is left alone. */
+  walkAlone: ReadonlyArray<MapPoint>
+}
+
 /** What one worker alone on a mineral field brings in, in minerals a minute at Fastest. */
 export interface PatchRate {
   /** Sent to the field straight from below the town hall. */
@@ -11,6 +33,11 @@ export interface PatchRate {
   best: number
   /** Every spot that gives the best rate. Empty if no spot makes a difference. */
   spots: ReadonlyArray<MapPoint>
+  /**
+   * What pressing Return Cargo does, if it gains enough over `best`. It is never known of a base
+   * that was changed in a demo.
+   */
+  timedReturn?: TimedReturn
 }
 
 export interface PatchMining {
