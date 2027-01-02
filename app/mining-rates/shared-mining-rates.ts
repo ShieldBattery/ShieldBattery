@@ -34,6 +34,8 @@ interface AskedFile {
   resultsVersion: number
   /** Whether the server takes what is measured of it. `false` until it answers. */
   takesRates: boolean
+  /** Whether the server refused anything that was sent of it. */
+  isRefused?: boolean
   /** Settles with the server's answer, or once that takes too long. Unset after that. */
   answered?: Promise<void>
 }
@@ -51,7 +53,8 @@ export class SharedMiningRates {
   private readonly found = new Map<string, MeasuredMiningBase['races']>()
   /** What is still to be sent, by the key of the base. */
   private readonly unsent = new Map<string, SendMiningRatesRequest>()
-  private isSending = false
+  /** Settles once there's nothing left to be sent, with whether all of it was. */
+  private sending: Promise<boolean> | undefined
 
   constructor(private readonly options: SharedMiningRatesOptions) {}
 
@@ -112,19 +115,30 @@ export class SharedMiningRates {
       townHall: base.townHall,
       races: { ...this.unsent.get(base.key)?.races, ...races },
     })
-    if (!this.isSending) {
-      this.isSending = true
-      this.sendAll()
-        .catch(err => {
+    this.sending ??= this.sendAll()
+      .then(
+        () => true,
+        err => {
           this.options.logger.warning(`Couldn't send mining rates: ${getErrorStack(err)}`)
           // Asking about the files again finds what the server is missing
           this.unsent.clear()
           this.files.clear()
-        })
-        .finally(() => {
-          this.isSending = false
-        })
+          return false
+        },
+      )
+      .finally(() => {
+        this.sending = undefined
+      })
+  }
+
+  /** Waits until all that was measured of a map file is sent. Returns whether the server took it. */
+  async isAllTaken(mapHash: string): Promise<boolean> {
+    const file = this.files.get(mapHash)
+    if (!file?.takesRates) {
+      return false
     }
+    const isAllSent = !this.sending || (await this.sending)
+    return isAllSent && !file.isRefused
   }
 
   private async lookUp(
@@ -171,6 +185,10 @@ export class SharedMiningRates {
       }
       for (const race of ALL_ASSIGNED_RACE_CHARS) {
         if (response.outcomes[race] === 'refused') {
+          const file = this.files.get(request.mapHash)
+          if (file) {
+            file.isRefused = true
+          }
           logger.error(
             `The server refused the mining rates for '${race}' at ${request.townHall.join(', ')} ` +
               `of ${request.mapHash}`,

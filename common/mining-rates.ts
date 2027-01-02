@@ -80,6 +80,15 @@ export interface MeasuredMiningBase extends MiningBase {
   isChanged?: boolean
 }
 
+/** What someone who manages maps is told of a map that is measured for them. */
+export type MapMeasuring =
+  /** It goes on, or waits for another map. How many bases there are isn't known until it starts. */
+  | { state: 'measuring'; finishedBases?: number; totalBases?: number }
+  /** Every base was measured, and the server has the rates. */
+  | { state: 'done' }
+  | { state: 'failed' }
+  | { state: 'stopped' }
+
 /** What is asked of the server about the bases of a map file, which it may not have. */
 export interface LookUpMiningRatesRequest {
   /** The hash of the map file, in hex. */

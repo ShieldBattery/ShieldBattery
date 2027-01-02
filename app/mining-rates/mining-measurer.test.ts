@@ -10,6 +10,7 @@ import {
   MiningMeasurer,
   MiningMeasurerOptions,
   NotMeleeMapError,
+  PAUSE_CHECK_MS,
   RESPONSE_TIMEOUT_MS,
 } from './mining-measurer'
 import { SharedMiningRates } from './shared-mining-rates'
@@ -240,6 +241,85 @@ describe('app/mining-rates/mining-measurer/MiningMeasurer', () => {
     await result
     await vi.advanceTimersByTimeAsync(0)
     expect(workers).toHaveLength(2)
+  })
+
+  test('measures everything again when asked to', async () => {
+    const races = { p: RATES, t: RATES, z: RATES }
+    isGameRunning = true
+    const { result } = await measure({ purpose: 'staff', what: 'anew' })
+    open([base(0, races), base(1, { p: RATES })])
+    expect(progress.at(-1)?.finishedBases).toBe(0)
+    expect(answerAll()).toEqual(['0p', '0t', '0z', '1p', '1t', '1z'])
+    await expect(result).resolves.toEqual([base(0, races), base(1, races)])
+    expect(progress.map(p => p.finishedBases)).toEqual([0, 1, 2])
+  })
+
+  test('pauses for a demo', async () => {
+    const { result } = await measure({ purpose: 'staff' })
+    open([base(0)])
+    expect(given.map(({ job }) => job)).toEqual(['0p', '0t', '0z'])
+
+    const { result: ofDemo } = await measure()
+    const demoWorker = workers.at(-1)!
+    // What was started is finished
+    answerAll()
+    await result
+    expect(running()).toEqual([demoWorker])
+
+    const { result: paused } = await measure({ purpose: 'staff' })
+    await vi.advanceTimersByTimeAsync(PAUSE_CHECK_MS * 3)
+    expect(running()).toEqual([demoWorker])
+
+    open([])
+    await ofDemo
+    await vi.advanceTimersByTimeAsync(PAUSE_CHECK_MS)
+    expect(running()).toHaveLength(1)
+    open([base(1)])
+    answerAll()
+    await expect(paused).resolves.toHaveLength(1)
+  })
+
+  test('goes on where it was after a pause', async () => {
+    const { result } = await measure({ purpose: 'publishing' })
+    open([base(0), base(1)])
+    expect(given).toHaveLength(4)
+
+    isGameRunning = true
+    answerAll()
+    expect(running()).toEqual([])
+    await vi.advanceTimersByTimeAsync(PAUSE_CHECK_MS * 3)
+    expect(running()).toEqual([])
+
+    isGameRunning = false
+    await vi.advanceTimersByTimeAsync(PAUSE_CHECK_MS)
+    open([base(0), base(1)])
+    expect(answerAll().sort()).toEqual(['1t', '1z'])
+    await expect(result).resolves.toEqual([
+      base(0, { p: RATES, t: RATES, z: RATES }),
+      base(1, { p: RATES, t: RATES, z: RATES }),
+    ])
+  })
+
+  test('only measures a published map once no game runs', async () => {
+    isGameRunning = true
+    await measure({ purpose: 'publishing' })
+    await vi.advanceTimersByTimeAsync(PAUSE_CHECK_MS * 3)
+    expect(workers).toEqual([])
+
+    isGameRunning = false
+    await vi.advanceTimersByTimeAsync(PAUSE_CHECK_MS)
+    expect(running()).toHaveLength(1)
+  })
+
+  test('can be stopped while it is paused', async () => {
+    isGameRunning = true
+    const abort = new AbortController()
+    const { result } = await measure({ purpose: 'publishing', signal: abort.signal })
+    abort.abort()
+    await expect(result).rejects.toBe(abort.signal.reason)
+    isGameRunning = false
+    await vi.advanceTimersByTimeAsync(PAUSE_CHECK_MS * 3)
+    expect(workers).toEqual([])
   })
 
   test('looks something up while a map is measured', async () => {

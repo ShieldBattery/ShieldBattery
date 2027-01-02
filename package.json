@@ -57,6 +57,7 @@
     "lint": "oxlint && pnpm run format:check",
     "lint:fix": "oxlint --fix && pnpm run format",
     "local-dev": "run-pty local-dev.json",
+    "measure-mining": "node -r @swc-node/register tools/measure-mining.ts",
     "migrate:create": "cargo sqlx migrate add",
     "migrate:run": "cargo sqlx migrate run",
     "overlay-preview:watch": "node game/overlay-ui/watch-preview.mjs",

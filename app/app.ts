@@ -74,6 +74,7 @@ import { LOCAL_MAP_JPEG_QUALITY, LocalMapImages } from './map-library/map-images
 import { LocalMapTiles, MAP_TILE_JPEG_QUALITY } from './map-library/map-tiles'
 import { WorkerMapFileReader } from './map-library/worker/map-reader-client'
 import { RenderedMapImage, WorkerMapImageRenderer } from './map-library/worker/map-renderer-client'
+import { BackgroundMining } from './mining-rates/background-mining'
 import { DemoMining } from './mining-rates/demo-mining'
 import { MiningMeasurer } from './mining-rates/mining-measurer'
 import { PageMiningRatesServer } from './mining-rates/page-mining-rates-server'
@@ -1509,23 +1510,25 @@ function registerHotkeys() {
   })
 }
 
-/** Has demos get how their maps mine, measured on this PC or by others. */
-function setupDemoMining(activeGameManager: ActiveGameManager) {
+/**
+ * Has demos get how their maps mine, measured on this PC or by others, and maps measured without a
+ * demo when the page asks for that.
+ */
+function setupMiningRates(activeGameManager: ActiveGameManager, mapStore: MapStore) {
   // Namespaced by SB_SESSION like the map index, so dev instances don't share one file
   const dbFileName = process.env.SB_SESSION
     ? `mining-rates-${process.env.SB_SESSION}.sqlite`
     : 'mining-rates.sqlite'
   const dbPath = path.join(app.getPath('userData'), dbFileName)
+  const shared = new SharedMiningRates({
+    server: new PageMiningRatesServer(ipcMain, () => TypedIpcSender.from(mainWindow?.webContents)),
+    logger,
+  })
   const measurer = new MiningMeasurer({
     dbPath,
     cpuThreads: availableParallelism(),
     isGameRunning: () => activeGameManager.isGameRunning,
-    shared: new SharedMiningRates({
-      server: new PageMiningRatesServer(ipcMain, () =>
-        TypedIpcSender.from(mainWindow?.webContents),
-      ),
-      logger,
-    }),
+    shared,
     logger,
   })
   ipcMain.on('miningRatesMapUploaded', (_event, mapPath, hash) => {
@@ -1537,6 +1540,24 @@ function setupDemoMining(activeGameManager: ActiveGameManager) {
         logger.verbose(`Not sending the mining rates of ${hash}: ${getErrorStack(err)}`)
       })
   })
+
+  const backgroundMining = new BackgroundMining({
+    measurer,
+    shared,
+    tell: (hash, measuring) =>
+      TypedIpcSender.from(mainWindow?.webContents).send('miningRatesMeasuring', hash, measuring),
+    logger,
+  })
+  ipcMain.on('miningRatesMeasure', (_event, hash, format, what) => {
+    const file = { path: mapStore.getPath(hash, format), hash }
+    if (what === 'anew') {
+      backgroundMining.measureAnew(file)
+    } else {
+      backgroundMining.measureMissing(file)
+    }
+  })
+  ipcMain.on('miningRatesStopMeasuring', (_event, hash) => backgroundMining.stop(hash))
+
   const demoMining = new DemoMining({
     measurer,
     tell: (gameId, update) => activeGameManager.sendSandboxMining(gameId, update),
@@ -1890,7 +1911,7 @@ app.on('ready', () => {
       setupCspProtocol(currentSession(), localSettings)
       setupRefererOverrides(currentSession())
       gameServer = createGameServer(localSettings, scrSettings)
-      setupDemoMining(container.resolve(ActiveGameManager))
+      setupMiningRates(container.resolve(ActiveGameManager), container.resolve(MapStore))
       await createWindow()
 
       try {

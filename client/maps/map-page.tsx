@@ -84,6 +84,7 @@ import { mapFileIdToHash } from './map-file-hash'
 import { useMapHostAction } from './map-host-action'
 import { MapFileImage } from './map-image'
 import { useCopyMapLink } from './map-link'
+import { startMeasuringMap, stopMeasuringMap, useMapMeasuring } from './map-mining'
 import { claimMenuState } from './map-owner'
 import {
   claimBlockedText,
@@ -1030,6 +1031,8 @@ const MapPageClaimPreviewQuery = graphql(/* GraphQL */ `
 `)
 
 interface MenuEntry {
+  /** Tells the entry apart from others where its text changes. */
+  id?: string
   icon: string
   text: string
   onClick: () => void
@@ -1123,7 +1126,9 @@ function MapActions({
   const canManageMaps = useHasAnyPermission('manageMaps')
   const canChangeOwnMaps = useCanChangeOwnMaps()
   const { isLobbyHost, play } = useMapHostAction()
-  const isOnThisPc = useIsKnownSave(mapFileIdToHash(map.file.id))
+  const fileHash = mapFileIdToHash(map.file.id)
+  const isOnThisPc = useIsKnownSave(fileHash)
+  const measuring = useMapMeasuring(fileHash)
   const isOwnVersion = family.viewerVersionIds.includes(map.id)
   const addToLibrary = useAddMapToLibrary()
 
@@ -1303,6 +1308,26 @@ function MapActions({
           ),
       },
     )
+    if (IS_ELECTRON && map.kind !== MapKind.Ums) {
+      // Admin-only, so not translated
+      editItems.push(
+        measuring
+          ? {
+              id: 'measureMining',
+              icon: 'stop',
+              text: measuring.totalBases
+                ? `Stop measuring (${measuring.finishedBases} of ${measuring.totalBases})`
+                : 'Stop measuring',
+              onClick: () => stopMeasuringMap(fileHash),
+            }
+          : {
+              id: 'measureMining',
+              icon: 'speed',
+              text: 'Measure mining',
+              onClick: () => startMeasuringMap(map.id, fileHash, filterColorCodes(map.name)),
+            },
+      )
+    }
     const delistedKind = map.moderation?.delistedKind
     if (delistedKind !== MapDelistedKind.Staff) {
       removeItems.push({
@@ -1567,9 +1592,9 @@ function MapActions({
             originX='right'
             originY='top'>
             <MenuList>
-              {menuItems.map(({ icon, text, onClick, disabled }) => (
+              {menuItems.map(({ id, icon, text, onClick, disabled }) => (
                 <MenuItem
-                  key={text}
+                  key={id ?? text}
                   icon={<MaterialIcon icon={icon} filled={false} />}
                   text={text}
                   disabled={disabled}

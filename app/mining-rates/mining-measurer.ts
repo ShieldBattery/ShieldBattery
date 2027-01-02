@@ -21,6 +21,20 @@ import {
 
 /** How many threads measure while StarCraft runs, so the game keeps the rest of the PC. */
 export const MAX_THREADS_BESIDE_GAME = 2
+/** How often a paused measurement looks whether it can go on. */
+export const PAUSE_CHECK_MS = 1000
+
+/**
+ * What maps are measured for, the most urgent first. Maps are measured one at a time for each, and
+ * a measurement pauses for as long as there are any for something more urgent:
+ *
+ * - `demo`: a running demo shows the rates
+ * - `staff`: someone who manages maps asked for it
+ * - `publishing`: the map was just published. This pauses while StarCraft runs, too.
+ */
+const MEASURE_PURPOSES = ['demo', 'staff', 'publishing'] as const
+export type MeasurePurpose = (typeof MEASURE_PURPOSES)[number]
+
 /**
  * How long a worker may take to read the map, or to do one thing it's asked, before that is taken as
  * failed. Either takes a few seconds at most, even on a slow PC.
@@ -112,16 +126,19 @@ export interface FindGasSpotsOptions {
 }
 
 export interface MeasureMapOptions extends LookUpOptions {
+  /** What the map is measured for. `demo` if left out. */
+  purpose?: MeasurePurpose
   /**
-   * What to measure of what isn't yet:
+   * What to measure:
    *
-   * - `everything`: every base for every race, other than those changed in a demo
+   * - `everything`: every base for every race that isn't yet, other than those changed in a demo
+   * - `anew`: every base of a map file for every race, whatever was measured before
    * - `again`: only the bases that had rates before they changed, for those races. One changed in a
    *   demo counts as having had some if none of the map file's is where it is, but others have some
    *
    * Either way, a base changed in a demo is only measured for `race`.
    */
-  what?: 'everything' | 'again'
+  what?: 'everything' | 'anew' | 'again'
   /** The base to measure before those that weren't measured before, by its town hall's place. */
   first?: MapPoint
   /** The race to measure before the others. */
@@ -144,7 +161,12 @@ function startWorker(workerData: MiningWorkerData): MiningWorker {
  * is missing.
  */
 export class MiningMeasurer {
-  private last: Promise<unknown> = Promise.resolve()
+  /** The last measurement for each purpose, and how many there are that go on or wait. */
+  private readonly queues: Record<MeasurePurpose, { last: Promise<unknown>; count: number }> = {
+    demo: { last: Promise.resolve(), count: 0 },
+    staff: { last: Promise.resolve(), count: 0 },
+    publishing: { last: Promise.resolve(), count: 0 },
+  }
   /** How many searches for spots are going on, each of which takes a thread. */
   private searches = 0
   /** The spots that were found, by the base, the geyser and the race. */
@@ -154,14 +176,21 @@ export class MiningMeasurer {
 
   /**
    * Measures the bases of a melee map file, and returns them in the engine's order. Maps are
-   * measured one at a time, in the order they're asked for.
+   * measured in the order they're asked for, other than that the more urgent ones go first.
    */
   measure(file: MinedFile, options: MeasureMapOptions = {}): Promise<MeasuredMiningBase[]> {
-    const result = this.last.then(() => {
-      options.signal?.throwIfAborted()
-      return new Measurement(this.options, file, options, () => this.maxThreads()).run()
-    })
-    this.last = result.catch(() => {})
+    const { purpose = 'demo', signal } = options
+    const queue = this.queues[purpose]
+    queue.count += 1
+    const result = queue.last
+      .then(() => {
+        signal?.throwIfAborted()
+        return new Measurement(this.options, file, options, () => this.maxThreads(purpose)).run()
+      })
+      .finally(() => {
+        queue.count -= 1
+      })
+    queue.last = result.catch(() => {})
     return result
   }
 
@@ -243,9 +272,16 @@ export class MiningMeasurer {
     }
   }
 
-  /** How many threads a measurement may have now. */
-  private maxThreads(): number {
+  /** How many threads a measurement may have now. It has to pause if that is none. */
+  private maxThreads(purpose: MeasurePurpose): number {
     const { cpuThreads, isGameRunning } = this.options
+    const moreUrgent = MEASURE_PURPOSES.slice(0, MEASURE_PURPOSES.indexOf(purpose))
+    if (
+      moreUrgent.some(other => this.queues[other].count > 0) ||
+      (purpose === 'publishing' && isGameRunning())
+    ) {
+      return 0
+    }
     const half = Math.floor(cpuThreads / 2)
     const all = isGameRunning() ? Math.min(MAX_THREADS_BESIDE_GAME, half) : half
     return Math.max(1, all - this.searches)
@@ -288,6 +324,14 @@ function planBase(
   fileBases: ReadonlyArray<MeasuredMiningBase>,
   { what = 'everything', race: firstRace, demoed }: MeasureMapOptions,
 ): BasePlan {
+  if (what === 'anew') {
+    return {
+      isAgain: false,
+      races: [...ALL_ASSIGNED_RACE_CHARS],
+      isFinished: false,
+      willBeFinished: true,
+    }
+  }
   const missing = ALL_ASSIGNED_RACE_CHARS.filter(race => !base.races[race]).sort(
     (a, b) => Number(b === firstRace) - Number(a === firstRace),
   )
@@ -424,6 +468,8 @@ class Measurement {
   private missing: number[] = []
   /** The indices of the bases something was measured of since the progress was last reported. */
   private unreported = new Set<number>()
+  /** Runs out when it's time to look whether it can go on, while it's paused. */
+  private pauseTimer: ReturnType<typeof setTimeout> | undefined
 
   constructor(
     private readonly measurer: MiningMeasurerOptions,
@@ -441,14 +487,23 @@ class Measurement {
     const onAbort = () => this.done.reject(signal!.reason)
     signal?.addEventListener('abort', onAbort)
     try {
-      // The first one says what there is to do before any others start
-      this.addWorker()
+      this.addFirstWorker()
       return await this.done
     } finally {
       signal?.removeEventListener('abort', onAbort)
+      clearTimeout(this.pauseTimer)
       for (const worker of this.workers) {
         this.endWorker(worker)
       }
+    }
+  }
+
+  /** Adds the worker that says what there is to do before any others start. */
+  private addFirstWorker(): void {
+    if (this.maxThreads?.() === 0) {
+      this.pauseTimer = setTimeout(() => this.addFirstWorker(), PAUSE_CHECK_MS)
+    } else {
+      this.addWorker()
     }
   }
 
@@ -583,7 +638,8 @@ class Measurement {
 
   /**
    * Gives the workers that wait for one a job each, with as many workers as there may be now: that
-   * changes when a game starts or ends, and with a search for spots.
+   * changes when a game starts or ends, with a search for spots, and with other measurements. If
+   * there may be none, this is tried again later.
    */
   private assignJobs(maxThreads: number): void {
     for (const worker of this.workers) {
@@ -601,6 +657,9 @@ class Measurement {
     const wanted = Math.min(maxThreads, busy + this.jobs.length)
     while (this.workers.size < wanted) {
       this.addWorker()
+    }
+    if (!this.workers.size) {
+      this.pauseTimer = setTimeout(() => this.goOn(), PAUSE_CHECK_MS)
     }
   }
 

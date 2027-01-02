@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, Mock, test, vi } from 'vitest'
+import createDeferred from '../../common/async/deferred'
 import {
   LookUpMiningRatesResponse,
   MeasuredMiningBase,
@@ -173,5 +174,48 @@ describe('app/mining-rates/shared-mining-rates/SharedMiningRates', () => {
     shared.add(HASH, base(3), { t: OURS, p: OURS })
     await vi.advanceTimersByTimeAsync(0)
     expect(errors).toEqual([expect.stringContaining("'t' at 300, 50 of abc")])
+    await expect(shared.isAllTaken(HASH)).resolves.toBe(false)
+  })
+
+  describe('isAllTaken', () => {
+    async function isAllTaken() {
+      const result = shared.isAllTaken(HASH)
+      await vi.advanceTimersByTimeAsync(0)
+      return result
+    }
+
+    test('waits until everything is sent', async () => {
+      server.lookUp.mockResolvedValue({ takesRates: true, bases: [] })
+      await shared.exchange(HASH, 1, [])
+      await expect(isAllTaken()).resolves.toBe(true)
+
+      const sending = createDeferred<SendMiningRatesResponse>()
+      server.send.mockReturnValueOnce(sending)
+      shared.add(HASH, base(0), { t: OURS })
+      let isDone = false
+      const result = shared.isAllTaken(HASH).finally(() => (isDone = true))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(isDone).toBe(false)
+      sending.resolve(KEPT)
+      await expect(result).resolves.toBe(true)
+    })
+
+    test('is false if the server could not be reached', async () => {
+      server.lookUp.mockRejectedValueOnce(new Error('offline'))
+      await shared.exchange(HASH, 1, [])
+      await expect(isAllTaken()).resolves.toBe(false)
+
+      server.lookUp.mockResolvedValue({ takesRates: true, bases: [] })
+      await shared.exchange(HASH, 1, [])
+      server.send.mockRejectedValueOnce(new Error('offline'))
+      shared.add(HASH, base(0), { t: OURS })
+      await expect(isAllTaken()).resolves.toBe(false)
+    })
+
+    test('is false if the server takes nothing of the map', async () => {
+      server.lookUp.mockResolvedValue({ takesRates: false, bases: [] })
+      await shared.exchange(HASH, 1, [])
+      await expect(isAllTaken()).resolves.toBe(false)
+    })
   })
 })
