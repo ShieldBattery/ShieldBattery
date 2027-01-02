@@ -337,10 +337,6 @@ pub struct BwScr {
     // init_game_network(0) for now. And that's closer to 1161 behaviour.
     init_game_network: unsafe extern "C" fn(u32),
     process_lobby_commands: unsafe extern "C" fn(*const u8, usize, u32),
-    /// BW's native player-color randomizer, or `None` if analysis couldn't locate it (then base
-    /// colors stay as BW left them). Takes no arguments; assigns `rgb_colors` from the per-player
-    /// color state.
-    randomize_player_colors: Option<unsafe extern "C" fn()>,
     choose_snp: unsafe extern "C" fn(u32) -> u32,
     init_storm_networking: unsafe extern "C" fn(),
     storm_create_game: unsafe extern "system" fn(
@@ -3738,51 +3734,23 @@ impl BwScr {
         }
     }
 
-    /// Runs BW's native player-color randomizer, then switches `use_rgb_colors` on so its colors
-    /// render. The randomizer writes each player slot's color preference into `rgb_colors`,
-    /// drawing a distinct synced-random color on the shared game seed for every slot whose
-    /// preference is the "random" sentinel (all clients agree with no network relay). Game init
-    /// presets a color for each slot it counts as taken, slot 0 always red, and leaves the rest
-    /// on the sentinel. A team game counts every slot as taken, so there all of them are reset to
-    /// the sentinel first, and each team takes a fresh draw (see
-    /// [`share_team_colors`](Self::share_team_colors)) rather than a preset that is the same every
-    /// game.
-    /// BW's own game-start path skips this randomize call for SB sessions, leaving deterministic
-    /// slot-order colors, so it's invoked here once game init has run and the RNG seed is set. A
-    /// no-op (leaving BW's colors as-is) when the randomizer wasn't located during analysis. Runs
-    /// before the custom team-color engine snapshots the color state, so that engine's non-preset
-    /// modes restore this randomized baseline rather than slot-order colors.
+    /// Sets every player slot's color preference to random, as SC:R's own lobby screen does when it
+    /// opens. ShieldBattery never creates that screen, and nothing else fills these in for a map
+    /// game: left at the zeroes the game struct starts with, every slot asks for red (color 0), so
+    /// slot 0 gets it and the rest fall back to a random color.
     ///
-    /// The randomizer draws once per random-color slot from the synced RNG. Replay playback never
-    /// re-runs it (the recorded colors are restored from the replay instead), so letting those
-    /// draws stand would start every live game's simulation with an RNG stream offset from the
-    /// one playback derives from the recorded seed — desyncing the replay of every game that gets
-    /// here. The seed is restored around the call so the sim's stream starts exactly at the game
-    /// seed either way; the drawn colors still agree on every client because each draws them from
-    /// that same seed state.
-    pub fn randomize_base_player_colors(&self) {
-        if let Some(randomize) = self.randomize_player_colors {
-            unsafe {
-                // The u32 at the resolved operand is the advancing LCG state the synced rand
-                // mutates on every draw; one u32 past it is the static game seed (never advances
-                // — restoring that instead would be a no-op), and two past is the draw counter.
-                // Restore state + counter so the sim's RNG stream is exactly as if the
-                // randomizer never drew, which is what replay playback derives from the
-                // recorded seed.
-                let base = self.rng_seed.resolve_as_ptr();
-                let saved_state = base.read_unaligned();
-                let saved_draws = base.add(2).read_unaligned();
-                if game_thread::is_shared_control() {
-                    let game = self.game();
-                    for i in 0..8 {
-                        (*game).scr_player_color_preference[i] = PLAYER_COLOR_RANDOM;
-                    }
-                }
-                randomize();
-                base.write_unaligned(saved_state);
-                base.add(2).write_unaligned(saved_draws);
-                self.use_rgb_colors.write(1);
-            }
+    /// Has to run before the map is loaded into the lobby, which is when BW applies the map's own
+    /// color choices (its `CRGB` section) on top of these. Writing them any later loses the colors
+    /// a map assigns.
+    ///
+    /// Game init then draws a distinct color for each slot left random and moves the colors along
+    /// with the players as it deals them out to their start locations. Each of those draws comes
+    /// from the synced RNG before the players are dealt out, so every client in a game has to agree
+    /// on these.
+    unsafe fn init_player_color_preferences(&self) {
+        unsafe {
+            // BW keeps one for each of its 12 players.
+            (&mut (*self.game()).scr_player_color_preference)[..12].fill(PLAYER_COLOR_RANDOM);
         }
     }
 
@@ -5318,6 +5286,8 @@ impl bw::Bw for BwScr {
         options: LobbyOptions,
     ) -> Result<(), bw::LobbyCreateError> {
         unsafe {
+            self.init_player_color_preferences();
+
             let mut game_input: scr::GameInput = mem::zeroed();
             init_bw_string(&mut game_input.name, lobby_name.as_bytes());
             init_bw_string(&mut game_input.password, b"");
@@ -5484,6 +5454,8 @@ impl bw::Bw for BwScr {
                 }
             }
             debug!("Joined game");
+
+            self.init_player_color_preferences();
 
             // Needs to be at least 0x24 bytes, but adding some buffer space in case the
             // output struct changes.

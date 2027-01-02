@@ -115,12 +115,6 @@ impl BwScr {
         let process_lobby_commands = analysis
             .process_lobby_commands()
             .ok_or("Process lobby commands")?;
-        // Non-fatal: without it, base player colors stay as BW left them (deterministic slot order)
-        // rather than failing game launch.
-        let randomize_player_colors = analysis.randomize_player_colors();
-        if randomize_player_colors.is_none() {
-            warn!("Could not find randomize_player_colors; base colors will not randomize");
-        }
         let send_command = analysis.send_command().ok_or("send_command")?;
         let is_replay = analysis.is_replay().ok_or("is_replay")?;
         let local_player_id = analysis.local_player_id().ok_or("Local player id")?;
@@ -913,8 +907,6 @@ impl BwScr {
             init_game_network: unsafe { mem::transmute(init_game_network.0) },
             storm_create_game: unsafe { mem::transmute(storm_create_game.0) },
             process_lobby_commands: unsafe { mem::transmute(process_lobby_commands.0) },
-            randomize_player_colors: randomize_player_colors
-                .map(|f| unsafe { mem::transmute::<usize, unsafe extern "C" fn()>(f.0 as usize) }),
             send_command: unsafe { mem::transmute(send_command.0) },
             choose_snp: unsafe { mem::transmute(choose_snp.0) },
             init_storm_networking: unsafe { mem::transmute(init_storm_networking.0) },
