@@ -1875,105 +1875,126 @@ mod tests {
         }
     }
 
-    /// Held by each test that writes a minidump. dbghelp can't be called from several threads at
-    /// once, and MiniDumpWriteDump suspends the process's other threads while it runs, so two
-    /// tests writing dumps together can hang each other.
-    static DUMP_WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    fn dump_writer() -> std::sync::MutexGuard<'static, ()> {
-        DUMP_WRITER
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    /// Runs `body`, which writes a minidump, as the test `name` in a process of its own.
+    ///
+    /// MiniDumpWriteDump suspends every other thread of the process while it runs. Among the
+    /// threads of other tests, one is easily suspended while it holds a lock that writing the dump
+    /// needs, such as the heap's, and then nothing in the process ever goes on.
+    fn in_own_process(name: &str, body: impl FnOnce()) {
+        const IS_OWN_PROCESS: &str = "SB_TEST_IN_OWN_PROCESS";
+        if std::env::var_os(IS_OWN_PROCESS).is_some() {
+            body();
+            return;
+        }
+        let (_crate_name, module) = module_path!().split_once("::").unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([&format!("{module}::{name}"), "--exact", "--nocapture"])
+            // The test still gets a thread of its own, but the main thread does nothing beside it
+            // except wait for it to finish
+            .arg("--test-threads=1")
+            .env(IS_OWN_PROCESS, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&output.stderr),
+        );
     }
 
     #[test]
     fn minidump_replaces_previous_dump_once_complete() {
-        let _writing = dump_writer();
-        let dir = TempDir::new();
-        std::fs::write(dir.0.join("latest_crash.dmp"), b"previous").unwrap();
-        std::fs::write(dir.0.join("crash_stack.bin"), b"stale").unwrap();
-        unsafe {
-            let write_dump = load_minidump_write_dump().unwrap();
-            let paths = DumpPaths::in_dir(&dir.0);
-            write_minidump(write_dump, &paths, null_mut(), GetCurrentThreadId(), &[]).unwrap();
-        }
-        let dump = std::fs::read(dir.0.join("latest_crash.dmp")).unwrap();
-        assert_eq!(&dump[..4], b"MDMP");
-        assert!(!dir.0.join("latest_crash.dmp.tmp").exists());
-        assert!(!dir.0.join("crash_stack.bin").exists());
+        in_own_process("minidump_replaces_previous_dump_once_complete", || {
+            let dir = TempDir::new();
+            std::fs::write(dir.0.join("latest_crash.dmp"), b"previous").unwrap();
+            std::fs::write(dir.0.join("crash_stack.bin"), b"stale").unwrap();
+            unsafe {
+                let write_dump = load_minidump_write_dump().unwrap();
+                let paths = DumpPaths::in_dir(&dir.0);
+                write_minidump(write_dump, &paths, null_mut(), GetCurrentThreadId(), &[]).unwrap();
+            }
+            let dump = std::fs::read(dir.0.join("latest_crash.dmp")).unwrap();
+            assert_eq!(&dump[..4], b"MDMP");
+            assert!(!dir.0.join("latest_crash.dmp.tmp").exists());
+            assert!(!dir.0.join("crash_stack.bin").exists());
+        });
     }
 
     /// Heap memory handed to the dump as referenced ends up in it, and isn't there otherwise.
     #[test]
     fn minidump_carries_referenced_memory() {
-        let _writing = dump_writer();
-        // Computed into heap memory so that the pattern exists nowhere else a dump holds, such
-        // as a literal in the image's data or a copy on the stack.
-        let mut marker = vec![0u8; 0x40];
-        for (i, byte) in marker.iter_mut().enumerate() {
-            *byte = (i as u8).wrapping_mul(37) ^ 0xc3;
-        }
-        let start = marker.as_ptr() as usize;
-        let dump_holds_marker = |referenced: &[(usize, usize)]| {
-            let dir = TempDir::new();
-            unsafe {
-                let write_dump = load_minidump_write_dump().unwrap();
-                let paths = DumpPaths::in_dir(&dir.0);
-                write_minidump(
-                    write_dump,
-                    &paths,
-                    null_mut(),
-                    GetCurrentThreadId(),
-                    referenced,
-                )
-                .unwrap();
+        in_own_process("minidump_carries_referenced_memory", || {
+            // Computed into heap memory so that the pattern exists nowhere else a dump holds, such
+            // as a literal in the image's data or a copy on the stack.
+            let mut marker = vec![0u8; 0x40];
+            for (i, byte) in marker.iter_mut().enumerate() {
+                *byte = (i as u8).wrapping_mul(37) ^ 0xc3;
             }
-            let dump = std::fs::read(dir.0.join("latest_crash.dmp")).unwrap();
-            dump.windows(marker.len()).any(|window| window == marker)
-        };
-        assert!(!dump_holds_marker(&[]));
-        assert!(dump_holds_marker(&[(start, start + marker.len())]));
+            let start = marker.as_ptr() as usize;
+            let dump_holds_marker = |referenced: &[(usize, usize)]| {
+                let dir = TempDir::new();
+                unsafe {
+                    let write_dump = load_minidump_write_dump().unwrap();
+                    let paths = DumpPaths::in_dir(&dir.0);
+                    write_minidump(
+                        write_dump,
+                        &paths,
+                        null_mut(),
+                        GetCurrentThreadId(),
+                        referenced,
+                    )
+                    .unwrap();
+                }
+                let dump = std::fs::read(dir.0.join("latest_crash.dmp")).unwrap();
+                dump.windows(marker.len()).any(|window| window == marker)
+            };
+            assert!(!dump_holds_marker(&[]));
+            assert!(dump_holds_marker(&[(start, start + marker.len())]));
+        });
     }
 
     #[test]
     fn hang_dump_leaves_crash_dump_files_alone() {
-        let _writing = dump_writer();
-        let dir = TempDir::new();
-        std::fs::write(dir.0.join("latest_crash.dmp"), b"previous").unwrap();
-        std::fs::write(dir.0.join("crash_stack.bin"), b"stale").unwrap();
-        unsafe {
-            let write_dump = load_minidump_write_dump().unwrap();
-            let paths = DumpPaths::hang_in_dir(&dir.0);
-            write_minidump(write_dump, &paths, null_mut(), GetCurrentThreadId(), &[]).unwrap();
-        }
-        let dump = std::fs::read(dir.0.join(HANG_DUMP_NAME)).unwrap();
-        assert_eq!(&dump[..4], b"MDMP");
-        assert!(!dir.0.join(format!("{HANG_DUMP_NAME}.tmp")).exists());
-        assert_eq!(
-            std::fs::read(dir.0.join("latest_crash.dmp")).unwrap(),
-            b"previous"
-        );
-        assert_eq!(
-            std::fs::read(dir.0.join("crash_stack.bin")).unwrap(),
-            b"stale"
-        );
+        in_own_process("hang_dump_leaves_crash_dump_files_alone", || {
+            let dir = TempDir::new();
+            std::fs::write(dir.0.join("latest_crash.dmp"), b"previous").unwrap();
+            std::fs::write(dir.0.join("crash_stack.bin"), b"stale").unwrap();
+            unsafe {
+                let write_dump = load_minidump_write_dump().unwrap();
+                let paths = DumpPaths::hang_in_dir(&dir.0);
+                write_minidump(write_dump, &paths, null_mut(), GetCurrentThreadId(), &[]).unwrap();
+            }
+            let dump = std::fs::read(dir.0.join(HANG_DUMP_NAME)).unwrap();
+            assert_eq!(&dump[..4], b"MDMP");
+            assert!(!dir.0.join(format!("{HANG_DUMP_NAME}.tmp")).exists());
+            assert_eq!(
+                std::fs::read(dir.0.join("latest_crash.dmp")).unwrap(),
+                b"previous"
+            );
+            assert_eq!(
+                std::fs::read(dir.0.join("crash_stack.bin")).unwrap(),
+                b"stale"
+            );
+        });
     }
 
     #[test]
     fn failed_minidump_keeps_previous_dump() {
-        let _writing = dump_writer();
-        let dir = TempDir::new();
-        std::fs::write(dir.0.join("latest_crash.dmp"), b"previous").unwrap();
-        // A directory in the temp file's place makes creating it fail.
-        std::fs::create_dir(dir.0.join("latest_crash.dmp.tmp")).unwrap();
-        let result = unsafe {
-            let write_dump = load_minidump_write_dump().unwrap();
-            let paths = DumpPaths::in_dir(&dir.0);
-            write_minidump(write_dump, &paths, null_mut(), GetCurrentThreadId(), &[])
-        };
-        assert!(result.is_err());
-        let dump = std::fs::read(dir.0.join("latest_crash.dmp")).unwrap();
-        assert_eq!(dump, b"previous");
+        in_own_process("failed_minidump_keeps_previous_dump", || {
+            let dir = TempDir::new();
+            std::fs::write(dir.0.join("latest_crash.dmp"), b"previous").unwrap();
+            // A directory in the temp file's place makes creating it fail.
+            std::fs::create_dir(dir.0.join("latest_crash.dmp.tmp")).unwrap();
+            let result = unsafe {
+                let write_dump = load_minidump_write_dump().unwrap();
+                let paths = DumpPaths::in_dir(&dir.0);
+                write_minidump(write_dump, &paths, null_mut(), GetCurrentThreadId(), &[])
+            };
+            assert!(result.is_err());
+            let dump = std::fs::read(dir.0.join("latest_crash.dmp")).unwrap();
+            assert_eq!(dump, b"previous");
+        });
     }
 
     #[test]
