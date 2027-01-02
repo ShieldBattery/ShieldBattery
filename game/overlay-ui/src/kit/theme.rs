@@ -130,6 +130,14 @@ pub const CHAT_SCOPE_ALLIES: Color32 = TEXT_POSITIVE;
 pub const CHAT_SCOPE_OBSERVERS: Color32 = RESOURCE_MINERALS;
 pub const CHAT_SCOPE_PLAYERS: Color32 = AMBER60;
 
+/// Concussive damage, and the small units it does full damage to. The two share a color so that a
+/// weapon reads as strong against the units marked in its own color, and it and
+/// [`TYPE_EXPLOSIVE`] stay apart for a watcher who can't tell red from green. It is stronger than
+/// the purple of a unit's energy, which the cards written in it are drawn right beside.
+pub const TYPE_CONCUSSIVE: Color32 = Color32::from_rgb(0xBE, 0x70, 0xFF);
+/// Explosive damage, and the large units it does full damage to.
+pub const TYPE_EXPLOSIVE: Color32 = Color32::from_rgb(0xFF, 0x9A, 0x3D);
+
 // Interaction states. Both are drawn over whatever the control already painted, so one overlay
 // works for every fill the kit uses.
 pub const HOVER_OVERLAY: Color32 = Color32::from_rgba_unmultiplied_const(255, 255, 255, 15);

@@ -18,7 +18,7 @@
 
 use egui::{Color32, Rect, vec2};
 use overlay_ui::observer::{
-    CarriedUnitView, ControlGroupView, ControlGroupsPlayerView, ControlGroupsView,
+    CarriedUnitView, ControlGroupView, ControlGroupsPlayerView, ControlGroupsView, DamageKind,
     EconomyPlayerView, EconomyView, FightDegree, GraphGrouping, GraphLineView, GraphSeries,
     GraphsView, MapControlSideView, MapControlView, MatchupForm, MatchupPlayerView, MatchupView,
     MilitaryPlayerView, MilitaryView, ObserverView, OnScreenPlayerView, OnScreenUnitView,
@@ -26,7 +26,7 @@ use overlay_ui::observer::{
     ProductionPlayerView, ProductionProgressView, ProductionView, RaceView, ResourcesLeftView,
     SelectedUnitView, SelectionView, Significance, StatusColor, SubjectProgress,
     TeamCardPlayerView, TeamCardTotalsView, TeamCardView, TeamCardsView, TimelineEventKind,
-    TimelineEventView, TimelineView, UnitResearchView, UnitStatusView, UnitUpgradeView,
+    TimelineEventView, TimelineView, UnitResearchView, UnitSize, UnitStatusView, UnitUpgradeView,
     UpgradeEffect, WeaponDamageView, team_name,
 };
 use overlay_ui::shell::PanelPrefs;
@@ -1373,25 +1373,43 @@ fn lone_unit_research(race: RaceView) -> Vec<UnitResearchView> {
 /// reached, and the name the game's English stat_txt gives it.
 type Upgrade = (u16, u8, &'static str);
 
-/// What a lone unit of each race fights with: its armor, its weapons, and the weapon those improve
-/// with what one hit of it deals and how many hits an attack is. The icon frames are stand-ins,
+/// What a lone unit of each race fights with: its armor and its size, its weapons, and the weapon
+/// those improve with what one hit of it deals, how many hits an attack is and its kind of damage. The icon frames are stand-ins,
 /// since nothing here has the game's atlas to draw them from.
 struct RaceUpgrades {
-    armor: (Upgrade, u32),
-    weapons: (Upgrade, &'static str, u32, u32),
+    armor: (Upgrade, u32, UnitSize),
+    weapons: (Upgrade, &'static str, u32, u32, DamageKind),
 }
 
 const ZERG_UPGRADES: RaceUpgrades = RaceUpgrades {
-    armor: ((0x11c, 2, "Zerg Carapace"), 0),
-    weapons: ((0x121, 1, "Zerg Melee Attacks"), "Spines", 5, 1),
+    armor: ((0x11c, 2, "Zerg Carapace"), 0, UnitSize::Medium),
+    weapons: (
+        (0x122, 1, "Zerg Missile Attacks"),
+        "Needle Spines",
+        10,
+        1,
+        DamageKind::Explosive,
+    ),
 };
 const TERRAN_UPGRADES: RaceUpgrades = RaceUpgrades {
-    armor: ((0x118, 1, "Terran Infantry Armor"), 0),
-    weapons: ((0x11f, 1, "Terran Infantry Weapons"), "Gauss Rifle", 6, 1),
+    armor: ((0x118, 1, "Terran Infantry Armor"), 0, UnitSize::Small),
+    weapons: (
+        (0x11f, 1, "Terran Infantry Weapons"),
+        "C-10 Canister Rifle",
+        10,
+        1,
+        DamageKind::Concussive,
+    ),
 };
 const PROTOSS_UPGRADES: RaceUpgrades = RaceUpgrades {
-    armor: ((0x11d, 1, "Protoss Ground Armor"), 1),
-    weapons: ((0x125, 2, "Protoss Ground Weapons"), "Psi Blades", 8, 2),
+    armor: ((0x11d, 1, "Protoss Ground Armor"), 1, UnitSize::Small),
+    weapons: (
+        (0x125, 2, "Protoss Ground Weapons"),
+        "Psi Blades",
+        8,
+        2,
+        DamageKind::Normal,
+    ),
 };
 
 /// The plasma shields every unit with shields is dealt, which nobody has started on.
@@ -1411,12 +1429,14 @@ fn unit_upgrades(race: RaceView, shields: bool) -> Vec<UnitUpgradeView> {
         name: Some(name.to_string()),
         effect,
     };
-    let ((armor, base), (weapons, weapon, damage, hits)) = (upgrades.armor, upgrades.weapons);
+    let (armor, base, size) = upgrades.armor;
+    let (weapons, weapon, damage, hits, kind) = upgrades.weapons;
     let mut views = vec![view(
         armor,
         UpgradeEffect::Armor {
             base,
             bonus: u32::from(armor.1),
+            size: Some(size),
         },
     )];
     if shields {
@@ -1429,6 +1449,7 @@ fn unit_upgrades(race: RaceView, shields: bool) -> Vec<UnitUpgradeView> {
             base: damage,
             bonus: u32::from(weapons.1),
             hits,
+            kind: Some(kind),
         }]),
     ));
     views
@@ -1436,8 +1457,11 @@ fn unit_upgrades(race: RaceView, shields: bool) -> Vec<UnitUpgradeView> {
 
 /// The upgrades a building of `race` fights with, in the order the game DLL lists them: no armor,
 /// since a building has none to upgrade, then shields where the race has any, then `weapons`, each
-/// the weapon's name with what one hit of it deals.
-fn building_upgrades(race: RaceView, weapons: &[(&'static str, u32)]) -> Vec<UnitUpgradeView> {
+/// the weapon's name with what one hit of it deals and its kind of damage.
+fn building_upgrades(
+    race: RaceView,
+    weapons: &[(&'static str, u32, DamageKind)],
+) -> Vec<UnitUpgradeView> {
     let upgrades = match race {
         RaceView::Zerg => ZERG_UPGRADES,
         RaceView::Terran => TERRAN_UPGRADES,
@@ -1455,8 +1479,8 @@ fn building_upgrades(race: RaceView, weapons: &[(&'static str, u32)]) -> Vec<Uni
     }
     // Static defense takes none of the race's weapon upgrades: its weapons read level 0, under the
     // icon of the race's own weapon upgrade standing in for the weapon's.
-    let ((frame, _, _), _, _, _) = upgrades.weapons;
-    views.extend(weapons.iter().map(|&(name, damage)| UnitUpgradeView {
+    let ((frame, _, _), ..) = upgrades.weapons;
+    views.extend(weapons.iter().map(|&(name, damage, kind)| UnitUpgradeView {
         icon: unit_icon(frame),
         level: 0,
         name: Some(name.to_string()),
@@ -1465,6 +1489,7 @@ fn building_upgrades(race: RaceView, weapons: &[(&'static str, u32)]) -> Vec<Uni
             base: damage,
             bonus: 0,
             hits: 1,
+            kind: Some(kind),
         }]),
     }));
     views
@@ -1557,7 +1582,7 @@ fn building_going_up(knobs: &Knobs, owner: usize, t: f64) -> SelectedUnitView {
 /// An archon of the first player's that its two templar are still merging into. It is the archon
 /// from the moment they meet, at its full shields, so its progress is its own.
 fn summoning_archon(knobs: &Knobs, owner: usize, t: f64) -> SelectedUnitView {
-    let ((armor, base), (weapons, _, _, _)) = (PROTOSS_UPGRADES.armor, PROTOSS_UPGRADES.weapons);
+    let ((armor, base, _), (weapons, ..)) = (PROTOSS_UPGRADES.armor, PROTOSS_UPGRADES.weapons);
     let upgrade = |(frame, level, name): Upgrade, effect| UnitUpgradeView {
         icon: unit_icon(frame),
         level,
@@ -1596,6 +1621,7 @@ fn summoning_archon(knobs: &Knobs, owner: usize, t: f64) -> SelectedUnitView {
                 UpgradeEffect::Armor {
                     base,
                     bonus: u32::from(armor.1),
+                    size: Some(UnitSize::Large),
                 },
             ),
             upgrade(PLASMA_SHIELDS, UpgradeEffect::Shields),
@@ -1606,6 +1632,7 @@ fn summoning_archon(knobs: &Knobs, owner: usize, t: f64) -> SelectedUnitView {
                     base: 30,
                     bonus: 3 * u32::from(weapons.1),
                     hits: 1,
+                    kind: Some(DamageKind::Normal),
                 }]),
             ),
         ],
@@ -1657,7 +1684,11 @@ fn carrier_building_interceptors(knobs: &Knobs, owner: usize, t: f64) -> Selecte
         upgrades: vec![
             upgrade(
                 (0x11f, 1, "Protoss Air Armor"),
-                UpgradeEffect::Armor { base: 4, bonus: 1 },
+                UpgradeEffect::Armor {
+                    base: 4,
+                    bonus: 1,
+                    size: Some(UnitSize::Large),
+                },
             ),
             upgrade(PLASMA_SHIELDS, UpgradeEffect::Shields),
             upgrade(
@@ -1665,6 +1696,7 @@ fn carrier_building_interceptors(knobs: &Knobs, owner: usize, t: f64) -> Selecte
                 UpgradeEffect::Count {
                     damage: 6,
                     bonus: 1,
+                    kind: Some(DamageKind::Normal),
                 },
             ),
         ],
@@ -1677,7 +1709,7 @@ fn carrier_building_interceptors(knobs: &Knobs, owner: usize, t: f64) -> Selecte
 /// by the same upgrade, and the console reads it out as the egg's own.
 fn morphing_egg(knobs: &Knobs, owner: usize, t: f64) -> SelectedUnitView {
     let target = race_units(RaceView::Zerg)[2];
-    let ((frame, level, name), _) = ZERG_UPGRADES.armor;
+    let ((frame, level, name), ..) = ZERG_UPGRADES.armor;
     SelectedUnitView {
         icon: unit_icon(ZERG_EGG),
         name: unit_name(ZERG_EGG),
@@ -1712,6 +1744,7 @@ fn morphing_egg(knobs: &Knobs, owner: usize, t: f64) -> SelectedUnitView {
             effect: UpgradeEffect::Armor {
                 base: 10,
                 bonus: u32::from(level),
+                size: Some(UnitSize::Medium),
             },
         }],
     }
@@ -1777,13 +1810,24 @@ fn hatching_group(knobs: &Knobs, owner: usize, t: f64) -> Vec<SelectedUnitView> 
 /// shields, the reading with every chip a building can have.
 fn defense_building(knobs: &Knobs, owner: usize, t: f64) -> SelectedUnitView {
     let race = knobs.race(owner);
-    let (id, full_health, weapons): (u16, u32, &[(&'static str, u32)]) = match race {
-        RaceView::Zerg => (ZERG_DEFENSE, 300, &[("Subterranean Tentacle", 40)]),
-        RaceView::Terran => (TERRAN_DEFENSE, 200, &[("Longbolt Missile", 20)]),
+    let (id, full_health, weapons): (u16, u32, &[(&'static str, u32, DamageKind)]) = match race {
+        RaceView::Zerg => (
+            ZERG_DEFENSE,
+            300,
+            &[("Subterranean Tentacle", 40, DamageKind::Explosive)],
+        ),
+        RaceView::Terran => (
+            TERRAN_DEFENSE,
+            200,
+            &[("Longbolt Missile", 20, DamageKind::Explosive)],
+        ),
         RaceView::Protoss | RaceView::Random => (
             PROTOSS_DEFENSE,
             100,
-            &[("STS Photon Cannon", 20), ("STS Photon Cannon", 20)],
+            &[
+                ("STS Photon Cannon", 20, DamageKind::Normal),
+                ("STS Photon Cannon", 20, DamageKind::Normal),
+            ],
         ),
     };
     SelectedUnitView {

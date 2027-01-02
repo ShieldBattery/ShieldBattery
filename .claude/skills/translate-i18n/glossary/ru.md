@@ -118,6 +118,9 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
   first-person view→**Вид игрока** (Обзор is already vision), follow camera→Следовать за камерой,
   selection→выделение (matches `observer.panelSelection`), clicks→клики. The "nobody" row is two
   words (**Без игрока**) so it can't be mistaken for a player's name.
+- **Damage types and unit sizes (selection panel hint cards):** normal / concussive / explosive
+  damage→**Обычный / Контузящий / Взрывной урон**, small / medium / large unit→**Маленький /
+  Средний / Большой юнит**.
 - **Observer team cards / graphs:** minerals column→**Мин**, gas→**Газ** (what players say; the
   export's «веспен» is the flavour name and the column is the generic one), supply→Припасы
   (matches `seriesSupply`), control groups→**Группы юнитов** — «Контрольные группы» lays out at

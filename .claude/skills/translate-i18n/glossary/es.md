@@ -126,6 +126,9 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
   first-person view→**perspectiva**. The dropdown's own label is just **Perspectiva** ("Vista de
   jugador" elides at 1280x720); follow camera→Seguir cámara, clicks→clics. The "nobody" row is
   two words (**Ningún jugador**) so it can't be mistaken for a player's name.
+- **Damage types and unit sizes (selection panel hint cards):** normal / concussive / explosive
+  damage→**Daño normal / concusivo / explosivo**, small / medium / large unit→**Unidad pequeña /
+  mediana / grande**.
 - **Observer team cards / graphs:** minerals column→**Min.** (mirrors the in-file "Efic."
   abbreviation), gas→Gas, supply→**Suministros** (~82 px in the 96 px column), control
   groups→**Grupos de control**, the grouped graph titles are "{{series}} por equipo" /

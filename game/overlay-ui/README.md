@@ -220,7 +220,9 @@ nothing besides, since twelve sets of numbers at once are numbers nobody reads; 
 large with whose it is and the numbers the console only ever shows for a selection of one — a bar
 each for its health, shields and energy with what it has left written beside it, then the
 upgrades it fights with (armor, shields, weapons, each a chip with its owner's level in the corner
-and a card under the pointer putting the armor or damage it comes to into numbers), then what its
+and a card under the pointer putting the armor or damage it comes to into numbers
+and naming the kind of damage or the unit's size, in purple for concussive damage and the small
+units it does full damage to and in orange for explosive damage and large units), then what its
 owner has researched for it (its spells, and the upgrades to its speed, range, sight, energy or
 capacity, each a chip of its own past a wider gap, named by a card under the pointer), with what it
 has killed at the end of its name's line; one building, or a transport or bunker with units inside,
