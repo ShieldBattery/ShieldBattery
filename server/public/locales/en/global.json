@@ -1570,7 +1570,8 @@
       "showResults": "Show results",
       "versus": "vs",
       "view": "View game",
-      "watch": "Watch"
+      "watch": "Watch",
+      "watchFrom": "Watch from {{time}}"
     },
     "list": {
       "noMatchingGames": "No matching games.",

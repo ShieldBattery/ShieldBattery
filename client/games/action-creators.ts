@@ -32,14 +32,19 @@ export function getGameResultsUrl(gameId: string, asPostGame?: boolean, tab?: Re
 }
 
 /**
- * Returns the URL of a game's results page that offers to watch its replay starting at
- * `timestampSeconds` of game time.
+ * Returns the URL of a game's results page (and optionally, a specific tab within that) that offers
+ * to watch its replay starting at `timestampSeconds` of game time.
  */
-export function getGameReplayTimestampUrl(gameId: string, timestampSeconds: number) {
+export function getGameReplayTimestampUrl(
+  gameId: string,
+  timestampSeconds: number,
+  tab?: ResultsSubPage,
+) {
   const params = new URLSearchParams({
     [REPLAY_TIMESTAMP_PARAM]: formatReplayTimestamp(timestampSeconds),
   })
-  return urlPath`/games/${toRouteGameId(gameId)}?${params}`
+  const routeId = toRouteGameId(gameId)
+  return tab ? urlPath`/games/${routeId}/${tab}?${params}` : urlPath`/games/${routeId}?${params}`
 }
 
 /**
@@ -190,6 +195,7 @@ export function watchGameReplay(
   replayInfo: Pick<GameReplayInfo, 'id' | 'hash'>,
   gameId: string,
   spec: RequestHandlingSpec,
+  startFrame?: number,
 ): ThunkAction {
   return abortableThunk(spec, async dispatch => {
     recordReplayView(gameId, 'watch')
@@ -211,7 +217,7 @@ export function watchGameReplay(
     }
 
     if (path) {
-      dispatch(startReplay({ path, name: `Replay ${gameId}` }))
+      dispatch(startReplay({ path, name: `Replay ${gameId}`, startFrame }))
     }
   })
 }

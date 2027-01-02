@@ -14,6 +14,11 @@ import {
   getGameTypeLabel,
 } from '../../common/games/games'
 import { getTeamsFromConfig } from '../../common/games/matchups'
+import {
+  getReplayStartTimestamp,
+  parseReplayTimestamp,
+  REPLAY_TIMESTAMP_PARAM,
+} from '../../common/games/replay-timestamp'
 import { ReconciledPlayerResult } from '../../common/games/results'
 import { ResultsSubPage } from '../../common/games/results-sub-page'
 import { MapInfoJson } from '../../common/maps'
@@ -50,20 +55,26 @@ import {
   getBackdropCardHeight,
 } from '../messaging/backdrop-card'
 import { shieldBatteryPathFromLink } from '../navigation/external-link'
+import { push } from '../navigation/routing'
 import { fetchJson } from '../network/fetch'
 import { FetchBudget } from '../network/fetch-budget'
 import { isFetchError } from '../network/fetch-errors'
 import { useAppSelector } from '../redux-hooks'
 import { bodySmall, labelMedium, singleLine, titleMedium, titleSmall } from '../styles/typography'
 import { ConnectedUsername } from '../users/connected-username'
-import { navigateToGameResults } from './action-creators'
+import { getGameReplayTimestampUrl, navigateToGameResults } from './action-creators'
 import { PlayerResultMarker } from './result-chip'
 import { useGameReplayActions } from './use-game-replay-actions'
 
-/** The game a chat message link points at, and the results tab it links to (if any). */
+/**
+ * The game a chat message link points at, and the results tab and time in its replay it links to (if
+ * any).
+ */
 export interface GameLinkTarget {
   gameId: string
   subPage: ResultsSubPage | undefined
+  /** The game time the link starts the replay at, in seconds. */
+  timestampSeconds: number | undefined
 }
 
 /**
@@ -72,7 +83,15 @@ export interface GameLinkTarget {
  */
 export function gameFromMessageLink(href: string): GameLinkTarget | undefined {
   const pathname = shieldBatteryPathFromLink(href)
-  return pathname !== undefined ? gameFromPath(pathname) : undefined
+  const game = pathname !== undefined ? gameFromPath(pathname) : undefined
+  if (!game) {
+    return undefined
+  }
+
+  const timestampSeconds = parseReplayTimestamp(
+    new URL(href).searchParams.get(REPLAY_TIMESTAMP_PARAM),
+  )
+  return { ...game, timestampSeconds }
 }
 
 /**
@@ -406,8 +425,19 @@ function ResultsToggle({ revealed, onToggle }: { revealed: boolean; onToggle: ()
   )
 }
 
-/** Starts watching a game, without also opening its results page. */
-function WatchAction({ onWatch, disabled }: { onWatch: () => void; disabled: boolean }) {
+/**
+ * Starts watching a game, without also opening its results page. The label says when in the game it
+ * starts if that's not the beginning.
+ */
+function WatchAction({
+  onWatch,
+  fromSeconds,
+  disabled,
+}: {
+  onWatch: () => void
+  fromSeconds: number | undefined
+  disabled: boolean
+}) {
   const { t } = useTranslation()
   return (
     <BackdropCardAction
@@ -415,7 +445,12 @@ function WatchAction({ onWatch, disabled }: { onWatch: () => void; disabled: boo
       disabled={disabled}
       testName='game-link-card-watch-button'>
       <MaterialIcon icon='play_arrow' size={18} />
-      {t('games.linkCard.watch', 'Watch')}
+      {fromSeconds !== undefined
+        ? t('games.linkCard.watchFrom', {
+            defaultValue: 'Watch from {{time}}',
+            time: getGameDurationString(fromSeconds * 1000),
+          })
+        : t('games.linkCard.watch', 'Watch')}
     </BackdropCardAction>
   )
 }
@@ -737,7 +772,7 @@ function GameMatchup({
  * The card's header: the game's type (with its full label, e.g. "Ranked 1v1", in a tooltip when the
  * shown one leaves part of it out), its map, how long ago it was played (with the full start time in
  * a tooltip), its length when `showLength` is set, the results toggle, and the watch action when
- * `onWatch` is set (disabled while `watchStarting`).
+ * `onWatch` is set (labeled with `watchFromSeconds` if given, and disabled while `watchStarting`).
  */
 function CardHeaderRow({
   game,
@@ -746,6 +781,7 @@ function CardHeaderRow({
   resultsRevealed,
   onToggleResults,
   onWatch,
+  watchFromSeconds,
   watchStarting,
 }: {
   game: ReadonlyDeep<GameRecordJson>
@@ -754,6 +790,7 @@ function CardHeaderRow({
   resultsRevealed: boolean
   onToggleResults: () => void
   onWatch: (() => void) | undefined
+  watchFromSeconds: number | undefined
   watchStarting: boolean
 }) {
   const { t } = useTranslation()
@@ -779,7 +816,9 @@ function CardHeaderRow({
       {hasRecordedResults(game) ? (
         <ResultsToggle revealed={resultsRevealed} onToggle={onToggleResults} />
       ) : null}
-      {onWatch ? <WatchAction onWatch={onWatch} disabled={watchStarting} /> : null}
+      {onWatch ? (
+        <WatchAction onWatch={onWatch} fromSeconds={watchFromSeconds} disabled={watchStarting} />
+      ) : null}
     </BackdropCardHeader>
   )
 }
@@ -805,6 +844,7 @@ export function GameLinkCardContent({
   state,
   onClick,
   onWatch,
+  linkedSeconds,
   watchStarting = false,
 }: {
   state: GameLinkLoadState | undefined
@@ -812,9 +852,12 @@ export function GameLinkCardContent({
   onClick: () => void
   /**
    * Starts watching the game, from a header action shown once it has loaded. Omitted when there's
-   * nothing this client can watch.
+   * nothing this client can watch. Receives the game time to start at, in seconds, if that's not
+   * the beginning.
    */
-  onWatch?: () => void
+  onWatch?: (fromSeconds?: number) => void
+  /** The game time the link points at, in seconds. Ignored if it's past the end of the game. */
+  linkedSeconds?: number
   /** Whether a watch started from anywhere is still underway, which disables the watch action. */
   watchStarting?: boolean
 }) {
@@ -843,6 +886,7 @@ export function GameLinkCardContent({
   const size = getMatchupSize(game)
   const lengthUnderVersus = canShowLengthUnderVersus(game, size)
   const showResults = resultsRevealed || !hasRecordedResults(game)
+  const watchFromSeconds = getReplayStartTimestamp(linkedSeconds, game.gameLength)
 
   return (
     <GameCard
@@ -857,7 +901,8 @@ export function GameLinkCardContent({
         showLength={!lengthUnderVersus}
         resultsRevealed={showResults}
         onToggleResults={() => setResultsRevealed(!resultsRevealed)}
-        onWatch={onWatch}
+        onWatch={onWatch ? () => onWatch(watchFromSeconds) : undefined}
+        watchFromSeconds={watchFromSeconds}
         watchStarting={watchStarting}
       />
       <GameMatchup
@@ -873,21 +918,29 @@ export function GameLinkCardContent({
 
 /**
  * A rich preview for a game results link posted in chat, the whole of which opens the game's results
- * page (on the tab the link points at). In the app, a game with a replay the viewer can access also
- * gets a watch action that plays it. Fetches the game itself (see {@link useGameLinkState}), so it
- * can be rendered for any game id.
+ * page (on the tab and at the time the link points at). In the app, a game with a replay the viewer
+ * can access also gets a watch action that plays it from the link's time. Fetches the game itself
+ * (see {@link useGameLinkState}), so it can be rendered for any game id.
  */
 export function GameLinkCard({ target }: { target: GameLinkTarget }) {
-  const state = useGameLinkState(target.gameId)
-  const { replayInfo, onWatchReplay, isStartingReplay } = useGameReplayActions(target.gameId)
+  const { gameId, subPage, timestampSeconds } = target
+  const state = useGameLinkState(gameId)
+  const { replayInfo, onWatchReplay, isStartingReplay } = useGameReplayActions(gameId)
   // TODO(bwtv): Let a game that's still in progress (no results and not canceled) be watched live
   // through BWTV.
   const canWatchReplay = IS_ELECTRON && replayInfo !== undefined
   return (
     <GameLinkCardContent
       state={state}
-      onClick={() => navigateToGameResults(target.gameId, false, target.subPage)}
+      onClick={() => {
+        if (timestampSeconds !== undefined) {
+          push(getGameReplayTimestampUrl(gameId, timestampSeconds, subPage))
+        } else {
+          navigateToGameResults(gameId, false, subPage)
+        }
+      }}
       onWatch={canWatchReplay ? onWatchReplay : undefined}
+      linkedSeconds={timestampSeconds}
       watchStarting={isStartingReplay}
     />
   )

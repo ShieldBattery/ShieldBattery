@@ -501,6 +501,8 @@ interface GameScenario {
   state: GameLinkLoadState | undefined
   /** Whether the card offers its watch action, as it does for a game with a replay. */
   watchable?: boolean
+  /** The game time the card's link points at, in seconds. */
+  linkedSeconds?: number
 }
 
 const GAME_SCENARIOS: GameScenario[] = [
@@ -514,6 +516,17 @@ const GAME_SCENARIOS: GameScenario[] = [
       divisionById: RANKED_1V1_DIVISIONS,
     },
     watchable: true,
+  },
+  {
+    label: 'Ranked 1v1 (link to a time)',
+    state: {
+      status: 'loaded',
+      game: RANKED_1V1_GAME,
+      map: ECLIPSE_MAP,
+      divisionById: RANKED_1V1_DIVISIONS,
+    },
+    watchable: true,
+    linkedSeconds: 7 * 60 + 5,
   },
   {
     label: 'Ranked 2v2 (divisions unknown)',
@@ -563,6 +576,7 @@ function GameRow({ scenario }: { scenario: GameScenario }) {
           state={scenario.state}
           onClick={() => {}}
           onWatch={scenario.watchable ? () => {} : undefined}
+          linkedSeconds={scenario.linkedSeconds}
         />
       </div>
     </Cell>
