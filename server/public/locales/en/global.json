@@ -1642,12 +1642,19 @@
       "whyPoints": "## Why Not Use MMR for Ranks?\n\nWe do use MMR for what it’s best at, which is finding you fair games. Points and divisions never affect who you get matched against. But MMR makes a poor rank, for a few reasons:\n\n**MMR is a measurement.** It’s built to estimate your skill as accurately as possible, as fast as possible. That means big swings when you’re new and quiet stability later. If ranks were MMR, someone who won their first five games could jump near the top of the ladder on a lucky streak. Points take that same estimate and turn it into steady progress you can actually follow.\n\n**Seasons need a fresh start, but matchmaking doesn’t.** When a season begins, everyone’s points go back to 0, so everyone gets a new climb. Your MMR usually carries over, so your first games of the season are still fair. If ranks were MMR, we’d have two bad choices. Either a new season changes nothing, or we wipe everyone’s MMR and matchmaking is a mess for weeks while it relearns everyone. (On the rare occasions we do reset MMR, it’s to fix something bigger, not because a new season started.)\n\n**Ranks should reward playing the season.** With MMR alone, a strong player could play a handful of games, reach a high MMR, and then stop to protect it. With points, your position comes from actually playing this season. The bonus pool also makes sure that taking time off doesn’t mean you can’t catch up.\n\n**Points are easier to understand.** A win always moves you up. Your bonus cushions losses. You can see exactly how far you are from the next division. MMR changes depend on uncertainty and volatility values most people never see, which makes them confusing to follow game by game.\n\n**Over time, they agree.** Because points always move toward about four times your MMR, an active player’s division ends up reflecting their real skill. Points are mostly a fairer, more readable way to show where you are, and they reset each season so there’s always a climb ahead.",
       "wrapUp": "## Wrapping Up\n\n* **MMR** measures your skill and decides who you play. It carries over between seasons.\n* **Points** follow your MMR, reset each season, and decide your rank and division.\n* The **bonus pool** lets you play on your own schedule without falling behind.\n\nSee you on the ladder!"
     },
+    "finalRanksPending": {
+      "description": "Results from the season's last games are still being counted. The final rankings will be posted here in:",
+      "due": "The final rankings will be posted here any minute now.",
+      "title": "{{season}} has ended"
+    },
     "jumpToMyRank": "Jump to my rank · #{{rank}}",
     "lastPlayedHeader": "Last played",
     "mmrHeader": "MMR",
     "mmrValue": "{{mmr}} MMR",
     "modeLabel": "Mode",
     "noMatchingPlayers": "No matching players.",
+    "noRankedPlayers": "No one is ranked here yet.",
+    "noRankedPlayersPastSeason": "No one was ranked in this mode.",
     "pageHeadline": "Ladder",
     "playerCount": "{{total}} players",
     "playerHeader": "Player",

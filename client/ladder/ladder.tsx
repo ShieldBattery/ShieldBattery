@@ -61,6 +61,7 @@ import { useLocationSearchParam } from '../navigation/router-hooks'
 import { push, replace } from '../navigation/routing'
 import { useVirtuosoScrollMemory } from '../navigation/virtuoso-scroll-memory'
 import { LoadingDotsArea } from '../progress/dots'
+import { useCurrentMinuteMs } from '../react/date-hooks'
 import { useValueAsRef } from '../react/state-hooks'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
 import { SearchInput, SearchInputHandle } from '../search/search-input'
@@ -90,6 +91,7 @@ import {
   searchCurrentSeasonRankings,
   searchPreviousSeasonRankings,
 } from './action-creators'
+import { FinalRanksPending } from './final-ranks-pending'
 import { SeasonStrip } from './season-strip'
 
 /**
@@ -340,7 +342,6 @@ export function Ladder({ matchmakingType: routeType, seasonId }: LadderProps) {
   const selfUser = useSelfUser()
   const seasons = useAppSelector(s => s.matchmakingSeasons.byId)
   const currentSeasonId = useAppSelector(s => s.matchmakingSeasons.currentSeasonId)
-  const currentSeasonIdRef = useValueAsRef(currentSeasonId)
   const rankings = useAppSelector(s => {
     if (seasonId) {
       return s.ladder.typeAndSeasonToRankings.get(`${matchmakingType}|${seasonId}`)
@@ -379,6 +380,13 @@ export function Ladder({ matchmakingType: routeType, seasonId }: LadderProps) {
 
   const [lastError, setLastError] = useState<Error>()
   const [searchQuery, setSearchQuery] = useLocationSearchParam('q')
+  const finalRanksDueAt = (searchQuery && searchResults ? searchResults : rankings)?.finalRanksDueAt
+  const currentMinuteMs = useCurrentMinuteMs()
+  // Changes every minute while final ranks are due but not here yet, to check for them again
+  const overdueCheckMs =
+    finalRanksDueAt !== undefined && currentMinuteMs >= finalRanksDueAt
+      ? currentMinuteMs
+      : undefined
   const [filteredDivision, setFilteredDivision] = useLocationSearchParam('division', push)
 
   const setSearchQueryRef = useValueAsRef(setSearchQuery)
@@ -417,6 +425,17 @@ export function Ladder({ matchmakingType: routeType, seasonId }: LadderProps) {
     )
   }, [dispatch])
 
+  // NOTE(2Pac): We want to initiate the requests for retrieving the rankings and retrieving all of
+  // the seasons at the same time (without having the waterfall requests), which is possible as long
+  // as there's no season in the URL. If there is one, this is `undefined` until the current season
+  // is known, since past seasons' rankings come from a different request than the current one's.
+  let isForCurrentSeason: boolean | undefined
+  if (!seasonId) {
+    isForCurrentSeason = true
+  } else if (currentSeasonId) {
+    isForCurrentSeason = seasonId === currentSeasonId
+  }
+
   useEffect(() => {
     const getRankingsAbortController = new AbortController()
     const searchRankingsAbortController = new AbortController()
@@ -424,17 +443,11 @@ export function Ladder({ matchmakingType: routeType, seasonId }: LadderProps) {
     const searchPastRankingsAbortController = new AbortController()
     const debouncedSearch = debouncedSearchRef.current
 
-    // NOTE(2Pac): Since we want to initiate the requests for retrieving the rankings and retrieving
-    // all of the seasons, including the `currentSeasonId`, at the same time (without having the
-    // waterfall requests), we're using the ref here for the `currentSeasonId` to avoid running this
-    // effect again when the `currentSeasonId` changes (e.g. from `undefined` -> actual value). It
-    // also wouldn't really make sense to run this effect again in case the `currentSeasonId` gets
-    // updated through websockets or something since that would change the rankings the user is
-    // looking at without their input.
-    const isForCurrentSeason =
-      !seasonId || !currentSeasonIdRef.current || seasonId === currentSeasonIdRef.current
+    if (isForCurrentSeason === undefined) {
+      return undefined
+    }
 
-    if (isForCurrentSeason) {
+    if (!seasonId || isForCurrentSeason) {
       if (searchQuery) {
         dispatch(
           searchCurrentSeasonRankings(matchmakingType, searchQuery, {
@@ -479,7 +492,7 @@ export function Ladder({ matchmakingType: routeType, seasonId }: LadderProps) {
       searchPastRankingsAbortController.abort()
       debouncedSearch.cancel()
     }
-  }, [currentSeasonIdRef, dispatch, matchmakingType, searchQuery, seasonId])
+  }, [dispatch, isForCurrentSeason, matchmakingType, overdueCheckMs, searchQuery, seasonId])
 
   // A URL without a valid mode still renders the saved/default mode, so immediately reflect that
   // mode into the URL. This keeps every history entry naming the mode it displays, ensuring
@@ -511,7 +524,7 @@ export function Ladder({ matchmakingType: routeType, seasonId }: LadderProps) {
   let rankingsData = {
     lastUpdated: 0,
     totalCount: 0,
-    players: [] as Immutable<LadderPlayer[]>,
+    players: undefined as Immutable<LadderPlayer[]> | undefined,
     curTime: 0,
   }
   if (searchQuery && searchResults) {
@@ -539,10 +552,12 @@ export function Ladder({ matchmakingType: routeType, seasonId }: LadderProps) {
   const subtitleSegments = [
     // The season strip names the season itself.
     season && !showSeasonStrip ? <span key='season'>{season.name}</span> : null,
-    <span key='players'>
-      {t('ladder.playerCount', '{{total}} players', { total: rankingsData.totalCount })}
-    </span>,
-    rankingsData.lastUpdated ? (
+    finalRanksDueAt === undefined ? (
+      <span key='players'>
+        {t('ladder.playerCount', '{{total}} players', { total: rankingsData.totalCount })}
+      </span>
+    ) : null,
+    rankingsData.lastUpdated && finalRanksDueAt === undefined ? (
       <InlineTooltip
         key='updated'
         text={longTimestampFormat.format(rankingsData.lastUpdated)}
@@ -655,6 +670,7 @@ export function Ladder({ matchmakingType: routeType, seasonId }: LadderProps) {
             <LadderTable
               {...rankingsData}
               season={season}
+              finalRanksDueAt={finalRanksDueAt}
               usersById={usersById}
               lastError={lastError}
               searchQuery={searchQuery}
@@ -1269,10 +1285,13 @@ const ALL_DIVISION_FILTERS: ReadonlyArray<DivisionFilter> = Object.values(Divisi
 
 export interface LadderTableProps {
   curTime: number
+  /** The ranked players, or `undefined` if they haven't been loaded yet. */
   players?: ReadonlyArray<LadderPlayer>
   usersById: Immutable<Map<SbUserId, SbUser>>
   lastUpdated: number
   season: MatchmakingSeasonJson | undefined
+  /** When the season's final ranks are due, if it has ended and they haven't been saved yet. */
+  finalRanksDueAt?: number
   lastError?: Error
   searchQuery: string
   filteredDivision: DivisionFilter
@@ -1297,6 +1316,7 @@ export function LadderTable(props: LadderTableProps) {
     lastError,
     curTime,
     season,
+    finalRanksDueAt,
     searchQuery,
     filteredDivision,
     selfUserId,
@@ -1336,13 +1356,27 @@ export function LadderTable(props: LadderTableProps) {
     )
   }
   const { t } = useTranslation()
-  const emptyContent = lastError ? (
-    <ErrorText>
-      {t('ladder.errorRetrievingRankings', 'There was an error retrieving the current rankings.')}
-    </ErrorText>
-  ) : (
-    <EmptyText>{t('ladder.noMatchingPlayers', 'No matching players.')}</EmptyText>
-  )
+  let emptyContent = <EmptyText>{t('ladder.noMatchingPlayers', 'No matching players.')}</EmptyText>
+  if (lastError) {
+    emptyContent = (
+      <ErrorText>
+        {t('ladder.errorRetrievingRankings', 'There was an error retrieving the current rankings.')}
+      </ErrorText>
+    )
+  } else if (season && finalRanksDueAt !== undefined) {
+    emptyContent = <FinalRanksPending seasonName={season.name} dueAt={finalRanksDueAt} />
+  } else if (!players) {
+    emptyContent = <LoadingDotsArea />
+  } else if (players.length === 0 && !searchQuery) {
+    const hasEnded = season?.endDate !== undefined && season.endDate <= curTime
+    emptyContent = (
+      <EmptyText>
+        {hasEnded
+          ? t('ladder.noRankedPlayersPastSeason', 'No one was ranked in this mode.')
+          : t('ladder.noRankedPlayers', 'No one is ranked here yet.')}
+      </EmptyText>
+    )
+  }
 
   const data = useMemo(() => {
     if (

@@ -4,7 +4,7 @@ import {
   ALL_MATCHMAKING_TYPES,
   CURRENT_DIVISION_TABLE_VERSION,
   isSoloType,
-  MATCHMAKING_SEASON_FINALIZED_TIME_MS,
+  MATCHMAKING_FINAL_RANKS_DELAY_MS,
   MatchmakingCompletion,
   MatchmakingResult,
   MatchmakingSeason,
@@ -1413,9 +1413,7 @@ export async function deleteMatchmakingSeason(id: SeasonId, withClient?: DbClien
 export async function findUnfinalizedSeasons(withClient?: DbClient): Promise<MatchmakingSeason[]> {
   const { client, done } = await db(withClient)
 
-  // We add 10 minutes to the finalized time just to account for time to reconcile a game given
-  // reports
-  const maxEndDate = new Date(Date.now() - (MATCHMAKING_SEASON_FINALIZED_TIME_MS + 10 * 60 * 1000))
+  const maxEndDate = new Date(Date.now() - MATCHMAKING_FINAL_RANKS_DELAY_MS)
 
   try {
     const result = await client.query<DbMatchmakingSeason>(sql`
@@ -1436,6 +1434,33 @@ export async function findUnfinalizedSeasons(withClient?: DbClient): Promise<Mat
     `)
 
     return result.rows.map(r => fromDbMatchmakingSeason(r))
+  } finally {
+    done()
+  }
+}
+
+/**
+ * Returns whether a season has ranks to finalize that haven't been saved yet. A season without any
+ * games never gets finalized ranks, so it isn't considered to be waiting for them.
+ */
+export async function isMissingFinalizedRanks(
+  seasonId: SeasonId,
+  withClient?: DbClient,
+): Promise<boolean> {
+  const { client, done } = await db(withClient)
+  try {
+    const result = await client.query<{ missing: boolean }>(sql`
+      SELECT NOT EXISTS (
+        SELECT 1
+        FROM matchmaking_finalized_ranks
+        WHERE season_id = ${seasonId}
+      ) AND EXISTS (
+        SELECT 1
+        FROM matchmaking_ratings
+        WHERE season_id = ${seasonId} AND num_games_played > 0
+      ) AS missing
+    `)
+    return result.rows[0].missing
   } finally {
     done()
   }

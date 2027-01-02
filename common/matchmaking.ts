@@ -17,6 +17,14 @@ import { SbUserId } from './users/sb-user-id'
  */
 export const MATCHMAKING_SEASON_FINALIZED_TIME_MS = 6 * 60 * 60 * 1000 // 6 hours
 
+/**
+ * How long after a season has ended that its final ranks can be saved. This is a bit longer than
+ * `MATCHMAKING_SEASON_FINALIZED_TIME_MS` so that games still being reconciled at that point are
+ * included.
+ */
+export const MATCHMAKING_FINAL_RANKS_DELAY_MS =
+  MATCHMAKING_SEASON_FINALIZED_TIME_MS + 10 * 60 * 1000
+
 export { MatchmakingType }
 
 export const ALL_MATCHMAKING_TYPES: ReadonlyArray<MatchmakingType> = Object.values(MatchmakingType)

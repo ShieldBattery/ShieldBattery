@@ -10,6 +10,7 @@ import {
 } from '../../../common/ladder/ladder'
 import {
   ALL_MATCHMAKING_TYPES,
+  MATCHMAKING_FINAL_RANKS_DELAY_MS,
   MatchmakingType,
   NUM_PLACEMENT_MATCHES,
   SeasonId,
@@ -27,11 +28,13 @@ import {
   getManyMatchmakingRatings,
   getMatchmakingRatingsForUser,
   getMatchmakingSeasonsByIds,
+  isMissingFinalizedRanks,
 } from '../matchmaking/models'
 import { Redis } from '../redis/redis'
 import ensureLoggedIn from '../session/ensure-logged-in'
 import createThrottle from '../throttle/create-throttle'
 import throttleMiddleware, { throttleByIp } from '../throttle/middleware'
+import { Clock } from '../time/clock'
 import { findUserById, findUsersById } from '../users/user-model'
 import { joiUserId } from '../users/user-validators'
 import { validateRequest } from '../validation/joi-validator'
@@ -75,6 +78,7 @@ export class LadderApi {
   constructor(
     private redis: Redis,
     private matchmakingSeasonsService: MatchmakingSeasonsService,
+    private clock: Clock,
   ) {
     // Ensure the FinalizeRankingsJob is constructed/registered
     container.resolve(FinalizeRankingsJob)
@@ -243,6 +247,16 @@ export class LadderApi {
     const ranks = await getFinalizedRanksForSeason(params.matchmakingType, season.id, query.q)
     const users = await findUsersById(ranks.map(r => r.userId))
 
+    // A mode can have no ranks in a finalized season (e.g. if it didn't exist yet), so having none
+    // here isn't enough to tell that they're still to come
+    const finalRanksDueAt =
+      ranks.length === 0 &&
+      season.endDate &&
+      Number(season.endDate) <= this.clock.now() &&
+      (await isMissingFinalizedRanks(season.id))
+        ? Number(season.endDate) + MATCHMAKING_FINAL_RANKS_DELAY_MS
+        : undefined
+
     const players: LadderPlayer[] = ranks.map(
       r =>
         ({
@@ -280,6 +294,7 @@ export class LadderApi {
       users,
       lastUpdated: Date.now(),
       season: toMatchmakingSeasonJson(season),
+      finalRanksDueAt,
     }
   }
 }
