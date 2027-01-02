@@ -240,7 +240,7 @@ export function getRatedDivision(
   }
 
   return toTitleDivision(
-    pointsToMatchmakingDivision(isSoloType(change.matchmakingType), change.points, {
+    pointsToMatchmakingDivision(change.matchmakingType, change.points, {
       bonusPool: getTotalBonusPool(change.changeDate, season.startDate, seasonEnd),
       tableVersion: season.divisionTableVersion,
     }),

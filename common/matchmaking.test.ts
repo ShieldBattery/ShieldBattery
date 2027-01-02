@@ -3,6 +3,7 @@ import {
   ALL_MATCHMAKING_TYPES,
   defaultPreferenceData,
   DivisionContext,
+  getAllDivisionsWithBounds,
   getDivisionBeforeRatingChange,
   getDivisionContext,
   getMatchmakingTypesForFormat,
@@ -18,8 +19,9 @@ import {
   TEAM_SIZES,
 } from './matchmaking'
 
-const SOLO = true
-const TEAM = false
+const SOLO = MatchmakingType.Match1v1
+const TEAM_2V2 = MatchmakingType.Match2v2
+const TEAM_3V3 = MatchmakingType.Match3v3Bgh
 
 function ctx(bonusPool: number): DivisionContext {
   return { bonusPool }
@@ -50,27 +52,73 @@ describe('common/matchmaking', () => {
       ])
     })
 
-    it('works for team modes', () => {
-      expect(pointsToMatchmakingDivisionAndBounds(TEAM, 0, ctx(0))).toEqual([
+    it('works for 2v2 modes', () => {
+      expect(pointsToMatchmakingDivisionAndBounds(TEAM_2V2, 0, ctx(0))).toEqual([
         MatchmakingDivision.Bronze1,
         0,
         860,
       ])
-      expect(pointsToMatchmakingDivisionAndBounds(TEAM, 859, ctx(0))).toEqual([
+      expect(pointsToMatchmakingDivisionAndBounds(TEAM_2V2, 859, ctx(0))).toEqual([
         MatchmakingDivision.Bronze1,
         0,
         860,
       ])
-      expect(pointsToMatchmakingDivisionAndBounds(TEAM, 860, ctx(0))).toEqual([
+      expect(pointsToMatchmakingDivisionAndBounds(TEAM_2V2, 860, ctx(0))).toEqual([
         MatchmakingDivision.Bronze2,
         860,
         1710,
       ])
-      expect(pointsToMatchmakingDivisionAndBounds(TEAM, 6720, ctx(0))).toEqual([
+      expect(pointsToMatchmakingDivisionAndBounds(TEAM_2V2, 6600, ctx(0))).toEqual([
         MatchmakingDivision.Platinum1,
-        6720,
-        6960,
+        6600,
+        6800,
       ])
+      expect(pointsToMatchmakingDivisionAndBounds(TEAM_2V2, 7800, ctx(0))).toEqual([
+        MatchmakingDivision.Champion,
+        7800,
+        Infinity,
+      ])
+    })
+
+    it('works for 3v3 modes', () => {
+      expect(pointsToMatchmakingDivisionAndBounds(TEAM_3V3, 809, ctx(0))).toEqual([
+        MatchmakingDivision.Bronze1,
+        0,
+        810,
+      ])
+      expect(pointsToMatchmakingDivisionAndBounds(TEAM_3V3, 5680, ctx(0))).toEqual([
+        MatchmakingDivision.Gold1,
+        5680,
+        5860,
+      ])
+      expect(pointsToMatchmakingDivisionAndBounds(TEAM_3V3, 7300 + 2400, ctx(2400))).toEqual([
+        MatchmakingDivision.Champion,
+        7300 + 2400,
+        Infinity,
+      ])
+    })
+
+    it('uses the same bounds for every mode with the same team size', () => {
+      for (const type of ALL_MATCHMAKING_TYPES) {
+        const sameSize = [SOLO, TEAM_2V2, TEAM_3V3][MATCHMAKING_MODES[type].teamSize - 1]
+        expect(getAllDivisionsWithBounds(type, ctx(2400))).toEqual(
+          getAllDivisionsWithBounds(sameSize, ctx(2400)),
+        )
+      }
+    })
+
+    it('leaves no gaps or overlaps between divisions', () => {
+      for (const tableVersion of [1, 2] as const) {
+        for (const type of [SOLO, TEAM_2V2, TEAM_3V3]) {
+          for (const bonusPool of [0, 3400]) {
+            const bounds = getAllDivisionsWithBounds(type, { bonusPool, tableVersion })
+            for (let i = 1; i < bounds.length; i++) {
+              expect(bounds[i][1]).toBe(bounds[i - 1][2])
+              expect(bounds[i][2]).toBeGreaterThan(bounds[i][1])
+            }
+          }
+        }
+      }
     })
 
     it('works with bonus', () => {
@@ -122,11 +170,13 @@ describe('common/matchmaking', () => {
         4400,
         5000,
       ])
-      expect(pointsToMatchmakingDivisionAndBounds(TEAM, 4200, v1(0))).toEqual([
-        MatchmakingDivision.Gold1,
-        4200,
-        4900,
-      ])
+      for (const type of [TEAM_2V2, TEAM_3V3]) {
+        expect(pointsToMatchmakingDivisionAndBounds(type, 4200, v1(0))).toEqual([
+          MatchmakingDivision.Gold1,
+          4200,
+          4900,
+        ])
+      }
     })
 
     it('applies the version 1 bonus factors', () => {

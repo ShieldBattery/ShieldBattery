@@ -3,7 +3,6 @@ import styled, { css } from 'styled-components'
 import { LadderPlayer } from '../../common/ladder/ladder'
 import {
   DivisionContext,
-  isSoloType,
   MatchmakingDivision,
   matchmakingDivisionToLabel,
   MatchmakingType,
@@ -163,7 +162,7 @@ export function RankIcon({
   rank,
   showRankNumber,
 }: RankIconProps) {
-  const division = pointsToMatchmakingDivision(isSoloType(matchmakingType), points, divisionContext)
+  const division = pointsToMatchmakingDivision(matchmakingType, points, divisionContext)
   return (
     <DivisionIcon
       className={className}
