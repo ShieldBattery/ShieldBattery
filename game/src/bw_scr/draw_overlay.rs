@@ -2069,8 +2069,8 @@ impl OverlayState {
         // If the draw surface is 4:3, but window is 16:9, assumes
         // that the draw surface be centered on the window.
         // (In that case screen_window_ratio will be 0.75)
-        // BW shouldn't let the window be resized so that black bars are added to top/bottom
-        // instead of left/right, but supporting that for completeness..
+        // A window taller than the draw surface's shape has the bars above and below it instead,
+        // as a 4:3 surface does in fullscreen on a 5:4 screen.
         //
         // Also idk if this should just ask BW where the draw surface is placed on
         // window instead of assuming centered.

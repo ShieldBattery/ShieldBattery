@@ -112,19 +112,22 @@ pub struct RenderTarget {
     /// (may be unused depending on shader, but BW sets it always so we may as well too do that)
     pub bw_w_recip: f32,
     pub bw_h_recip: f32,
-    /// Where the shown part starts across the whole target, and how much of the target's width it
-    /// covers, both as fractions of that width. Vertices land through the viewport, which is only
-    /// the shown part, but a scissor rect is placed against the whole target, so a clip rect has
-    /// to be carried across to it.
-    scissor_left: f32,
-    scissor_width: f32,
+    /// Where the shown part is in the whole target: x/y/w/h as fractions of the target's size, with
+    /// the origin in the bottom left. Vertices land through the viewport, which is only the shown
+    /// part, but a scissor rect is placed against the whole target, so a clip rect has to be
+    /// carried across to it.
+    shown: [f32; 4],
 }
+
+/// The place in a target of a shown part that is all of it.
+const ALL_SHOWN: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
 impl RenderTarget {
     /// The backbuffer, which reports the whole window as its size while its viewport is only the
-    /// part the game is shown in: with SD graphics or the pillarbox setting, the 4:3 middle of a
-    /// wider window. That part is exactly where the game's UI target is scaled to at the end of a
-    /// frame, so it has the UI target's shape at the backbuffer's height.
+    /// part the game is shown in: with SD graphics or the pillarbox setting, the 4:3 middle of the
+    /// window, which has bars at its sides when it is wider than that and above and below when it
+    /// is taller, as on a 5:4 screen. That part is exactly where the game's UI target is scaled to
+    /// at the end of a frame, so it has the UI target's shape.
     ///
     /// `size_percent` is the overlay's size setting, which with the shown part's size decides how
     /// large the overlay is drawn.
@@ -134,15 +137,26 @@ impl RenderTarget {
         size_percent: u32,
     ) -> RenderTarget {
         unsafe {
-            let height = (*bw).height;
-            let full_width = (*bw).width.max(1);
-            let width = shown_width(full_width, height, (*ui).width, (*ui).height);
-            let mut target = RenderTarget::with_size(0, width, height, size_percent);
-            // The shown part is centered in the window.
-            target.scissor_left = full_width.saturating_sub(width) as f32 * 0.5 / full_width as f32;
-            target.scissor_width = width.max(1) as f32 / full_width as f32;
-            target
+            RenderTarget::shown_in_window(
+                ((*bw).width, (*bw).height),
+                ((*ui).width, (*ui).height),
+                size_percent,
+            )
         }
+    }
+
+    /// The part of a `window` sized backbuffer that the game is shown in, given the size of the
+    /// game's UI target.
+    fn shown_in_window(window: (u32, u32), ui: (u32, u32), size_percent: u32) -> RenderTarget {
+        let (full_width, full_height) = (window.0.max(1), window.1.max(1));
+        let width = shown_width(full_width, full_height, ui.0, ui.1).max(1);
+        let height = shown_height(full_width, full_height, ui.0, ui.1).max(1);
+        let mut target = RenderTarget::with_size(0, width, height, size_percent);
+        // The shown part is centered in the window.
+        let across = width as f32 / full_width as f32;
+        let up = height as f32 / full_height as f32;
+        target.shown = [(1.0 - across) * 0.5, (1.0 - up) * 0.5, across, up];
+        target
     }
 
     /// All of a render target, at its own size.
@@ -178,8 +192,7 @@ impl RenderTarget {
             pixels_per_point: scale,
             bw_w_recip: 1.0 / width,
             bw_h_recip: 1.0 / height,
-            scissor_left: 0.0,
-            scissor_width: 1.0,
+            shown: ALL_SHOWN,
         }
     }
 
@@ -198,8 +211,7 @@ impl RenderTarget {
                 pixels_per_point: points_from.pixels_per_point,
                 bw_w_recip: 1.0 / (*bw).width.max(1) as f32,
                 bw_h_recip: 1.0 / (*bw).height.max(1) as f32,
-                scissor_left: 0.0,
-                scissor_width: 1.0,
+                shown: ALL_SHOWN,
             }
         }
     }
@@ -210,7 +222,7 @@ impl RenderTarget {
     fn scissor_rect(&self, clip_rect: &egui::Rect) -> Option<[f32; 4]> {
         // egui rect unit is points and l/t/r/b; this is the same rect as fractions of the shown
         // part.
-        let shown = [
+        let clip = [
             clip_rect.left() * self.w_recip,
             1.0 - clip_rect.bottom() * self.h_recip,
             clip_rect.width() * self.w_recip,
@@ -220,18 +232,19 @@ impl RenderTarget {
         // edges by a sliver of a pixel.
         let half_x = self.bw_w_recip * 0.5;
         let half_y = self.bw_h_recip * 0.5;
-        if shown[0] <= half_x
-            && shown[1] <= half_y
-            && shown[0] + shown[2] >= 1.0 - half_x
-            && shown[1] + shown[3] >= 1.0 - half_y
+        if clip[0] <= half_x
+            && clip[1] <= half_y
+            && clip[0] + clip[2] >= 1.0 - half_x
+            && clip[1] + clip[3] >= 1.0 - half_y
         {
             return None;
         }
+        let [left, bottom, width, height] = self.shown;
         Some([
-            self.scissor_left + shown[0] * self.scissor_width,
-            shown[1],
-            shown[2] * self.scissor_width,
-            shown[3],
+            left + clip[0] * width,
+            bottom + clip[1] * height,
+            clip[2] * width,
+            clip[3] * height,
         ])
     }
 }
@@ -253,6 +266,17 @@ fn shown_width(backbuffer_width: u32, height: u32, ui_width: u32, ui_height: u32
     } else {
         narrowest.round() as u32
     }
+}
+
+/// How tall the part of a `width` x `backbuffer_height` backbuffer is that the game is shown in,
+/// given the size of the game's UI target: all of it, unless the window is taller than the UI
+/// target's shape, which leaves bars above and below the game.
+///
+/// The UI target being up to a pixel narrower than the shape it stands for only makes this come out
+/// taller, so a window of that shape is still shown whole.
+fn shown_height(width: u32, backbuffer_height: u32, ui_width: u32, ui_height: u32) -> u32 {
+    let from_ui = width as f32 * ui_height as f32 / ui_width.max(1) as f32;
+    backbuffer_height.min(from_ui.round() as u32)
 }
 
 /// The highest draw layer SC:R sends to its UI render target; anything above goes straight to the
@@ -1071,12 +1095,35 @@ mod tests {
     }
 
     #[test]
+    fn a_window_taller_than_the_game_is_shown_in_its_middle() {
+        // SD on 5:4 screens: 4:3 across the whole width.
+        assert_eq!(shown_height(1280, 1024, 1280, 960), 960);
+        assert_eq!(shown_height(1600, 1280, 1280, 960), 1200);
+        // Windows of the UI target's shape or wider use their whole height, whatever the UI
+        // target's rounding.
+        assert_eq!(shown_height(1280, 960, 1280, 960), 960);
+        assert_eq!(shown_height(1920, 1080, 1280, 960), 1080);
+        assert_eq!(shown_height(1600, 900, 1706, 960), 900);
+        assert_eq!(shown_height(1920, 1080, 3412, 1920), 1080);
+        // 5:4 with a UI target of the same shape has no bars.
+        assert_eq!(shown_height(1280, 1024, 1200, 960), 1024);
+
+        let target = RenderTarget::shown_in_window(
+            (1280, 1024),
+            (1280, 960),
+            overlay_ui::kit::pixels::DEFAULT_SIZE_PERCENT,
+        );
+        assert_eq!(target.size(), (1280, 960));
+    }
+
+    #[test]
     fn a_clip_rect_in_a_pillarboxed_window_is_scissored_where_it_is_shown() {
         // SD in a 1920x1080 window: the game is the 1440 wide middle, 240 in from each side.
-        let mut target =
-            RenderTarget::with_size(0, 1440, 1080, overlay_ui::kit::pixels::DEFAULT_SIZE_PERCENT);
-        target.scissor_left = 240.0 / 1920.0;
-        target.scissor_width = 1440.0 / 1920.0;
+        let target = RenderTarget::shown_in_window(
+            (1920, 1080),
+            (1280, 960),
+            overlay_ui::kit::pixels::DEFAULT_SIZE_PERCENT,
+        );
         // 1440x1080 is laid out at 0.9 pixels per point.
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 1200.0));
         assert_eq!(target.scissor_rect(&screen), None);
@@ -1086,5 +1133,25 @@ mod tests {
         assert!((x * 1920.0 - 960.0).abs() < 0.01);
         assert!((w * 1920.0 - 720.0).abs() < 0.01);
         assert!(y.abs() < 1e-6 && (h - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_clip_rect_in_a_letterboxed_window_is_scissored_where_it_is_shown() {
+        // SD in a 1280x1024 window: the game is the 960 tall middle, 32 in from the top and bottom.
+        let target = RenderTarget::shown_in_window(
+            (1280, 1024),
+            (1280, 960),
+            overlay_ui::kit::pixels::DEFAULT_SIZE_PERCENT,
+        );
+        // 1280x960 is laid out at 0.8 pixels per point.
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 1200.0));
+        assert_eq!(target.scissor_rect(&screen), None);
+
+        // Its bottom quarter, counted up from the window's bottom.
+        let bottom_quarter = screen.with_min_y(900.0);
+        let [x, y, w, h] = target.scissor_rect(&bottom_quarter).unwrap();
+        assert!((y * 1024.0 - 32.0).abs() < 0.01);
+        assert!((h * 1024.0 - 240.0).abs() < 0.01);
+        assert!(x.abs() < 1e-6 && (w - 1.0).abs() < 1e-6);
     }
 }

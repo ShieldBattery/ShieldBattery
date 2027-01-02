@@ -278,8 +278,7 @@ impl OverlayState {
         // cursor is as big as the viewer's and follows the window size and the viewer's cursor
         // size setting the same way.
         let art_scale = sprite.art_scale(view.cursor_scale, view.legacy_cursor_sizing);
-        let window_height = self.window_size.1.max(1) as f32;
-        let points_per_pixel = self.screen_size.1 as f32 / window_height;
+        let points_per_pixel = points_per_window_pixel(self.window_size, self.screen_size);
         let sprite_scale = art_scale / CURSOR_ATLAS_ART_SCALE * points_per_pixel * zoom;
         let size = CURSOR_CELL * sprite_scale;
         let top_left = point - sprite.hotspot() * sprite_scale;
@@ -324,6 +323,17 @@ impl OverlayState {
             sharing: unsafe { super::team_vision_mask(bw, player_id) },
         }
     }
+}
+
+/// How many overlay points a window pixel is, for an overlay `screen` points in size shown in the
+/// middle of a window `window` pixels in size.
+///
+/// The overlay reaches across the window on one axis and may have bars on the other. The window's
+/// size on the axis with bars counts them too, which makes that axis's ratio the smaller one.
+fn points_per_window_pixel(window: (u32, u32), screen: (u32, u32)) -> f32 {
+    let across = screen.0 as f32 / window.0.max(1) as f32;
+    let down = screen.1 as f32 / window.1.max(1) as f32;
+    across.max(down)
 }
 
 /// The parts of `rect` outside every one of `covers`.
@@ -772,5 +782,25 @@ mod test {
             Some(on_minimap)
         );
         assert!(held.is_none());
+    }
+
+    #[test]
+    fn a_window_pixel_is_as_many_points_with_bars_on_either_axis() {
+        let close = |a: f32, b: f32| (a - b).abs() < 0.001;
+        // No bars.
+        assert!(close(
+            points_per_window_pixel((1280, 960), (1600, 1200)),
+            1.25
+        ));
+        // 4:3 in a 16:9 window: bars at the sides.
+        assert!(close(
+            points_per_window_pixel((1920, 1080), (1600, 1200)),
+            1200.0 / 1080.0
+        ));
+        // 4:3 in a 5:4 window: bars above and below.
+        assert!(close(
+            points_per_window_pixel((1280, 1024), (1600, 1200)),
+            1.25
+        ));
     }
 }
