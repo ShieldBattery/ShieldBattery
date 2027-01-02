@@ -158,7 +158,8 @@ pub struct UnitUpgradeView {
     /// The game's own icon for the upgrade.
     pub icon: ProductionIcon,
     /// The effective upgrade level, including unit-specific armor bonuses such as Chitinous
-    /// Plating. Excludes the unit's base armor. For [`UpgradeEffect::Count`], the remaining count.
+    /// Plating. Excludes the unit's base armor. For [`UpgradeEffect::Count`] and
+    /// [`UpgradeEffect::Stored`], the remaining count.
     pub level: u8,
     /// What the game calls it, for the card that names it under the pointer; `None` where the host
     /// cannot say.
@@ -171,6 +172,9 @@ pub struct UnitUpgradeView {
 pub enum UpgradeEffect {
     /// An inventory count on the chip, with its weapon's damage in the tooltip.
     Count { damage: u32, bonus: u32 },
+    /// An inventory count on the chip for something with no one damage figure, which the tooltip
+    /// only names: a nuke takes more from what has more hit points.
+    Stored,
     /// The unit's armor: what it has of its own, and what its upgrades add to that.
     Armor { base: u32, bonus: u32 },
     /// Shield armor, with no base armor and a bonus equal to the chip's upgrade level.
@@ -1387,6 +1391,7 @@ fn draw_upgrade_hint(ui: &Ui, pointer: Pos2, upgrade: &UnitUpgradeView) {
                     value = upgraded_value(*damage, *bonus, 1)
                 ),
             ),
+            UpgradeEffect::Stored => {}
             UpgradeEffect::Damage(weapons) => {
                 for weapon in weapons {
                     if weapons.len() > 1
@@ -2522,6 +2527,26 @@ mod tests {
                 1
             );
             assert_upgrade_hint(&drawn, "Spider Mines", "Damage: 125");
+        }
+    }
+
+    #[test]
+    fn stored_chips_show_their_count_and_their_hints_only_name_them() {
+        for count in 0..=1 {
+            let nuke = UnitUpgradeView {
+                icon: unit((80, 80), None, 0x0e).icon,
+                level: count,
+                name: Some("Nukes".into()),
+                effect: UpgradeEffect::Stored,
+            };
+            let drawn = rendered_upgrade_texts(&nuke);
+            let expected = count.to_string();
+            assert_eq!(
+                drawn.iter().filter(|(text, _)| text == &expected).count(),
+                1
+            );
+            assert!(drawn.iter().any(|(text, _)| text == "Nukes"));
+            assert!(!drawn.iter().any(|(text, _)| text.contains("Damage")));
         }
     }
 

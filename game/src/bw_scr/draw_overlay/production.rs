@@ -408,7 +408,8 @@ fn fighter_production(unit: Unit) -> Option<(Production, Progress)> {
 /// weapon, the air one only where it is not the ground one again. A unit whose guns are on a turret
 /// (a goliath, a siege tank) has its weapons on the turret's entry, so the turret's are read too.
 /// Reavers and carriers show their scarab and interceptor inventories and those weapons' damage. A lurker has no weapon until
-/// it burrows. A vulture with spider mines also shows how many it has left, including zero.
+/// it burrows. A vulture with spider mines also shows how many it has left, including zero, and a
+/// nuclear silo whether it holds a nuke.
 ///
 /// A hallucination has none: the console shows no upgrades for one to its owner or to anyone
 /// watching, which is everyone this panel is drawn for.
@@ -511,6 +512,17 @@ pub(super) fn selected_upgrades(unit: Unit, bw: &BwVars) -> Vec<UnitUpgradeView>
                 damage: mine.ground_weapon().map_or(0, |weapon| weapon.damage()),
                 bonus: 0,
             },
+        });
+    }
+    if let Some(count) = selected_nukes(unit) {
+        let nuke = bw_dat::unit::NUCLEAR_MISSILE;
+        chips.push(UnitUpgradeView {
+            icon: atlas_icon(nuke.0, 0.0, bw),
+            level: count,
+            name: bw
+                .stat_txt
+                .and_then(|stat_txt| unsafe { stat_txt.inventory_name(nuke) }),
+            effect: UpgradeEffect::Stored,
         });
     }
     chips
@@ -705,6 +717,14 @@ fn selected_mines(unit: Unit, game: Game) -> Option<u8> {
     };
     // Only vultures use this member of the unit-specific union.
     available.then(|| unsafe { (**unit).unit_specific.vulture.mines })
+}
+
+/// How many nukes a finished nuclear silo holds, which is one at most. The console keeps the counter
+/// visible at zero, both before a nuke is armed and after it is launched. A nuke still being armed
+/// is the silo's production and does not count yet.
+fn selected_nukes(unit: Unit) -> Option<u8> {
+    (unit.id() == bw_dat::unit::NUCLEAR_SILO && unit.is_completed())
+        .then(|| u8::from(unit.has_nuke()))
 }
 
 /// Hits per attack: weapons.dat's factor except for units with a burst encoded in their animation.
@@ -1257,6 +1277,35 @@ mod tests {
             (**unit).unit_id = unit::MARINE.0;
         }
         assert_eq!(selected_fighters(unit), None);
+    }
+
+    #[test]
+    fn nuke_inventory_counts_only_an_armed_nuke_in_a_finished_silo() {
+        const COMPLETED: u32 = 0x1;
+        let mut raw_nuke: bw::Unit = unsafe { std::mem::zeroed() };
+        raw_nuke.unit_id = unit::NUCLEAR_MISSILE.0;
+        let nuke = unsafe { Unit::from_ptr(&raw mut raw_nuke).unwrap() };
+        let mut raw: bw::Unit = unsafe { std::mem::zeroed() };
+        raw.unit_id = unit::NUCLEAR_SILO.0;
+        let silo = unsafe { Unit::from_ptr(&raw mut raw).unwrap() };
+        assert_eq!(selected_nukes(silo), None);
+
+        unsafe { (**silo).flags = COMPLETED };
+        assert_eq!(selected_nukes(silo), Some(0));
+        // A nuke that is still being armed is not one the silo can launch.
+        unsafe { (**silo).unit_specific2.nuke_silo.nuke = *nuke };
+        assert_eq!(selected_nukes(silo), Some(0));
+        unsafe { (**nuke).flags = COMPLETED };
+        assert_eq!(selected_nukes(silo), Some(1));
+        unsafe { (**silo).unit_specific2.nuke_silo.nuke = std::ptr::null_mut() };
+        assert_eq!(selected_nukes(silo), Some(0));
+
+        // Other buildings keep something else where a silo keeps its nuke.
+        unsafe {
+            (**silo).unit_specific2.nuke_silo.nuke = *nuke;
+            (**silo).unit_id = unit::COMSAT_STATION.0;
+        }
+        assert_eq!(selected_nukes(silo), None);
     }
 
     #[test]
