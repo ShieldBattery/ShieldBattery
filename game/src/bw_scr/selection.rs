@@ -198,13 +198,21 @@ impl SelectedUnit {
         self.unit
     }
 
-    /// Whether the unit's slot still holds this unit, with a sprite.
+    /// Whether the unit's slot still holds this unit, with a sprite and not dying.
+    ///
+    /// The game deselects a unit in the first step of its death only, so a selection that keeps
+    /// one a restore put past that step (as a replay keyframe from further on can) keeps it for
+    /// good. Its sprite is freed once its death animation ends, but its slot goes on pointing at
+    /// that sprite until another unit takes it, and rebuilding the selection visuals would write
+    /// into whatever the sprite is by then. A unit that was killed but hasn't run that step yet is
+    /// still current, as the game is yet to deselect it.
     pub(crate) unsafe fn is_current(&self) -> bool {
         unsafe {
             let now = SelectedUnit::of(self.unit);
             !(*self.unit).flingy.sprite.is_null()
                 && now.generation == self.generation
                 && now.player == self.player
+                && !bw_dat::Unit::from_ptr(self.unit).is_some_and(|x| x.is_dying())
         }
     }
 
@@ -1450,6 +1458,31 @@ impl BwScr {
                         && !bw_dat::UnitId((*unit).unit_id).is_subunit()
                 })
                 .collect()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_unit_past_the_step_that_deselects_it_is_not_current() {
+        unsafe {
+            let mut sprite: bw::Sprite = mem::zeroed();
+            let mut unit: bw::Unit = mem::zeroed();
+            unit.flingy.sprite = &mut sprite;
+            unit.order = bw_dat::order::MOVE.0;
+            let unit = &raw mut unit;
+            let selected = SelectedUnit::of(unit);
+            assert!(selected.is_current());
+
+            (*unit).order = bw_dat::order::DIE.0;
+            assert!(selected.is_current());
+
+            // The slot keeps both this and the sprite pointer after the unit is gone.
+            (*unit).order_state = 1;
+            assert!(!selected.is_current());
         }
     }
 }
