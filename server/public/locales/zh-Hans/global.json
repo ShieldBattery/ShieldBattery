@@ -1344,13 +1344,15 @@
       "noReplays": "此游戏没有上传任何录像。",
       "reportedAt": "于 {{time}} 举报",
       "scopeAll": "（全体）",
+      "scopeDirect": "（发给{{names}}）",
       "scopeTeam": "（队伍）",
       "scopeUnknown": "（？）",
-      "scopeUnknownTooltip": "发送这条消息时，另一方没有录像在录制，因此不清楚接收者是谁",
+      "scopeUnknownTooltip": "从已上传的录像中看不出谁收到了这条消息",
       "sources": "合并自以下玩家上传的录像：",
       "title": "聊天记录",
       "unknownSender": "位置 {{slot}}",
       "unknownUser": "用户 {{id}}",
+      "unreadableReplays": "部分录像无法读取，因此可能缺少消息或显示错误的接收者。已跳过以下玩家上传的录像：",
       "view": "查看聊天记录"
     },
     "debugInfo": {

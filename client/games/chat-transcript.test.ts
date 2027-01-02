@@ -80,19 +80,16 @@ describe('client/games/chat-transcript/getFrameMarkerIndex', () => {
 })
 
 describe('client/games/chat-transcript/selectChatTranscriptReplays', () => {
-  test("picks each side's longest replay and skips replays from outside the sides", () => {
+  test("picks every side member's replay and skips replays from outside the sides", () => {
     const replays = [
-      { id: 'a1', uploadedByUserId: A1, frames: 100 },
-      { id: 'a2', uploadedByUserId: A2, frames: 200 },
-      { id: 'b1', uploadedByUserId: B1, frames: null },
-      { id: 'obs', uploadedByUserId: makeSbUserId(99), frames: 500 },
+      { id: 'obs', uploadedByUserId: makeSbUserId(99) },
+      { id: 'b1', uploadedByUserId: B1 },
+      { id: 'a2', uploadedByUserId: A2 },
+      { id: 'a1', uploadedByUserId: A1 },
     ]
     const selected = selectChatTranscriptReplays([[A1, A2], [B1, B2], [makeSbUserId(5)]], replays)
 
-    expect(selected.map(({ side, replay }) => [side, replay.id])).toEqual([
-      [0, 'a2'],
-      [1, 'b1'],
-    ])
+    expect(selected.map(r => r.id)).toEqual(['a1', 'a2', 'b1'])
   })
 })
 
@@ -125,13 +122,16 @@ function chat(
   }
 }
 
-function lines(...entries: Array<[number, number, string, ChatScope]>): ChatTranscriptLine[] {
-  return entries.map(([frame, senderSlot, text, scope]) => ({
+function lines(
+  ...entries: Array<[number, number, string, ChatScope, recipientSlots?: number[]]>
+): ChatTranscriptLine[] {
+  return entries.map(([frame, senderSlot, text, scope, recipientSlots = []]) => ({
     kind: 'chat',
     frame,
     senderSlot,
     text,
     scope,
+    recipientSlots,
   }))
 }
 
@@ -140,14 +140,14 @@ describe('client/games/chat-transcript/buildChatTranscript', () => {
     const transcript = buildChatTranscript(
       [
         {
-          side: 0,
+          userId: A1,
           chat: chat(1000, [
             [100, 0, 'gl hf'],
             [205, 1, 'you too'],
           ]),
         },
         {
-          side: 1,
+          userId: B1,
           chat: chat(1000, [
             [104, 0, 'gl hf'],
             [200, 1, 'you too'],
@@ -165,13 +165,13 @@ describe('client/games/chat-transcript/buildChatTranscript', () => {
     const transcript = buildChatTranscript(
       [
         {
-          side: 0,
+          userId: A1,
           chat: chat(1000, [
             [100, 0, 'rush'],
             [150, 2, 'ok'],
           ]),
         },
-        { side: 1, chat: chat(1000, [[120, 3, 'they rush']]) },
+        { userId: B1, chat: chat(1000, [[120, 3, 'they rush']]) },
       ],
       SIDES,
     )
@@ -181,17 +181,154 @@ describe('client/games/chat-transcript/buildChatTranscript', () => {
     )
   })
 
+  test('marks messages only one opponent recorded as direct, even if no teammate saw them', () => {
+    const transcript = buildChatTranscript(
+      [
+        { userId: A1, chat: chat(1000, [[100, 0, 'you suck']]) },
+        { userId: A2, chat: chat(1000, []) },
+        { userId: B1, chat: chat(1000, [[104, 0, 'you suck']]) },
+        { userId: B2, chat: chat(1000, []) },
+      ],
+      SIDES,
+    )
+
+    expect(transcript.lines).toEqual(lines([100, 0, 'you suck', 'direct', [1]]))
+  })
+
+  test("finds a direct message in the recipient's replay when the sender has none", () => {
+    const transcript = buildChatTranscript(
+      [
+        { userId: A2, chat: chat(1000, []) },
+        { userId: B1, chat: chat(1000, [[104, 0, 'you suck']]) },
+        { userId: B2, chat: chat(1000, []) },
+      ],
+      SIDES,
+    )
+
+    expect(transcript.lines).toEqual(lines([104, 0, 'you suck', 'direct', [1]]))
+  })
+
+  test('leaves the scope unknown when a teammate and everyone else missed the message', () => {
+    const transcript = buildChatTranscript(
+      [
+        { userId: A1, chat: chat(1000, [[100, 0, 'you suck']]) },
+        { userId: A2, chat: chat(1000, []) },
+        { userId: B1, chat: chat(1000, []) },
+      ],
+      SIDES,
+    )
+
+    expect(transcript.lines).toEqual(lines([100, 0, 'you suck', 'unknown']))
+  })
+
+  test('tells team chat apart from a message to one of several teammates', () => {
+    const A3 = makeSbUserId(5)
+    const players = [...PLAYERS, { slotId: 4, name: 'a3', isObserver: false, userId: A3 }]
+    const withA3 = (c: ReplayChat): ReplayChat => ({ ...c, players })
+    const transcript = buildChatTranscript(
+      [
+        {
+          userId: A1,
+          chat: withA3(
+            chat(1000, [
+              [100, 0, 'rush'],
+              [300, 0, 'a3 is bad'],
+            ]),
+          ),
+        },
+        {
+          userId: A2,
+          chat: withA3(
+            chat(1000, [
+              [102, 0, 'rush'],
+              [302, 0, 'a3 is bad'],
+            ]),
+          ),
+        },
+        { userId: A3, chat: withA3(chat(1000, [[103, 0, 'rush']])) },
+        { userId: B1, chat: withA3(chat(1000, [])) },
+      ],
+      [[A1, A2, A3], [B1]],
+    )
+
+    expect(transcript.lines).toEqual(
+      lines([100, 0, 'rush', 'team'], [300, 0, 'a3 is bad', 'direct', [2]]),
+    )
+  })
+
+  test('still marks all chat that a disconnected player missed as all chat', () => {
+    const transcript = buildChatTranscript(
+      [
+        { userId: A1, chat: chat(1000, [[100, 0, 'who lagged']]) },
+        { userId: A2, chat: chat(1000, [[100, 0, 'who lagged']]) },
+        { userId: B1, chat: chat(1000, [[100, 0, 'who lagged']]) },
+        { userId: B2, chat: chat(1000, []) },
+      ],
+      SIDES,
+    )
+
+    expect(transcript.lines).toEqual(lines([100, 0, 'who lagged', 'all']))
+  })
+
+  test('names the recipients of a message that skipped some sides of a free-for-all', () => {
+    const transcript = buildChatTranscript(
+      [
+        { userId: A1, chat: chat(1000, [[100, 0, 'attack b2']]) },
+        { userId: A2, chat: chat(1000, [[102, 0, 'attack b2']]) },
+        { userId: B1, chat: chat(1000, [[103, 0, 'attack b2']]) },
+        { userId: B2, chat: chat(1000, []) },
+      ],
+      [[A1], [A2], [B1], [B2]],
+    )
+
+    expect(transcript.lines).toEqual(lines([100, 0, 'attack b2', 'direct', [1, 2]]))
+  })
+
+  test("doesn't call a second copy of a message in one recipient's replay direct", () => {
+    const transcript = buildChatTranscript(
+      [
+        { userId: A1, chat: chat(1000, [[100, 0, 'gg']]) },
+        { userId: A2, chat: chat(1000, [[104, 0, 'gg']]) },
+        {
+          userId: B1,
+          chat: chat(1000, [
+            [104, 0, 'gg'],
+            [104, 0, 'gg'],
+          ]),
+        },
+        { userId: B2, chat: chat(1000, [[104, 0, 'gg']]) },
+      ],
+      SIDES,
+    )
+
+    expect(transcript.lines).toEqual(lines([100, 0, 'gg', 'all'], [104, 0, 'gg', 'unknown']))
+  })
+
+  test("doesn't count players whose replays had ended as missing a message", () => {
+    const transcript = buildChatTranscript(
+      [
+        { userId: A1, chat: chat(1000, [[500, 0, 'gg']]) },
+        { userId: A2, chat: chat(400, []) },
+        { userId: B1, chat: chat(1000, [[504, 0, 'gg']]) },
+        { userId: B2, chat: chat(510, []) },
+      ],
+      SIDES,
+    )
+
+    expect(transcript.lines).toEqual(lines([500, 0, 'gg', 'all']))
+  })
+
   test("leaves the scope unknown when no other side's replay was recording", () => {
     const transcript = buildChatTranscript(
       [
         {
-          side: 0,
+          userId: A1,
           chat: chat(1000, [
             [500, 0, 'gg'],
             [990, 2, 'ez'],
           ]),
         },
-        { side: 1, chat: chat(510, [[505, 0, 'gg']]) },
+        { userId: B1, chat: chat(510, [[505, 0, 'gg']]) },
       ],
       SIDES,
     )
@@ -200,7 +337,10 @@ describe('client/games/chat-transcript/buildChatTranscript', () => {
   })
 
   test('marks a message from a side with no replay as all chat when another side saw it', () => {
-    const transcript = buildChatTranscript([{ side: 0, chat: chat(1000, [[100, 1, 'hi']]) }], SIDES)
+    const transcript = buildChatTranscript(
+      [{ userId: A1, chat: chat(1000, [[100, 1, 'hi']]) }],
+      SIDES,
+    )
 
     expect(transcript.lines).toEqual(lines([100, 1, 'hi', 'all']))
   })
@@ -216,8 +356,8 @@ describe('client/games/chat-transcript/buildChatTranscript', () => {
     const presetColors = PLAYERS.map(p => ({ ...p, color: presetByUserId.get(p.userId!) }))
     const transcript = buildChatTranscript(
       [
-        { side: 0, chat: { ...chat(1000, []), players: presetColors } },
-        { side: 1, chat: chat(1000, []) },
+        { userId: A1, chat: { ...chat(1000, []), players: presetColors } },
+        { userId: B1, chat: chat(1000, []) },
       ],
       SIDES,
     )
@@ -229,7 +369,7 @@ describe('client/games/chat-transcript/buildChatTranscript', () => {
     const transcript = buildChatTranscript(
       [
         {
-          side: 0,
+          userId: A1,
           chat: chat(1000, [
             [100, 0, '6'],
             [106, 0, '6'],
@@ -237,7 +377,7 @@ describe('client/games/chat-transcript/buildChatTranscript', () => {
           ]),
         },
         {
-          side: 1,
+          userId: B1,
           chat: chat(1000, [
             [105, 0, '6'],
             [111, 0, '6'],
@@ -257,13 +397,13 @@ describe('client/games/chat-transcript/buildChatTranscript', () => {
     const transcript = buildChatTranscript(
       [
         {
-          side: 0,
+          userId: A1,
           chat: chat(5000, [
             [100, 0, 'gg'],
             [4000, 0, 'gg'],
           ]),
         },
-        { side: 1, chat: chat(5000, [[4003, 0, 'gg']]) },
+        { userId: B1, chat: chat(5000, [[4003, 0, 'gg']]) },
       ],
       SIDES,
     )
@@ -275,7 +415,7 @@ describe('client/games/chat-transcript/buildChatTranscript', () => {
     const transcript = buildChatTranscript(
       [
         {
-          side: 0,
+          userId: A1,
           chat: chat(
             2000,
             [
@@ -286,7 +426,7 @@ describe('client/games/chat-transcript/buildChatTranscript', () => {
           ),
         },
         {
-          side: 1,
+          userId: B1,
           chat: chat(
             1300,
             [[104, 0, 'gg']],

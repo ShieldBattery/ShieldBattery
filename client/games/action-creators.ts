@@ -22,7 +22,12 @@ import { clientId } from '../network/client-id'
 import { encodeBodyAsParams, fetchJson } from '../network/fetch'
 import { RequestCoalescer } from '../network/request-coalescer'
 import { ensureReplayCached, startReplay } from '../replays/action-creators'
-import { buildChatTranscript, ChatTranscript, ChatTranscriptReplay } from './chat-transcript'
+import {
+  buildChatTranscript,
+  ChatTranscriptReplay,
+  ChatTranscriptSource,
+  LoadedChatTranscript,
+} from './chat-transcript'
 import { buildGameListSearchParams } from './game-filter-url'
 import { toRouteGameId } from './route-game-id'
 
@@ -218,24 +223,40 @@ export function watchGameReplay(
 
 /**
  * Builds a game's chat transcript by downloading (into the local replay cache) and merging the
- * chat of one replay per side, as chosen by `selectChatTranscriptReplays`.
+ * chat of its players' replays, as chosen by `selectChatTranscriptReplays`. Replays that can't be
+ * downloaded or parsed are skipped and listed in the result, and it only fails if none can be read.
  */
 export function loadGameChatTranscript(
   sides: ReadonlyArray<ReadonlyArray<SbUserId>>,
-  replays: ReadonlyArray<{ side: number; replay: ReadonlyDeep<ChatTranscriptReplay> }>,
-  spec: RequestHandlingSpec<ChatTranscript>,
+  replays: ReadonlyArray<ReadonlyDeep<ChatTranscriptReplay>>,
+  spec: RequestHandlingSpec<LoadedChatTranscript>,
 ): ThunkAction {
   return abortableThunk(spec, async () => {
-    const sources = await Promise.all(
-      replays.map(async ({ side, replay }) => {
-        const path = await ensureReplayCached(replay, spec.signal)
-        const chat = path ? await ipcRenderer.invoke('replayParseChat', path) : undefined
-        if (!chat) {
-          throw new Error(`Couldn't read the chat from replay ${replay.id}`)
+    const results = await Promise.all(
+      replays.map(async (replay): Promise<ChatTranscriptSource | undefined> => {
+        try {
+          const path = await ensureReplayCached(replay, spec.signal)
+          const chat = path ? await ipcRenderer.invoke('replayParseChat', path) : undefined
+          if (!chat) {
+            throw new Error('No chat was returned')
+          }
+          return { userId: replay.uploadedByUserId, chat }
+        } catch (err) {
+          spec.signal?.throwIfAborted()
+          logger.error(`Couldn't read the chat from replay ${replay.id}: ${getErrorStack(err)}`)
+          return undefined
         }
-        return { side, chat }
       }),
     )
-    return buildChatTranscript(sources, sides)
+
+    const sources = results.filter(source => source !== undefined)
+    if (replays.length > 0 && sources.length === 0) {
+      throw new Error("None of the game's replays could be read")
+    }
+    return {
+      transcript: buildChatTranscript(sources, sides),
+      readReplays: replays.filter((_, i) => results[i] !== undefined),
+      unreadableReplays: replays.filter((_, i) => results[i] === undefined),
+    }
   })
 }

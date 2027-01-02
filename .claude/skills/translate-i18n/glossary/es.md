@@ -100,7 +100,7 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
   transcribed from the game's own speech files and the radio-filtered lines checked by ear (the dub
   keeps the English radio jargon reversed or verbatim: Adelante, ComTac / ComNav configurada /
   MilSpec ED-209 en línea). Khalani
-  phrases stay Khalani in the dub. **Chat transcript** scope tags **(TODOS) / (EQUIPO)**;
+  phrases stay Khalani in the dub. **Chat transcript** scope tags **(TODOS) / (EQUIPO) / (PARA X)**;
   transcript→transcripción; review (of a disputed game)→**revisión** (Solicitar revisión, Descartar
   solicitud). Map queue→**cola de mapas**, Up next→**A continuación**, Then→Después; lock
   alliances→**Bloquear alianzas**.

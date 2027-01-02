@@ -919,7 +919,6 @@ export type AdminGameReportQuery = {
       hash: string
       url: string
       uploadedByUserId: Types.SbUserId
-      frames: number | null
     }>
     draftMessages: Array<{ id: string; userId: Types.SbUserId; sentAt: string; text: string }>
     reporterStats: {
@@ -9172,7 +9171,6 @@ export const AdminGameReportDocument = {
                       { kind: 'Field', name: { kind: 'Name', value: 'hash' } },
                       { kind: 'Field', name: { kind: 'Name', value: 'url' } },
                       { kind: 'Field', name: { kind: 'Name', value: 'uploadedByUserId' } },
-                      { kind: 'Field', name: { kind: 'Name', value: 'frames' } },
                     ],
                   },
                 },

@@ -90,7 +90,7 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
   game files), which freely localizes the jokes (He's dead, Jim→«Ну всё, выносите.», FDIC
   approved→«АБС в норме!»). Characters address the player as ты/кэп there. Khalani phrases stay
   transliterated (Эн таро Адун!, Адун Торидас, За Айур!). **Chat transcript→лог чата**, scope tags **(ВСЕМ) /
-  (КОМАНДЕ)**; departure lines are verbless («<0>X</0>: выход из игры» / «обрыв соединения») to
+  (КОМАНДЕ) / (ДЛЯ X)**; departure lines are verbless («<0>X</0>: выход из игры» / «обрыв соединения») to
   dodge gendered past tense. review→**проверка** (Запросить проверку). Map queue→**очередь карт**,
   Up next→Далее, Then→Затем; lock alliances→**Закрепить союзы**. Playlist names get a governing
   noun («в плейлист {{playlist}}», «из плейлиста {{playlist}}»).
